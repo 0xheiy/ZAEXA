@@ -160,7 +160,7 @@ async function gtUpstream(rest, env, opts) {
 
 import { ogTags, ogTitle, pickTokenMeta, pickDsMeta, pickCmcMeta } from "./og.js";
 import { tokenSeo, ogGuarded } from "./tokseo.js";
-import { tokFacts, idxPassStep, SOL_CHIP_INNER, RH_CHIP_INNER } from "./tokfacts.js";
+import { tokFacts, readTokenShardEntries, IDX_SHARDS as TIDX_SHARDS, idxPassStep, SOL_CHIP_INNER, RH_CHIP_INNER } from "./tokfacts.js";
 import { ogImageResponse } from "./og-image.js";
 import { badgesRoute, runBadgesPass, baseRpcList, BADGES_CRON } from "./badges.js";
 import { tokenCardPng, renderable, logoFromJpeg } from "./og-token.js";
@@ -3331,6 +3331,73 @@ async function sitemapResponse(url, env, ctx) {
   return res;
 }
 
+/* ۲ دسامبر — sitemap.xml حالا یک «ایندکسِ سایت‌مپ» است:
+   • /sitemap-pages.xml = همان سایت‌مپِ قبلی (sitemapResponse بالا، بدونِ تغییر).
+   • /sitemap-tokens-<n>.xml (n = ۰..۱۵) = یک شاردِ ایندکسِ توکن (tidx:v1:<n>)؛ هر توکنی که در یک گزارش دیده شده،
+     lastmod = تازه‌ترین روزِ گزارشش؛ Robinhood هرگز. دقیقاً یک خواندنِ KV؛ ۲۴ ساعت کش؛
+     خطا → ۵۰۳ کوتاه‌عمر و هرگز کش نمی‌شود (نه urlsetِ خالیِ یک‌روزه). */
+const SITEMAP_TOK_CACHE_PATH = "/tokens-idx-v1-";
+const SITEMAP_INDEX_CACHE_PATH = "/index-v1";
+const SITEMAP_NS = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"';
+
+async function sitemapIndexResponse(url, env, ctx) {
+  const origin = url.origin;
+  const today = new Date().toISOString().slice(0, 10);
+  const store = cacheStore();
+  const cacheKey = store ? new Request("https://" + SITEMAP_CACHE_HOST + SITEMAP_INDEX_CACHE_PATH) : null;
+  if (store) {
+    try { const hit = await store.match(cacheKey); if (hit) return hit; } catch (e) { /* کش خراب = بی‌کش */ }
+  }
+  /* هر شارد یک خواندن؛ شاردِ خالی در فهرست نمی‌آید. هر خطا → فقط sitemap-pages، عمرِ کوتاه، کش‌نشده */
+  const kv = env && env.ZX_KV;
+  const parts = [];
+  let ok = !!kv;
+  if (kv) {
+    const res = await Promise.all(Array.from({ length: TIDX_SHARDS }, (_, n) => readTokenShardEntries(kv, n).then((e) => e, () => null)));
+    res.forEach((e, n) => {
+      if (e === null) { ok = false; return; }
+      if (e.length) parts.push({ n, last: e[0].last });
+    });
+  }
+  const body = '<?xml version="1.0" encoding="UTF-8"?><sitemapindex ' + SITEMAP_NS + ">" +
+    "<sitemap><loc>" + origin + "/sitemap-pages.xml</loc><lastmod>" + today + "</lastmod></sitemap>" +
+    (ok ? parts.map((x) => "<sitemap><loc>" + origin + "/sitemap-tokens-" + x.n + ".xml</loc><lastmod>" + x.last + "</lastmod></sitemap>").join("") : "") +
+    "</sitemapindex>";
+  const headers = { "content-type": "application/xml; charset=utf-8", "cache-control": ok ? "public, max-age=86400" : "public, max-age=300" };
+  if (ok && store) {
+    const put = store.put(cacheKey, new Response(body, { headers }));
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(put); else await put;
+  }
+  return new Response(body, { headers });
+}
+
+async function sitemapShardResponse(url, env, ctx, n) {
+  if (!Number.isInteger(n) || n < 0 || n >= TIDX_SHARDS) return new Response("not found", { status: 404 });
+  const origin = url.origin;
+  const store = cacheStore();
+  const cacheKey = store ? new Request("https://" + SITEMAP_CACHE_HOST + SITEMAP_TOK_CACHE_PATH + n) : null;
+  if (store) {
+    try { const hit = await store.match(cacheKey); if (hit) return hit; } catch (e) { /* کش خراب = بی‌کش */ }
+  }
+  let entries;
+  try {
+    const kv = env && env.ZX_KV;
+    if (!kv) throw new Error("no-kv");
+    entries = await readTokenShardEntries(kv, n);
+  } catch (e) {
+    return new Response("sitemap temporarily unavailable", { status: 503, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "retry-after": "300" } });
+  }
+  const body = '<?xml version="1.0" encoding="UTF-8"?><urlset ' + SITEMAP_NS + ">" +
+    entries.map((t) => "<url><loc>" + origin + "/t/" + t.addr + "</loc><lastmod>" + t.last + "</lastmod></url>").join("") + "</urlset>";
+  const good = entries.length > 0; // شاردِ خالی (قانونی ولی بی‌اثر) کش‌ِ یک‌روزه نمی‌گیرد
+  const headers = { "content-type": "application/xml; charset=utf-8", "cache-control": good ? "public, max-age=86400" : "public, max-age=300" };
+  if (good && store) {
+    const put = store.put(cacheKey, new Response(body, { headers }));
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(put); else await put;
+  }
+  return new Response(body, { headers });
+}
+
 /* =====================================================================
    /report/<...>.json و /pairs.json — دو نمای همان یک انبار
    =====================================================================
@@ -5533,7 +5600,12 @@ export default {
        index.html بی‌صدا منتشر *نمی‌شود* و ما فکر می‌کنیم شده. از این‌جا،
        انتشارش با خودِ کد اتمیک است و هیچ قدمِ دستیِ پنلی نمی‌خواهد. */
     if (url.pathname === "/robots.txt") return robotsResponse();
-    if (url.pathname === "/sitemap.xml") return sitemapResponse(url, env, ctx);
+    if (url.pathname === "/sitemap.xml") return sitemapIndexResponse(url, env, ctx);
+    if (url.pathname === "/sitemap-pages.xml") return sitemapResponse(url, env, ctx);
+    {
+      const sm = /^\/sitemap-tokens-(0|[1-9]\d?)\.xml$/.exec(url.pathname);
+      if (sm) return sitemapShardResponse(url, env, ctx, Number(sm[1]));
+    }
     /* GET /pairs — نسخه‌ی تمیزِ آدرس برای web/pairs.html.
        🔴 برخلافِ /gt و /ev و /vd، این مسیر یک فایل *دارد*: خطِ Build در
        پنل همین امروز `web/*.html` را (پس web/pairs.html را هم) داخلِ
@@ -5662,7 +5734,7 @@ export function _relayDownUntil(set) { if (set !== undefined) relayDownUntil = s
 export function _cgKeyDownUntil(set) { if (set !== undefined) cgKeyDownUntil = set; return cgKeyDownUntil; }
 export { VD_ADDR_RE };
 export { TOKEN_PAGE, solFetchVerdict };
-export { SITEMAP_TOKEN_PAGES, SITEMAP_TOKEN_CAP, sitemapResponse, buildSitemapTokens };
+export { SITEMAP_TOKEN_PAGES, SITEMAP_TOKEN_CAP, sitemapResponse, buildSitemapTokens, sitemapIndexResponse, sitemapShardResponse };
 export { scheduledBadgesPass };
 export { reportRoute, pairsRoute, scheduledReportPass, reportRunRoute, REPORT_RUN_MAX_TOKENS };
 export { makeSubMeter, meterKv, REPORT_SUBREQ_BUDGET, reportBudgetLeft };

@@ -312,6 +312,31 @@ export async function idxPassStep(kv, nowMs, hasRoom) {
   }
 }
 
+/* ---------- sitemap توکن‌ها (۲ دسامبر) ----------
+   یک شاردِ ایندکسِ توکن (tidx:v1:<n>) → [{ chain, addr, last }] مرتب بر حسبِ last نزولی.
+   دقیقاً یک خواندنِ KV. خطای KV/parse پرتاب می‌شود (کالر ۵۰۳ می‌دهد، هرگز urlsetِ خالیِ کش‌شده).
+   فقط توکن‌های داخلِ ایندکس (= در یک گزارش دیده شده)؛ آدرس‌ها اعتبارسنجی می‌شوند؛ Base با حروفِ کوچک. */
+export const SITEMAP_SHARD_URL_CAP = 50000;
+export async function readTokenShardEntries(kv, n) {
+  if (!kv || !Number.isInteger(n) || n < 0 || n >= IDX_SHARDS) throw new Error("tidx:args");
+  const raw = await kv.get(tokenShardKey(n));
+  if (raw == null) return [];
+  if (typeof raw !== "string") throw new Error("tidx:type");
+  const p = JSON.parse(raw);
+  if (!p || p.v !== 1 || !p.e || typeof p.e !== "object") throw new Error("tidx:shape");
+  const out = [];
+  for (const key of Object.keys(p.e)) {
+    const i = key.indexOf(":");
+    const chain = key.slice(0, i), a = key.slice(i + 1);
+    if (chain === "base" ? !EVM_ADDR.test(a) : chain === "solana" ? !SOL_MINT.test(a) : true) continue;
+    const ds = Array.isArray(p.e[key]) ? p.e[key].filter((d) => dateOk(d) && d >= IDX_FIRST_DATE) : [];
+    if (!ds.length) continue;
+    out.push({ chain, addr: chain === "base" ? a.toLowerCase() : a, last: ds.reduce((m, d) => (d > m ? d : m)) });
+  }
+  out.sort((x, y) => (x.last < y.last ? 1 : x.last > y.last ? -1 : x.addr < y.addr ? -1 : x.addr > y.addr ? 1 : 0));
+  return out.slice(0, SITEMAP_SHARD_URL_CAP);
+}
+
 /* ---------- صفحه: tokFacts ---------- */
 
 function validSample(s) {

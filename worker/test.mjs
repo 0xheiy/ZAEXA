@@ -3989,7 +3989,7 @@ function isSolidlyReqId(id) { return PROBE_KIND_BY_ID.get(id) === "SOLIDLY"; }
   // پاسخ سنجیده می‌شود، نه رفتارِ توکن‌ها — آن رفتار بخشِ اختصاصیِ خودش را
   // زیر همین کامنت دارد.
   reply = new Response("nope", { status: 500 }); // بالادستِ توکن‌ها هم خراب باشد، قابلِ پیش‌بینی بماند
-  const sm = await call("/sitemap.xml");
+  const sm = await call("/sitemap-pages.xml");
   const xml = await sm.text();
   ok(sm.status === 200, "GET /sitemap.xml must be 200, got " + sm.status);
   ok(/^application\/xml/.test(sm.headers.get("content-type") || ""),
@@ -4078,7 +4078,7 @@ const REPORT_LOCS_EXPECTED = expectedReportLocs();
     return pageResponse([]);
   };
 
-  let res = await call("/sitemap.xml");
+  let res = await call("/sitemap-pages.xml");
   const coldCalls = smCalls;
   const xml = await res.text();
   ok(res.status === 200, "sitemap with a healthy upstream must be 200, got " + res.status);
@@ -4124,7 +4124,7 @@ const REPORT_LOCS_EXPECTED = expectedReportLocs();
 
   // ب) گرم: همان کشِ لبه، بدونِ حتی یک فراخوانیِ تازه
   smCalls = 0;
-  const res2 = await call("/sitemap.xml");
+  const res2 = await call("/sitemap-pages.xml");
   const xml2 = await res2.text();
   ok(smCalls === 0,
      "a warm sitemap request served from the edge cache must touch the upstream zero times, got " +
@@ -4146,7 +4146,7 @@ const REPORT_LOCS_EXPECTED = expectedReportLocs();
     globalThis.caches = freshCacheStore();
     globalThis.fetch = makeFetchImpl(() => { calls++; });
 
-    const r1 = await call("/sitemap.xml");
+    const r1 = await call("/sitemap-pages.xml");
     const body1 = await r1.text();
     ok(r1.status === 200, "sitemap must stay 200 when " + label + " (got " + r1.status + ")");
     const ls1 = Array.from(body1.matchAll(/<loc>([^<]+)<\/loc>/g)).map((m) => m[1]);
@@ -4158,7 +4158,7 @@ const REPORT_LOCS_EXPECTED = expectedReportLocs();
     const callsAfterFirst = calls;
     ok(callsAfterFirst > 0, "sitemap must actually attempt the upstream when " + label);
 
-    const r2 = await call("/sitemap.xml");
+    const r2 = await call("/sitemap-pages.xml");
     ok(r2.status === 200, "a second failing sitemap request must still be 200 (got " + r2.status + ")");
     ok(calls > callsAfterFirst,
        "a failed sitemap build must never be cached — a second request must hit the upstream again, "
@@ -4195,14 +4195,14 @@ const REPORT_LOCS_EXPECTED = expectedReportLocs();
       }]);
       return pageResponse([]);
     };
-    const r1 = await call("/sitemap.xml");
+    const r1 = await call("/sitemap-pages.xml");
     const b1 = await r1.text();
     ok(r1.status === 200, "partial sitemap must stay 200, got " + r1.status);
     ok(b1.includes("/t/" + SOL_TOK), "Solana entries must be present when only Base fails");
     ok(r1.headers.get("cache-control") === "public, max-age=300",
        "a sitemap with one network fully failed must use the short cache, got: " + r1.headers.get("cache-control"));
     const first = calls;
-    await call("/sitemap.xml");
+    await call("/sitemap-pages.xml");
     ok(calls > first, "a partial sitemap must not be stored in the edge cache");
     console.log("[sitemap partial] Base 500 + Solana OK -> Solana entries kept, short cache-control, not edge-cached");
   }
@@ -15614,7 +15614,7 @@ function stripAllowedWording(t) {
     const savedFetch = globalThis.fetch, savedCaches = globalThis.caches;
     globalThis.caches = undefined;
     globalThis.fetch = async () => new Response("nope", { status: 500 });
-    const r = await call("/sitemap.xml");
+    const r = await call("/sitemap-pages.xml");
     const locs = Array.from((await r.text()).matchAll(/<loc>([^<]+)<\/loc>/g)).map((m) => m[1]);
     globalThis.fetch = savedFetch; globalThis.caches = savedCaches;
     ok(locs.includes(ORIGIN + "/report") && locs.includes(ORIGIN + "/report/" + TODAY) && !locs.some((l) => l.startsWith(ORIGIN + "/report/") && l.slice(-10) < REPORT_TEXT_FIRST_DATE),
@@ -15854,7 +15854,7 @@ function stripAllowedWording(t) {
     _cgKeyDownUntil(0);
     await withFetch((u) => (isDs(u) ? dsOk() : limited()), async () => {
       const r = await ogFetchMetaMany([USDC], { CG_KEY: KEY });
-      await call("/sitemap.xml", ipH(), envK);
+      await call("/sitemap-pages.xml", ipH(), envK);
       ok(r === null && log.every((l) => !isDs(l.u)), "[meta ds] metaMany and the sitemap never call DexScreener");
     });
     _cgKeyDownUntil(0);
@@ -20284,9 +20284,12 @@ console.log(fails === 0
   ok(SEO.tokenDescription(mS, null, "Base", A, null) === "GRAVY on Base, contract " + A.slice(0, 6) + "\u2026" + A.slice(-4) + ". Zaexa's last exit check: not confirmed. Liquidity now $9.0K.", T("description without tf: no first-seen part"));
   ok(!/Liquidity now/.test(SEO.tokenDescription({ ...mS, liquidity: null }, null, "Base", A, null)) && !/Liquidity now/.test(SEO.tokenDescription(mS, { v: "nosell", cause: "empty-pool" }, "Base", A, null)), T("description: liquidity omitted when missing or when the pool is empty"));
   ok(SEO.tokenDescription({ name: "N".repeat(48), symbol: "S".repeat(16), liquidity: "$9.0K" }, null, "Solana", SOLM, tf).length <= 200, T("description <= 200"));
-  // noindex و گاردها: tf هیچ‌چیز را عوض نمی‌کند
-  for (const [m, v, c] of [[mS, { v: "nosell", cause: "empty-pool" }, "Base"], [{ ...mS, liquidityUsd: 100 }, null, "Base"], [mS, { v: "sell" }, "Solana"], [mS, null, "Base"]]) {
-    ok(SEO.tokenSeo(m, v, c, A).noindex === SEO.tokenSeo(m, v, c, A, tf).noindex && SEO.tokenSeo(m, v, c, A).noindex === SEO.tokenNoindex(m, v, c), T("noindex rule identical with and without tf"));
+  // noindex و گاردها: tf فقط برای صفحه‌ی «مرده‌ی دارای داده» noindex را برمی‌دارد (۲ دسامبر)؛ بقیه بدونِ تغییر
+  for (const [m, v, c] of [[mS, { v: "sell" }, "Solana"], [mS, null, "Base"]]) {
+    ok(SEO.tokenSeo(m, v, c, A).noindex === SEO.tokenSeo(m, v, c, A, tf).noindex && SEO.tokenSeo(m, v, c, A).noindex === SEO.tokenNoindex(m, v, c), T("noindex rule identical with and without tf (live pages)"));
+  }
+  for (const [m, v, c] of [[mS, { v: "nosell", cause: "empty-pool" }, "Base"], [{ ...mS, liquidityUsd: 100 }, null, "Base"]]) {
+    ok(SEO.tokenSeo(m, v, c, A).noindex === true && SEO.tokenSeo(m, v, c, A, null).noindex === true && SEO.tokenSeo(m, v, c, A, { rows: [] }).noindex === true && SEO.tokenSeo(m, v, c, A, tf).noindex === false, T("dead pages: noindex without data, indexable with a report row"));
   }
   ok(SEO.tokenSeo(mS, { v: "sell" }, "Base", A).facts === SEO.tokenSeo(mS, { v: "sell" }, "Base", A, null).facts && !SEO.tokenSeo(mS, { v: "sell" }, "Base", A).facts.includes("tkFactsBox"), T("without tf the facts are exactly the old chips + paragraph"));
   // ogTags: عنوان و توضیحِ تازه فقط وقتی داده شوند
@@ -20367,4 +20370,155 @@ console.log(fails === 0
 // ۲۴ نوامبر — نشان‌های Portfolio (worker/badges.js)
 await runBadgesCases(ok, worker);
 
+/* [sitemap index] /sitemap.xml = ایندکسِ سایت‌مپ؛ /sitemap-pages.xml همان قبلی؛ /sitemap-tokens-<n>.xml از شاردِ tidx (۲ دسامبر) */
+{
+  const TFX = await import("./tokfacts.js");
+  const IDXM = await import("./index.js");
+  const T = (m) => "[sitemap index] " + m;
+  const mkCaches = () => { const shelf = new Map(); return { default: {
+    match: async (req) => { const v = shelf.get(req.url); return v ? v.clone() : undefined; },
+    put: async (req, r) => { shelf.set(req.url, r); } } }; };
+  const B1 = "0x" + "Ab".repeat(20), B2 = "0x" + "cd".repeat(20), B3 = "0x" + "ef".repeat(20);
+  const S1 = "So11111111111111111111111111111111111111112", S2 = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const RHA = "0x" + "12".repeat(20);
+  const toks = [["base", B1, ["2026-11-20", "2026-11-25"]], ["base", B2, ["2026-11-22"]], ["base", B3, ["2026-10-01", "2026-11-30"]], ["solana", S1, ["2026-11-21"]], ["solana", S2, ["2026-11-28"]]];
+  const shards = new Map();
+  for (const [c, a, ds] of toks) {
+    const k = TFX.tokenKeyOf(c, a), n = TFX.shardOf(k);
+    if (!shards.has(n)) shards.set(n, {});
+    shards.get(n)[k] = ds;
+  }
+  // ورودی‌های «غیرِ ایندکس» که هرگز نباید در شارد بیایند: Robinhood، تاریخِ پیش از اولین گزارش، تاریخِ خراب
+  for (const [k, ds] of [["robinhood:" + RHA, ["2026-11-25"]], ["base:0x" + "99".repeat(20), ["2026-01-01"]], ["base:0x" + "98".repeat(20), []], ["base:not-an-address", ["2026-11-25"]]]) {
+    const n = TFX.shardOf(k);
+    shards.set(n, Object.assign(shards.get(n) || {}, { [k]: ds }));
+  }
+  const mkKv = (opts = {}) => { const kv = { reads: [], async get(key) {
+    kv.reads.push(key);
+    if (opts.boom) throw new Error("kv down");
+    const m = /^tidx:v1:(\d+)$/.exec(key);
+    if (m && shards.has(+m[1])) return JSON.stringify({ v: 1, e: shards.get(+m[1]) });
+    return null; } }; return kv; };
+  const locs = (x) => Array.from(x.matchAll(/<loc>([^<]+)<\/loc>/g)).map((m) => m[1]);
+  const lastmods = (x) => Array.from(x.matchAll(/<lastmod>([^<]+)<\/lastmod>/g)).map((m) => m[1]);
+  const savedFetch = globalThis.fetch, savedCaches = globalThis.caches;
+  globalThis.fetch = async () => new Response("{}", { status: 500 });
+  const realShards = new Set(toks.map(([c, a]) => TFX.shardOf(TFX.tokenKeyOf(c, a))));
+  const shardNums = [...realShards].sort((a, b) => a - b);
+
+  // الف) ایندکس: pages + فقط شاردهای غیرِ خالی، با lastmod
+  globalThis.caches = mkCaches();
+  let kv = mkKv();
+  let r = await call("/sitemap.xml", undefined, { ASSETS, ZX_KV: kv });
+  let x = await r.text();
+  ok(r.status === 200 && /^application\/xml/.test(r.headers.get("content-type")) && x.includes("<sitemapindex") && !x.includes("<urlset"), T("/sitemap.xml is a sitemapindex"));
+  const want = [ORIGIN + "/sitemap-pages.xml"].concat(shardNums.map((n) => ORIGIN + "/sitemap-tokens-" + n + ".xml"));
+  ok(JSON.stringify(locs(x)) === JSON.stringify(want), T("index lists pages + only the non-empty shards: " + locs(x).join(" ")));
+  const newestOf = (n) => toks.filter(([c, a]) => TFX.shardOf(TFX.tokenKeyOf(c, a)) === n).flatMap(([, , ds]) => ds).sort().pop();
+  ok(JSON.stringify(lastmods(x).slice(1)) === JSON.stringify(shardNums.map(newestOf)) && lastmods(x)[0] === new Date().toISOString().slice(0, 10), T("lastmod: pages today, shards their newest report date"));
+  ok(r.headers.get("cache-control") === "public, max-age=86400" && kv.reads.length === 16, T("index cached 24h, 16 KV reads once"));
+  await call("/sitemap.xml", undefined, { ASSETS, ZX_KV: kv });
+  ok(kv.reads.length === 16, T("a warm index makes no KV read"));
+  // KV خراب: فقط pages، عمرِ کوتاه، کش نمی‌شود
+  globalThis.caches = mkCaches();
+  r = await call("/sitemap.xml", undefined, { ASSETS, ZX_KV: mkKv({ boom: true }) });
+  x = await r.text();
+  ok(locs(x).length === 1 && r.headers.get("cache-control") === "public, max-age=300", T("KV failure: pages only, short cache"));
+  r = await call("/sitemap.xml", undefined, { ASSETS, ZX_KV: kv });
+  ok(locs(await r.text()).length === want.length, T("a failed index was never cached"));
+
+  // ب) فایلِ pages = همان سایت‌مپِ قبلی
+  globalThis.caches = mkCaches();
+  r = await call("/sitemap-pages.xml", undefined, { ASSETS });
+  const pagesXml = await r.text();
+  globalThis.caches = mkCaches();
+  const direct = await IDXM.sitemapResponse(new URL(ORIGIN + "/sitemap.xml"), { ASSETS }, {});
+  ok(r.status === 200 && JSON.stringify(locs(pagesXml)) === JSON.stringify(locs(await direct.text())) && locs(pagesXml).slice(0, 4).join() === ["/", "/app", "/pairs", "/api"].map((p) => ORIGIN + p).join(), T("pages file = the old sitemap URL set"));
+
+  // ج) فایلِ شارد
+  const n0 = shardNums[0];
+  globalThis.caches = mkCaches();
+  kv = mkKv();
+  r = await call("/sitemap-tokens-" + n0 + ".xml", undefined, { ASSETS, ZX_KV: kv });
+  x = await r.text();
+  const inShard = toks.filter(([c, a]) => TFX.shardOf(TFX.tokenKeyOf(c, a)) === n0).map(([c, a, ds]) => ({ c, a: c === "base" ? a.toLowerCase() : a, last: ds.slice().sort().pop() }));
+  inShard.sort((p, q) => (p.last < q.last ? 1 : p.last > q.last ? -1 : p.a < q.a ? -1 : 1));
+  ok(r.status === 200 && JSON.stringify(locs(x)) === JSON.stringify(inShard.map((t) => ORIGIN + "/t/" + t.a)) && JSON.stringify(lastmods(x)) === JSON.stringify(inShard.map((t) => t.last)), T("shard file: only index tokens, newest lastmod, sorted desc, Base lower-case: " + locs(x).join(" ")));
+  ok(!x.includes(RHA) && !/[A-F]/.test(locs(x).filter((l) => l.includes("/t/0x")).join("").replace(/\/t\/0x/g, "")), T("no Robinhood, Base addresses lower-case"));
+  ok(kv.reads.length === 1 && kv.reads[0] === "tidx:v1:" + n0 && r.headers.get("cache-control") === "public, max-age=86400", T("exactly one KV read of that shard, cached 24h"));
+  await call("/sitemap-tokens-" + n0 + ".xml", undefined, { ASSETS, ZX_KV: kv });
+  ok(kv.reads.length === 1, T("warm shard request reads nothing"));
+  // همه‌ی توکن‌های ایندکس در مجموعِ شاردها
+  globalThis.caches = mkCaches();
+  const all = [];
+  for (const n of shardNums) all.push(...locs(await (await call("/sitemap-tokens-" + n + ".xml", undefined, { ASSETS, ZX_KV: mkKv() })).text()));
+  ok(all.length === toks.length && new Set(all).size === toks.length, T("every index token appears exactly once across the shards"));
+  // خطا → ۵۰۳، هرگز کش
+  globalThis.caches = mkCaches();
+  r = await call("/sitemap-tokens-" + n0 + ".xml", undefined, { ASSETS, ZX_KV: mkKv({ boom: true }) });
+  ok(r.status === 503 && /no-store/.test(r.headers.get("cache-control")) && !(await r.text()).includes("<urlset"), T("KV failure -> 503, no-store"));
+  kv = mkKv();
+  r = await call("/sitemap-tokens-" + n0 + ".xml", undefined, { ASSETS, ZX_KV: kv });
+  ok(r.status === 200 && locs(await r.text()).length === inShard.length, T("the 503 was not cached: the next request is served from KV"));
+  globalThis.caches = mkCaches();
+  ok((await call("/sitemap-tokens-" + n0 + ".xml", undefined, { ASSETS })).status === 503, T("no KV binding -> 503"));
+  ok((await call("/sitemap-tokens-16.xml", undefined, { ASSETS, ZX_KV: mkKv() })).status === 404 && !(await (await call("/sitemap-tokens-07.xml", undefined, { ASSETS, ZX_KV: mkKv() })).text()).includes("urlset"), T("shard numbers outside 0..15 or non-canonical are not served"));
+  // شاردِ خالی: نه ۵۰۳، ولی ۲۴ ساعت کش نمی‌شود
+  const emptyN = [...Array(16).keys()].find((n) => !shards.has(n));
+  ok(emptyN !== undefined, T("fixture leaves an empty shard"));
+  r = await call("/sitemap-tokens-" + emptyN + ".xml", undefined, { ASSETS, ZX_KV: mkKv() });
+  ok(r.status === 200 && r.headers.get("cache-control") === "public, max-age=300" && locs(await r.text()).length === 0, T("an empty shard is served short-lived, never cached for a day"));
+  ok(/Sitemap: https:\/\/zaexa\.com\/sitemap\.xml/.test(await (await call("/robots.txt")).text()), T("robots.txt still points at /sitemap.xml"));
+  globalThis.fetch = savedFetch; globalThis.caches = savedCaches;
+  console.log("[sitemap index] /sitemap.xml indexes sitemap-pages.xml + non-empty token shards (lastmod = newest report date); shard files read one KV key, hold only index tokens (Base lower-case, newest first, never Robinhood), cache 24h on success only; KV failure -> 503 / pages-only, never cached");
+}
+
+/* [dead index] صفحه‌ی مرده‌ی دارای داده ایندکس می‌ماند، با بنر/عنوان/توضیحِ مخصوص (۲ دسامبر) */
+{
+  const SEO = await import("./tokseo.js");
+  const T = (m) => "[dead index] " + m;
+  const A = "0x" + "a".repeat(40);
+  const rowOf = (o) => ({ chain: "base", address: A, symbol: "DED", name: "Dead Coin", v: "sell", reserveUsd: 18400, checkedAt: "2026-11-20T09:00:00.000Z", ...o });
+  const tfOf = (o) => ({ rows: [{ date: "2026-11-24", row: rowOf({ reserveUsd: 2000 }) }, { date: "2026-11-20", row: rowOf({}) }], same: null, range: null, dates: ["2026-11-20", "2026-11-24"], firstDate: "2026-11-20", ...o });
+  const dead = { name: "Dead Coin", symbol: "DED", liquidity: "$3.1K", liquidityUsd: 3100 };
+  const EMP = { v: "nosell", cause: "empty-pool" };
+  const S = (m, v, c, tf) => SEO.tokenSeo(m, v, c, A, tf);
+  const banner = (h) => (/<p class="tkDead">([^<]*)<\/p>/.exec(h || "") || [])[1];
+  const BANNED = /drained|\brug\b|scam|\bdead\b/i;
+
+  let r = S(dead, null, "Base", tfOf());
+  ok(r.noindex === false, T("low liquidity + report row -> no noindex"));
+  ok(banner(r.facts) === "Liquidity now under $5K ($3.1K) \u00b7 was $18.4K at first check (20 Nov)", T("banner (liquidity variant): " + banner(r.facts)));
+  ok(r.facts.startsWith('<p class="tkDead">'), T("banner is the first item of #tk-facts"));
+  ok(r.title === "DED (Base) \u2014 liquidity under $5K \u00b7 Zaexa", T("title: " + r.title));
+  ok(r.desc.startsWith("Dead Coin (DED) on Base: liquidity is now under $5K, down from $18.4K at our first check on 20 Nov.") && r.desc.length <= 200, T("description: " + r.desc));
+  r = S({ ...dead, liquidity: null, liquidityUsd: 3100 }, null, "Base", tfOf({ rows: [{ date: "2026-11-24", row: rowOf({ reserveUsd: null }) }], firstDate: "2026-11-24" }));
+  ok(banner(r.facts) === "Liquidity now under $5K" && /^Dead Coin \(DED\) on Base: liquidity is now under \$5K\. /.test(r.desc), T("unknown now/first values are omitted: " + banner(r.facts) + " | " + r.desc));
+  r = S({ ...dead, liquidityUsd: 100 }, EMP, "Base", tfOf());
+  ok(r.noindex === false && banner(r.facts) === "Pool is empty \u00b7 was $18.4K at first check (20 Nov)" && r.title === "DED (Base) \u2014 pool is empty \u00b7 Zaexa", T("empty-pool variant: " + banner(r.facts) + " | " + r.title));
+  ok(!/Liquidity now/.test(r.desc) && !/Liquidity now \$3/.test(r.facts), T("empty-pool still hides the 'now' money"));
+  r = S(dead, EMP, "Base", tfOf({ firstDate: null, rows: [{ date: "2026-11-24", row: rowOf({ reserveUsd: null }) }] }));
+  ok(banner(r.facts) === "Pool is empty", T("empty-pool without a first-check value: " + banner(r.facts)));
+  // بدونِ ردیف / تایم‌اوت → noindex و بدونِ بنر
+  for (const [lbl, tf] of [["no rows", { rows: [], firstDate: null }], ["tokFacts timeout (null)", null], ["undefined", undefined]]) {
+    r = S(dead, null, "Base", tf);
+    ok(r.noindex === true && !/tkDead/.test(r.facts) && r.title === "DED (Base) \u2014 not confirmed \u00b7 Zaexa", T("dead + " + lbl + " -> noindex, no banner, old title"));
+    ok(S(dead, EMP, "Base", tf).noindex === true, T("empty-pool + " + lbl + " -> noindex"));
+  }
+  // زنده → بدونِ تغییر
+  const live = { ...dead, liquidity: "$22.5K", liquidityUsd: 22500 };
+  r = S(live, { v: "sell" }, "Base", tfOf());
+  ok(r.noindex === false && !/tkDead/.test(r.facts) && r.title === "DED (Base) \u2014 sell route quoted \u00b7 Zaexa" && /^Dead Coin \(DED\) on Base, contract /.test(r.desc), T("live page unchanged"));
+  // Robinhood: ردیفِ گزارش ندارد → قاعده‌ی قبلی
+  r = S({ ...dead }, null, "Robinhood Chain", { rows: [], same: null, range: null, dates: [], firstDate: null });
+  ok(r.noindex === true && !/tkDead/.test(r.facts), T("Robinhood dead page is unchanged (noindex, no banner)"));
+  // کلمه‌های ممنوع
+  for (const [m, v] of [[dead, null], [dead, EMP], [{ ...dead, liquidity: null }, null]]) {
+    const q = S(m, v, "Base", tfOf());
+    ok(!BANNED.test(banner(q.facts) + q.title + q.desc), T("banned words absent"));
+  }
+  console.log("[dead index] dead + report row -> indexable with banner/title/description (both variants, unknown values omitted); dead without row, with tokFacts null, or on Robinhood -> noindex and no banner; live pages unchanged; banned words absent");
+}
+
 process.exit(fails === 0 ? 0 : 1);
+

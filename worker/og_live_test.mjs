@@ -477,9 +477,21 @@ for (const [mode, label] of [["error", "a 500 from upstream"], ["slow", "an upst
   const none = await run({ meta: meta("GRAVY", "Gravy Coin"), vd: { v: "sell" }, chain: "Base", addr: ADDR });
   ok(none === noTf, "[token facts live] tf omitted and tf null render identically");
   const robots = (h) => /<meta name="robots" content="noindex,follow">/.test(h);
-  ok(robots(await run({ meta: { ...meta("EMP", "Empty"), liquidityUsd: 100 }, vd: null, chain: "Base", addr: ADDR, tf })) === true &&
-     robots(await run({ meta: meta("EMP", "Empty"), vd: { v: "nosell", cause: "empty-pool" }, chain: "Base", addr: ADDR, tf })) === true &&
-     robots(withTf) === false && robots(sol) === false, "[token facts live] the noindex rule is unchanged");
+  const emp = (m, vd, t) => run({ meta: m, vd, chain: "Base", addr: ADDR, tf: t });
+  const lowM = { ...meta("EMP", "Empty"), liquidityUsd: 100, liquidity: "$100" };
+  const EPV = { v: "nosell", cause: "empty-pool" };
+  const noRows = { rows: [], same: null, range: null, dates: [], firstDate: null };
+  ok(robots(await emp(lowM, null, noRows)) === true && robots(await emp(meta("EMP", "Empty"), EPV, noRows)) === true &&
+     robots(await emp(lowM, null, null)) === true && robots(await emp(lowM, null, undefined)) === true &&
+     robots(withTf) === false && robots(sol) === false, "[token facts live] the noindex rule: dead without a report row (or tokFacts null) stays noindex; live pages and Solana unchanged");
+  const deadHtml = await emp(lowM, null, tf), emptyHtml = await emp(meta("EMP", "Empty"), EPV, tf);
+  ok(!robots(deadHtml) && !robots(emptyHtml), "[dead index live] dead + report row -> no noindex");
+  const inFacts = (h) => /id="tk-facts"[^>]*>(<p class="tkDead">[^<]*<\/p>)/.exec(h);
+  ok(inFacts(deadHtml) && inFacts(deadHtml)[1] === '<p class="tkDead">Liquidity now under $5K ($100) \u00b7 was $8.0K at first check (20 Nov)</p>', "[dead index live] banner first inside #tk-facts: " + (inFacts(deadHtml) || [])[1]);
+  ok(inFacts(emptyHtml) && inFacts(emptyHtml)[1] === '<p class="tkDead">Pool is empty \u00b7 was $8.0K at first check (20 Nov)</p>', "[dead index live] empty-pool banner: " + (inFacts(emptyHtml) || [])[1]);
+  ok(/<title>EMP \(Base\) \u2014 liquidity under \$5K \u00b7 Zaexa<\/title>/.test(deadHtml) && /<title>EMP \(Base\) \u2014 pool is empty \u00b7 Zaexa<\/title>/.test(emptyHtml), "[dead index live] titles");
+  ok(/name="description" content="Empty \(EMP\) on Base: liquidity is now under \$5K, down from \$8\.0K at our first check on 20 Nov\./.test(deadHtml), "[dead index live] description: " + (/name="description" content="[^"]*"/.exec(deadHtml) || [""])[0]);
+  ok(!/drained|\brug\b|scam/i.test(inFacts(deadHtml)[1] + inFacts(emptyHtml)[1]), "[dead index live] banned words absent");
   const EVIL = '<script>alert(1)</script>\u202e"\'&';
   const ev = await run({ meta: meta(EVIL, EVIL), vd: { v: "sell" }, chain: "Base", addr: ADDR,
     tf: { ...tf, rows: [{ date: "2026-11-20", row: row({ name: EVIL, symbol: EVIL, dex: "<img src=x onerror=1>" }) }],

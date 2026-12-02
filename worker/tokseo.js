@@ -45,11 +45,42 @@ export function ogGuarded(vd, chainLabel) {
   return k.kind === "nosell" ? { verdict: "nosell", cause: k.cause } : { verdict: k.kind, cause: undefined };
 }
 
-export function tokenNoindex(meta, vd, chainLabel) {
+/* ۲ دسامبر — «مرده‌ی دارای داده»: شاهدِ مرگ همان شاهدِ قدیمیِ noindex است (ذخیره‌ی شناخته‌شده
+   زیرِ حداقلِ گزارش، یا empty-poolِ اثبات‌شده) و توکن دست‌کم یک ردیفِ گزارشِ واقعی (tf.rows، پس از
+   گاردِ عمومی) دارد. tf نبود/تایم‌اوت (null) = «بی‌داده» → noindex می‌ماند؛ هرگز بر پایه‌ی نامعلوم ایندکس نمی‌شود. */
+function deadEvidence(meta, vd, chainLabel) {
   const liq = meta && meta.liquidityUsd;
-  if (typeof liq === "number" && Number.isFinite(liq) && liq < REPORT_MIN_RESERVE_USD) return true;
+  const low = typeof liq === "number" && Number.isFinite(liq) && liq < REPORT_MIN_RESERVE_USD;
   const k = guardedKind(vd, chainLabel);
-  return k.kind === "nosell" && k.cause === "empty-pool";
+  const empty = k.kind === "nosell" && k.cause === "empty-pool";
+  return { dead: low || empty, empty };
+}
+const hasReportData = (tf) => !!(tf && typeof tf === "object" && Array.isArray(tf.rows) && tf.rows.length >= 1);
+
+export function tokenNoindex(meta, vd, chainLabel, tf) {
+  const e = deadEvidence(meta, vd, chainLabel);
+  if (!e.dead) return false;
+  return !hasReportData(tf);
+}
+
+/* اطلاعاتِ بنر/عنوان/توضیحِ صفحه‌ی مرده‌ی دارای داده، یا null. عددها فقط از meta و ردیف‌های گزارش. */
+function deadInfo(meta, vd, chainLabel, tf) {
+  if (!meta || !hasReportData(tf)) return null;
+  const e = deadEvidence(meta, vd, chainLabel);
+  if (!e.dead) return null;
+  const rows = tf.rows;
+  const firstRow = (tf.firstDate && (rows.find((x) => x.date === tf.firstDate) || {}).row) || null;
+  const firstVal = firstRow ? ogBig(firstRow.reserveUsd) : null;
+  const firstDay = firstVal && tf.firstDate ? fmtDay(tf.firstDate) : null;
+  const was = firstVal && firstDay ? "was " + firstVal + " at first check (" + firstDay + ")" : null;
+  const now = !e.empty && meta.liquidity ? meta.liquidity : null;
+  const min = String(ogBig(REPORT_MIN_RESERVE_USD)).replace(/\.0K$/, "K"); // «$5K» نه «$5.0K»
+  return { empty: e.empty, was, firstVal, firstDay, now, min };
+}
+
+export function deadBannerText(d) {
+  if (d.empty) return "Pool is empty" + (d.was ? " \u00b7 " + d.was : "");
+  return "Liquidity now under " + d.min + (d.now ? " (" + d.now + ")" : "") + (d.was ? " \u00b7 " + d.was : "");
 }
 
 /* واژه‌نامه‌ی بسته‌ی حکم — تنها منبعِ متنِ حکم برای چیپ، جعبه‌ی Token facts و عنوان */
@@ -72,11 +103,13 @@ function identOf(sym, name) {
 
 /* ۲۶ نوامبر — عنوانِ مخصوصِ توکن: «SYM (Chain) — sell route quoted · Zaexa».
    بدونِ نماد → نام؛ بدونِ هر دو → null (کالر عنوانِ عمومیِ همیشگی را نگه می‌دارد). */
-export function tokenTitle(meta, vd, chainLabel) {
+export function tokenTitle(meta, vd, chainLabel, tf) {
   if (!meta) return null;
   const lead = meta.symbol || meta.name || null;
   if (!lead) return null;
   const chain = chainName(chainLabel);
+  const d = deadInfo(meta, vd, chain, tf);
+  if (d) return lead + " (" + chain + ") \u2014 " + (d.empty ? "pool is empty" : "liquidity under " + d.min) + " \u00b7 Zaexa";
   return lead + " (" + chain + ") \u2014 " + lowerWord(guardedKind(vd, chain)) + " \u00b7 Zaexa";
 }
 
@@ -91,6 +124,18 @@ export function tokenDescription(meta, vd, chainLabel, addr, tf) {
   const chain = chainName(chainLabel);
   const k = guardedKind(vd, chain);
   const emptyPool = k.kind === "nosell" && k.cause === "empty-pool";
+  const dd = deadInfo(meta, vd, chain, tf);
+  if (dd) {
+    const fs0 = tf.firstDate ? fmtDay(tf.firstDate) : null;
+    const ident = identOf(sym, name);
+    const down = dd.firstVal && fs0 ? ", down from " + dd.firstVal + " at our first check on " + fs0 : "";
+    const rest = " Zaexa's last exit check: " + lowerWord(k) + ".";
+    const liqNow = !emptyPool && meta.liquidity ? " Liquidity now " + meta.liquidity + "." : "";
+    const seen0 = fs0 ? " First seen in the Exit Report on " + fs0 + "." : "";
+    const lead2 = ident + " on " + chain + ": liquidity is now under " + dd.min + down + ".";
+    for (const t of [lead2 + rest + liqNow + seen0, lead2 + rest + liqNow, lead2 + rest, lead2]) if (t.length <= DESC_MAX) return t;
+    return lead2.slice(0, DESC_MAX - 1).trimEnd() + "\u2026";
+  }
   const head = identOf(sym, name) + " on " + chain + (addr ? ", contract " + shortAddress(addr) : "") +
     ". Zaexa's " + (chain === RH ? "" : "last ") + "exit check: " + lowerWord(k) + ".";
   const liq = !emptyPool && meta.liquidity ? " Liquidity now " + meta.liquidity + "." : "";
@@ -236,12 +281,12 @@ export function tokenFactsBox(meta, vd, chainLabel, addr, tf) {
 export function tokenSeo(meta, vd, chainLabel, addr, tf) {
   const out = { sym: null, name: null, facts: null, noindex: false, title: null, desc: null };
   if (!meta) return out;
-  out.noindex = tokenNoindex(meta, vd, chainLabel);
+  out.noindex = tokenNoindex(meta, vd, chainLabel, tf);
   const sym = meta.symbol || null, name = meta.name || null;
   if (!sym && !name) return out;
   out.sym = sym || name;
   out.name = name;
-  out.title = tokenTitle(meta, vd, chainLabel);
+  out.title = tokenTitle(meta, vd, chainLabel, tf);
   out.desc = tokenDescription(meta, vd, chainLabel, addr, tf);
 
   const chain = chainName(chainLabel);
@@ -276,7 +321,10 @@ export function tokenSeo(meta, vd, chainLabel, addr, tf) {
   const chips = ['<span class="' + cls + '">Exit check: ' + ogEscape(chip) + "</span>"];
   if (pool) chips.push('<span class="fbChip">Pool ' + ogEscape(pool) + "</span>");
   if (vol) chips.push('<span class="fbChip">Vol 24h ' + ogEscape(vol) + "</span>");
-  out.facts = '<div class="tkChips">' + chips.join("") + '</div><p class="tkAbout">' + ogEscape(text) + "</p>" +
+  /* ۲ دسامبر: صفحه‌ی مرده‌ی دارای داده — خطِ هشدار اولین عنصرِ #tk-facts (بدونِ واژه‌ی drained/rug/scam/dead) */
+  const dead = deadInfo(meta, vd, chainLabel, tf);
+  const banner = dead ? '<p class="tkDead">' + ogEscape(deadBannerText(dead)) + "</p>" : "";
+  out.facts = banner + '<div class="tkChips">' + chips.join("") + '</div><p class="tkAbout">' + ogEscape(text) + "</p>" +
     tokenFactsBox(meta, vd, chainLabel, addr, tf);
   return out;
 }
