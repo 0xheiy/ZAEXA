@@ -20091,43 +20091,60 @@ console.log(fails === 0
     ok(gs && gs.v === null && gs.why === "sol:unconfirmed", T("merge guard: a Solana nosell row is unconfirmed"));
   }
 
-  // قلاب گذر: ساعتِ زوج/فرد، قاعده‌ی «دیروز»، بودجه، خطا
+  // قلاب گذر (۲ دسامبر): ایندکسِ توکن هر گذرِ ساعتی یک روز تا دیروز؛ ایندکسِ نام فقط پس از آن،
+  // با قاعده‌ی دیروز/ساعتِ مضربِ ۶؛ بودجه؛ خطا
   {
-    const kv = new FakeKv();
     const NOW_ODD = Date.UTC(2026, 10, 26, 14, 17), NOW_EVEN = Date.UTC(2026, 10, 26, 18, 17); // ۱۴ مضربِ ۶ نیست، ۱۸ هست
+    const st = (kv, k) => JSON.parse(kv.m.get(k)).next;
+    let kv = new FakeKv();
     kv.m.set("idx:v1:state", JSON.stringify({ next: "2026-11-20" }));
     putDoc(kv, "2026-11-20", [mkRow()]);
-    let r = await TF.idxPassStep(kv, NOW_ODD, () => true);
-    ok(r.ran === false && kv.puts.length === 0, T("hook: UTC hour % 6 != 0 and next != yesterday -> nothing merged"));
-    r = await TF.idxPassStep(kv, NOW_EVEN, () => false);
+    let r = await TF.idxPassStep(kv, NOW_ODD, () => false);
     ok(r.ran === false && kv.puts.length === 0, T("hook: no budget room -> nothing merged"));
+    r = await TF.idxPassStep(kv, NOW_ODD, () => true);
+    ok(r.ran === true && r.index === "token" && st(kv, "idx:v1:tstate") === "2026-11-21" && st(kv, "idx:v1:state") === "2026-11-20",
+      T("hook: token index behind -> merges one day at ANY hour, starting where the shared state stood; name state untouched"));
+    ok(kv.puts.length > 0 && kv.puts.every((k) => /^tidx:|^idx:v1:tstate$/.test(k)) && kv.puts.length <= 17,
+      T("hook: a token-only merge writes only tidx shards + tstate (<= 17 writes)"));
+    kv.puts.length = 0;
     r = await TF.idxPassStep(kv, NOW_EVEN, () => true);
-    ok(r.ran === true && JSON.parse(kv.m.get("idx:v1:state")).next === "2026-11-21", T("hook: UTC hour % 6 === 0 merges exactly one day"));
+    ok(r.ran === true && r.index === "token" && st(kv, "idx:v1:tstate") === "2026-11-22" && st(kv, "idx:v1:state") === "2026-11-20",
+      T("hook: while the token index is behind, the name index waits even at an hour % 6 === 0"));
+    // ایندکسِ توکن به‌روز → نوبتِ نام
+    kv = new FakeKv();
+    kv.m.set("idx:v1:state", JSON.stringify({ next: "2026-11-20" })); kv.m.set("idx:v1:tstate", JSON.stringify({ next: "2026-11-26" }));
+    putDoc(kv, "2026-11-20", [mkRow()]);
+    r = await TF.idxPassStep(kv, NOW_ODD, () => true);
+    ok(r.ran === false && kv.puts.length === 0, T("hook: token caught up, name: UTC hour % 6 != 0 and next != yesterday -> nothing merged"));
+    r = await TF.idxPassStep(kv, NOW_EVEN, () => true);
+    ok(r.ran === true && r.index === "name" && st(kv, "idx:v1:state") === "2026-11-21" && kv.puts.every((k) => /^nidx:|^idx:v1:state$/.test(k)),
+      T("hook: name index at UTC hour % 6 === 0 merges exactly one day, name shards + state only"));
     kv.m.set("idx:v1:state", JSON.stringify({ next: "2026-11-25" })); putDoc(kv, "2026-11-25", [mkRow()]);
     r = await TF.idxPassStep(kv, NOW_ODD, () => true);
-    ok(r.ran === true && JSON.parse(kv.m.get("idx:v1:state")).next === "2026-11-26", T("hook: next === yesterday merges at any hour"));
+    ok(r.ran === true && st(kv, "idx:v1:state") === "2026-11-26", T("hook: name next === yesterday merges at any hour"));
     r = await TF.idxPassStep(kv, NOW_EVEN, () => true);
-    ok(r.ran === false && JSON.parse(kv.m.get("idx:v1:state")).next === "2026-11-26", T("hook: caught up (next === today) -> nothing"));
+    ok(r.ran === false && r.why === "caught-up", T("hook: both caught up (next === today) -> nothing"));
     const bad = new FakeKv(); bad.m.set("idx:v1:state", JSON.stringify({ next: "2026-11-20" })); putDoc(bad, "2026-11-20", [mkRow()]);
     bad.put = async () => { throw new Error("quota"); };
     let threw = false;
     try { r = await TF.idxPassStep(bad, NOW_EVEN, () => true); } catch (e) { threw = true; }
-    ok(!threw && r.ran === false && JSON.parse(bad.m.get("idx:v1:state")).next === "2026-11-20", T("hook: a KV error stops quietly and leaves the state unchanged"));
+    ok(!threw && r.ran === false && st(bad, "idx:v1:state") === "2026-11-20" && !bad.m.has("idx:v1:tstate"),
+      T("hook: a KV error stops quietly and leaves both states unchanged"));
     // سیم‌کشیِ واقعیِ scheduled(): فقط کرونِ ۱۷ و فقط با idxMerge
     const savedNow = Date.now, savedF = globalThis.fetch;
-    const store = new FakeKv(); store.m.set("idx:v1:state", JSON.stringify({ next: "2026-11-20" })); putDoc(store, "2026-11-20", [mkRow()]);
+    const store = new FakeKv(); store.m.set("idx:v1:state", JSON.stringify({ next: "2026-11-20" }));
+    putDoc(store, "2026-11-20", [mkRow()]); putDoc(store, "2026-11-21", [mkRow()]);
     globalThis.fetch = async (url) => (String(url).includes("/new_pools") ? json({ data: [] }) : new Response("{}", { status: 200 }));
     try {
-      Date.now = () => NOW_EVEN;
+      Date.now = () => NOW_ODD;
       await worker.scheduled({ cron: "47 * * * *" }, { ZX_KV: store }, { waitUntil() {} });
       ok(!store.puts.some((k) => /^(nidx|tidx|idx):/.test(k)), T("cron 47 never touches the index"));
       await scheduledReportPass({ ZX_KV: store }, {});
       ok(!store.puts.some((k) => /^(nidx|tidx|idx):/.test(k)), T("a pass without idxMerge (/report/run) never touches the index"));
       await worker.scheduled({ cron: "17 * * * *" }, { ZX_KV: store }, { waitUntil() {} });
-      ok(JSON.parse(store.m.get("idx:v1:state")).next === "2026-11-21", T("cron 17 at an hour % 6 === 0 merges one day at the end of the pass"));
-      Date.now = () => NOW_ODD;
+      ok(st(store, "idx:v1:tstate") === "2026-11-21", T("cron 17 at an hour % 6 !== 0 still advances the token index one day (catch-up)"));
       await worker.scheduled({ cron: "17 * * * *" }, { ZX_KV: store }, { waitUntil() {} });
-      ok(JSON.parse(store.m.get("idx:v1:state")).next === "2026-11-21", T("cron 17 at an hour % 6 !== 0 does not merge (backfill)"));
+      ok(st(store, "idx:v1:tstate") === "2026-11-22" && st(store, "idx:v1:state") === "2026-11-20", T("cron 17 again: one more token day, name index still waiting"));
     } finally { Date.now = savedNow; globalThis.fetch = savedF; }
   }
 

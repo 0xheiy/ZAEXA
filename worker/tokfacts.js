@@ -21,6 +21,10 @@ import { ogClean } from "./og.js";
 export const IDX_SHARDS = 16;          // ایندکسِ توکن (tidx:v1)
 export const NIDX_SHARDS = 64;         // ایندکسِ نام/نماد (nidx:v2) — برای سقفِ CPUِ پارسِ هر شارد
 export const IDX_STATE_KEY = "idx:v1:state";
+/* ۲ دسامبر — وضعِ جدای ایندکسِ توکن (tidx). ایندکسِ توکن ارزان است (≤۱۷ نوشتن) و noindex و
+   sitemap به آن بسته‌اند، پس هر گذرِ ساعتی یک روز جلو می‌رود؛ ایندکسِ نام (≤۶۵ نوشتن) با
+   همان آهنگِ ۶ساعته می‌ماند و تا رسیدنِ ایندکسِ توکن به دیروز صبر می‌کند (سقفِ ۱۰۰۰ نوشتنِ روزانه). */
+export const IDX_TSTATE_KEY = "idx:v1:tstate";
 export const IDX_NAME_MAX = 64;
 export const IDX_SYMBOL_MAX = 32;
 export const IDX_SAMPLES_MAX = 5;
@@ -185,9 +189,9 @@ async function readShard(kv, key) {
   return p;
 }
 
-export async function readState(kv) {
-  const raw = await kv.get(IDX_STATE_KEY);
-  if (raw == null) return { next: IDX_FIRST_DATE };
+export async function readState(kv, key = IDX_STATE_KEY, fallback = IDX_FIRST_DATE) {
+  const raw = await kv.get(key);
+  if (raw == null) return { next: fallback < IDX_FIRST_DATE ? IDX_FIRST_DATE : fallback };
   if (typeof raw !== "string") throw new Error("idx:state");
   const p = JSON.parse(raw);
   if (!p || !dateOk(p.next)) throw new Error("idx:state");
@@ -242,7 +246,8 @@ export function guardedRowOf(r) {
    state آخر از همه (خطا در میانه → state دست‌نخورده، ادغامِ دوباره بی‌خطر).
    سندِ غایب یا ناخوانا = روزِ خالی (همان رفتارِ reportDocFor): تاریخ رد می‌شود.
    خطای KV پرتاب می‌شود (کالر می‌ایستد). خروجی: { date, rows, writes }. */
-export async function mergeDay(kv, date) {
+export async function mergeDay(kv, date, only = null) {
+  const doTok = only !== "name", doName = only !== "token";
   if (!dateOk(date)) throw new Error("idx:date");
   const raw = await kv.get(reportKey(date));
   let rows = [];
@@ -267,18 +272,18 @@ export async function mergeDay(kv, date) {
   const need = [];
   const want = (key) => { if (!touched.has(key)) { touched.set(key, null); need.push(key); } };
   for (const it of items) {
-    want(tokenShardKey(shardOf(tokenKeyOf(it.chain, it.addr))));
-    if (it.nn) want(nameShardKey(nameShardOf("n|" + it.nn)));
-    if (it.ns) want(nameShardKey(nameShardOf("s|" + it.ns)));
+    if (doTok) want(tokenShardKey(shardOf(tokenKeyOf(it.chain, it.addr))));
+    if (doName && it.nn) want(nameShardKey(nameShardOf("n|" + it.nn)));
+    if (doName && it.ns) want(nameShardKey(nameShardOf("s|" + it.ns)));
   }
   const loaded = await Promise.all(need.map((k) => readShard(kv, k)));
   need.forEach((k, i) => touched.set(k, loaded[i]));
 
   for (const it of items) {
     const sample = [it.chain === "base" ? "b" : "s", it.addr, dateInt(date), it.y];
-    addToTokenIndex(touched.get(tokenShardKey(shardOf(tokenKeyOf(it.chain, it.addr)))), tokenKeyOf(it.chain, it.addr), date);
-    if (it.nn) addToNameIndex(touched.get(nameShardKey(nameShardOf("n|" + it.nn))), "n|" + it.nn, it.hash, sample);
-    if (it.ns) addToNameIndex(touched.get(nameShardKey(nameShardOf("s|" + it.ns))), "s|" + it.ns, it.hash, sample);
+    if (doTok) addToTokenIndex(touched.get(tokenShardKey(shardOf(tokenKeyOf(it.chain, it.addr)))), tokenKeyOf(it.chain, it.addr), date);
+    if (doName && it.nn) addToNameIndex(touched.get(nameShardKey(nameShardOf("n|" + it.nn))), "n|" + it.nn, it.hash, sample);
+    if (doName && it.ns) addToNameIndex(touched.get(nameShardKey(nameShardOf("s|" + it.ns))), "s|" + it.ns, it.hash, sample);
   }
 
   let writes = 0;
@@ -286,7 +291,9 @@ export async function mergeDay(kv, date) {
     await kv.put(k, JSON.stringify(shard));
     writes++;
   }
-  await kv.put(IDX_STATE_KEY, JSON.stringify({ next: addDays(date, 1) }));
+  /* بی‌پارامتر (هر دو ایندکس): همان رفتارِ قبلی، فقط state ِ نام نوشته می‌شود. */
+  if (only === "token") await kv.put(IDX_TSTATE_KEY, JSON.stringify({ next: addDays(date, 1) }));
+  else await kv.put(IDX_STATE_KEY, JSON.stringify({ next: addDays(date, 1) }));
   writes++;
   return { date, rows: items.length, writes };
 }
@@ -299,14 +306,24 @@ export async function idxPassStep(kv, nowMs, hasRoom) {
   try {
     if (!kv) return { ran: false, why: "no-kv" };
     const today = utcDateOf(nowMs);
-    const state = await readState(kv);
-    if (!(state.next < today)) return { ran: false, why: "caught-up" };
     const yesterday = addDays(today, -1);
+    const state = await readState(kv);
+    // ایندکسِ توکن از جایی شروع می‌کند که ادغامِ مشترکِ قبلی رسیده بود (هیچ روزی دوبار لازم نیست)
+    const tstate = await readState(kv, IDX_TSTATE_KEY, state.next);
+    const room = () => typeof hasRoom !== "function" || hasRoom();
+    // ۱) ایندکسِ توکن: تا دیروز، هر گذرِ ساعتی یک روز
+    if (tstate.next < today) {
+      if (!room()) return { ran: false, why: "budget" };
+      const r = await mergeDay(kv, tstate.next, "token");
+      return { ran: true, index: "token", date: r.date, writes: r.writes };
+    }
+    // ۲) ایندکسِ نام: فقط وقتی ایندکسِ توکن به‌روز است؛ همان قاعده‌ی دیروز/ساعتِ مضربِ ۶
+    if (!(state.next < today)) return { ran: false, why: "caught-up" };
     const slotHour = new Date(nowMs).getUTCHours() % 6 === 0;
     if (!(state.next === yesterday || slotHour)) return { ran: false, why: "off-hour" };
-    if (typeof hasRoom === "function" && !hasRoom()) return { ran: false, why: "budget" };
-    const r = await mergeDay(kv, state.next);
-    return { ran: true, date: r.date, writes: r.writes };
+    if (!room()) return { ran: false, why: "budget" };
+    const r = await mergeDay(kv, state.next, "name");
+    return { ran: true, index: "name", date: r.date, writes: r.writes };
   } catch (e) {
     return { ran: false, why: "error" };
   }
