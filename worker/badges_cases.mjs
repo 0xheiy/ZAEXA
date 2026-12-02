@@ -111,6 +111,10 @@ function world(over) {
     }
     if (body.method === "eth_getTransactionReceipt") {
       if (W.failReceipt) return new Response("x", { status: 503 });
+      if (p[0] === RHX.creationTx) {
+        if (W.failRhReceipt) return new Response("x", { status: 503 });
+        return ok({ blockNumber: hex(W.rhDeploy), contractAddress: RHX.addr, status: "0x1" });
+      }
       const ex = [V5, V6].find((e) => e.creationTx === p[0]);
       return ok({ blockNumber: hex(ex === V5 ? W.startV5 : W.startV6), contractAddress: ex.addr, status: "0x1" });
     }
@@ -246,7 +250,7 @@ export async function runBadgesCases(ok, worker) {
     ok(kv.m.get("badges:ethusd:2026-11-09") === "3000", "[badges eth] a finished day's close is cached under badges:ethusd:<date>");
     const st = JSON.parse(kv.m.get("badges:status"));
     ok(st.base && st.base.cursor === 1000090 && st.base.head === 1000100 && st.base.complete === true, "[badges status] Base status is complete when the cursor is within an hour of head: " + JSON.stringify(st.base));
-    ok(st.rh && st.rh.complete === false, "[badges status] Robinhood is not complete before its start block is resolved");
+    ok(st.rh && Number.isFinite(st.rh.cursor) && st.rh.stale !== true, "[badges status] Robinhood resolves its start from the creation receipt in the first pass and reports a real cursor: " + JSON.stringify(st.rh));
     // بازپخشِ همان گذر با cursor پاک‌شده: هیچ سواپی دوبار شمرده نمی‌شود
     const before = JSON.stringify([...kv.m.entries()].filter(([k]) => k.startsWith("badge:u:")));
     kv.m.delete("badges:cur:base:" + V5.addr); kv.m.delete("badges:cur:base:" + V6.addr);
@@ -423,7 +427,7 @@ export async function runBadgesCases(ok, worker) {
     const pj = await badgesRoute(new Request("https://zaexa.com/badges/" + u(1) + ".json"), new URL("https://zaexa.com/badges/" + u(1) + ".json"), ENV(kv));
     ok(!/base\.test|SECRETKEY/.test(await pj.text()), "[badges status] the per-address json never carries the RPC URL either");
   }
-  // ---------- Robinhood: شروعِ بلاک با جست‌وجوی دودویی، قابلِ ادامه ----------
+  // ---------- Robinhood: شروعِ بلاک از رسیدِ تراکنشِ ساخت (RPCِ عمومی آرشیو نیست) ----------
   {
     const W = world({ rhHead: 700, rhDeploy: 337 });
     W.rhLogs = [mkLog(RHX, u(7), R.stables[0], OTHER, 8_000_000, 1, 400, 0, T("2026-11-09"))];
@@ -433,15 +437,18 @@ export async function runBadgesCases(ok, worker) {
     ok(rhCalls1 <= 8, "[badges rh] Robinhood gets its own cap of 8 calls per pass, used " + rhCalls1);
     for (let i = 0; i < 3; i++) await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
     const raw = kv.m.get("badges:start:rh:" + RHX.addr);
-    ok(raw && /^\d+$/.test(raw) && Number(raw) === 337, "[badges rh] the first block with code is found by binary search on eth_getCode (337): " + raw);
+    ok(raw && /^\d+$/.test(raw) && Number(raw) === 337, "[badges rh] the start block comes from the creation receipt (337): " + raw);
+    ok(!W.calls.some((c) => c.m === "eth_getCode"), "[badges rh] the non-archive Robinhood RPC is never asked eth_getCode for an old block");
     ok(userOf(kv, 7) && userOf(kv, 7).rh && userOf(kv, 7).first && !userOf(kv, 7).base, "[badges rh] USDG swap on Robinhood: rh + first, never base");
     const W2 = world({ rhHead: 20000, rhDeploy: 9001 });
     const kv2 = makeKv();
     await withWorld(W2, () => runBadgesPass(ENV(kv2), DEPS()));
-    const st = kv2.m.get("badges:start:rh:" + RHX.addr);
-    ok(st && st.startsWith("{") && JSON.parse(st).hi > JSON.parse(st).lo + 1, "[badges rh] a search that runs out of budget saves {lo,hi} and resumes (no guess): " + st);
-    for (let i = 0; i < 4; i++) await withWorld(W2, () => runBadgesPass(ENV(kv2), DEPS()));
-    ok(kv2.m.get("badges:start:rh:" + RHX.addr) === "9001", "[badges rh] resumed passes converge on the exact first block with code: " + kv2.m.get("badges:start:rh:" + RHX.addr));
+    ok(kv2.m.get("badges:start:rh:" + RHX.addr) === "9001", "[badges rh] a far-away deploy block is found in one pass from the receipt: " + kv2.m.get("badges:start:rh:" + RHX.addr));
+    const W3 = world({ rhHead: 700, rhDeploy: 337 }); W3.failRhReceipt = true;
+    W3.rhLogs = [mkLog(RHX, u(8), R.stables[0], OTHER, 8_000_000, 1, 400, 0, T("2026-11-09"))];
+    const kv3 = makeKv();
+    await withWorld(W3, () => runBadgesPass(ENV(kv3), DEPS()));
+    ok(!kv3.m.has("badges:start:rh:" + RHX.addr) && !userOf(kv3, 8), "[badges rh] an unreadable creation receipt -> no start stored, nothing credited (unknown, never no)");
   }
   // ---------- [ref parse] ----------
   {

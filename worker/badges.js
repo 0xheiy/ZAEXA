@@ -325,7 +325,9 @@ export const BADGE_CHAINS = Object.freeze({
     rpcs: Object.freeze(["https://rpc.mainnet.chain.robinhood.com"]),
     fallbackBlocksPerHour: 18000,
     execs: Object.freeze([
-      Object.freeze({ addr: "0xc261e57cf5739a8a538884405600e4e45df24802", ver: 6, topic: TOPIC0_V6, creationTx: null }),
+      Object.freeze({ addr: "0xc261e57cf5739a8a538884405600e4e45df24802", ver: 6, topic: TOPIC0_V6,
+        // تراکنشِ ساخت روی رابین‌هود، بلاکِ ۱۲۱٬۶۱۴٬۲۳۵ (رسید زنده سنجیده شد: contractAddress همین آدرس)
+        creationTx: "0x3594362d1b25069e59a5d7269f27659e85b7bd21fe26cc2f3960ea16253f26e6" }),
     ]),
   }),
 });
@@ -721,8 +723,11 @@ async function startBlock(ctx, cfg, exec, safeHead) {
   let raw = null;
   try { raw = await ctx.kv.get(key); } catch (e) { return null; }
   if (raw && /^\d+$/.test(raw)) return Number(raw);
-  if (cfg.id === "base") {
-    const r = await rpcCall(ctx, "base", "eth_getTransactionReceipt", [exec.creationTx]);
+  /* ۲ دسامبر: هر اجراکننده‌ای که تراکنشِ ساختش معلوم است (Base و حالا رابین‌هود) از رسیدِ همان
+     تراکنش شروع می‌کند. RPCِ عمومیِ رابین‌هود آرشیو نیست («historical state … is not available»
+     برای هر بلاکِ قدیمی، زنده سنجیده شد)، پس جست‌وجوی دودویی با eth_getCode آنجا هرگز تمام نمی‌شد. */
+  if (exec.creationTx) {
+    const r = await rpcCall(ctx, cfg.id, "eth_getTransactionReceipt", [exec.creationTx]);
     const rc = r.ok ? r.result : null;
     const bn = rc ? toNum(rc.blockNumber) : null;
     if (bn === null) return null;
