@@ -19,8 +19,14 @@ import { ogEscape, ogBig } from "./og.js";
 import { publishGuardRow, REPORT_MIN_RESERVE_USD } from "./report.js";
 import { dexLabel, fmtDay, fmtDayYear, fmtDayTime, fmtStamp, fmtLong, shortAddress } from "./tokfacts.js";
 
+/* ۲۷ نوامبر — برچسبِ زنجیره‌ی نمایشی: Solana | Robinhood Chain | Base (هر چیزِ دیگر = Base، مثلِ قبل).
+   Robinhood چکِ فروشِ سمتِ سرور ندارد → همه‌جا حکم null («not confirmed»)، حتی اگر کالر vd بدهد. */
+const RH = "Robinhood Chain";
+const chainName = (c) => (c === "Solana" ? "Solana" : c === RH ? RH : "Base");
+
 /* حکمِ نمایشی: "sell" | "nosell" (فقط با علتِ اثبات‌شده) | null */
 export function guardedKind(vd, chainLabel) {
+  if (chainLabel === RH) return { kind: null };
   const chain = chainLabel === "Solana" ? "solana" : "base";
   if (!vd || typeof vd !== "object") return { kind: null };
   const g = publishGuardRow({ v: vd.v, why: vd.why, cause: vd.cause }, chain);
@@ -70,7 +76,7 @@ export function tokenTitle(meta, vd, chainLabel) {
   if (!meta) return null;
   const lead = meta.symbol || meta.name || null;
   if (!lead) return null;
-  const chain = chainLabel === "Solana" ? "Solana" : "Base";
+  const chain = chainName(chainLabel);
   return lead + " (" + chain + ") \u2014 " + lowerWord(guardedKind(vd, chain)) + " \u00b7 Zaexa";
 }
 
@@ -82,11 +88,11 @@ export function tokenDescription(meta, vd, chainLabel, addr, tf) {
   if (!meta) return null;
   const sym = meta.symbol || null, name = meta.name || null;
   if (!sym && !name) return null;
-  const chain = chainLabel === "Solana" ? "Solana" : "Base";
+  const chain = chainName(chainLabel);
   const k = guardedKind(vd, chain);
   const emptyPool = k.kind === "nosell" && k.cause === "empty-pool";
   const head = identOf(sym, name) + " on " + chain + (addr ? ", contract " + shortAddress(addr) : "") +
-    ". Zaexa's last exit check: " + lowerWord(k) + ".";
+    ". Zaexa's " + (chain === RH ? "" : "last ") + "exit check: " + lowerWord(k) + ".";
   const liq = !emptyPool && meta.liquidity ? " Liquidity now " + meta.liquidity + "." : "";
   const fs = tf && tf.firstDate ? fmtDay(tf.firstDate) : null;
   const seen = fs ? " First seen in the Exit Report on " + fs + "." : "";
@@ -177,7 +183,7 @@ function panelHtml(nb, sb, name, sym, range) {
 
 export function tokenFactsBox(meta, vd, chainLabel, addr, tf) {
   if (!meta || !tf || typeof tf !== "object") return "";
-  const chain = chainLabel === "Solana" ? "Solana" : "Base";
+  const chain = chainName(chainLabel);
   const k = guardedKind(vd, chain);
   const emptyPool = k.kind === "nosell" && k.cause === "empty-pool";
   const rows = Array.isArray(tf.rows) ? tf.rows : [];
@@ -199,6 +205,12 @@ export function tokenFactsBox(meta, vd, chainLabel, addr, tf) {
     pool = lab && cr ? lab + " pool \u00b7 created " + cr : lab ? lab + " pool" : cr ? "Pool created " + cr : "";
   }
 
+  /* Robinhood: ردیفِ گزارش، خطِ زمانیِ چک و پیلِ Exit Report وجود ندارد — فقط کاشی‌های «Now» از meta */
+  if (chain === RH) {
+    return tiles
+      ? '<section class="tkFactsBox" aria-labelledby="tk-facts-h"><h2 id="tk-facts-h" class="tkfH">Token facts</h2><div class="tkfTiles">' + tiles + "</div></section>"
+      : "";
+  }
   const items = exitItems(vd, chain, tf);
   const tl = '<ol class="tkfTl">' + items.map((i) => '<li class="' + i.cls + '"><i></i><span>' + ex(i.text) + "</span><time>" + ex(i.time) + "</time></li>").join("") + "</ol>";
   const dates = (Array.isArray(tf.dates) ? tf.dates : []).slice().sort().reverse().slice(0, 5);
@@ -232,7 +244,7 @@ export function tokenSeo(meta, vd, chainLabel, addr, tf) {
   out.title = tokenTitle(meta, vd, chainLabel);
   out.desc = tokenDescription(meta, vd, chainLabel, addr, tf);
 
-  const chain = chainLabel === "Solana" ? "Solana" : "Base";
+  const chain = chainName(chainLabel);
   const k = guardedKind(vd, chain);
   const ident = identOf(sym, name);
 
@@ -243,6 +255,9 @@ export function tokenSeo(meta, vd, chainLabel, addr, tf) {
     const why = k.cause === "empty-pool" ? "pool is empty" : k.cause === "one-way-pool" ? "one-way pool" : "the sell reverts";
     chip = "No sell route quoted · " + why; cls += " n";
     pred = "found no sell route: " + why;
+  } else if (chain === RH) {
+    chip = "Not confirmed";
+    pred = "was not run: Zaexa has no sell-back check on Robinhood Chain yet, so a sell route is not confirmed (this is not a verdict that you cannot sell)";
   } else {
     chip = "Not confirmed";
     pred = "could not confirm a sell route (this is not a verdict that you cannot sell)";
@@ -257,7 +272,7 @@ export function tokenSeo(meta, vd, chainLabel, addr, tf) {
   else if (pool) money = " Its pools held about " + pool + ".";
   else if (vol) money = " Its pools had " + vol + " traded in the last 24 hours.";
 
-  const text = ident + " is a token on " + chain + ". Zaexa's last exit check " + pred + "." + money + tail;
+  const text = ident + " is a token on " + chain + ". " + (chain === RH ? "Zaexa's exit check " : "Zaexa's last exit check ") + pred + "." + money + tail;
   const chips = ['<span class="' + cls + '">Exit check: ' + ogEscape(chip) + "</span>"];
   if (pool) chips.push('<span class="fbChip">Pool ' + ogEscape(pool) + "</span>");
   if (vol) chips.push('<span class="fbChip">Vol 24h ' + ogEscape(vol) + "</span>");

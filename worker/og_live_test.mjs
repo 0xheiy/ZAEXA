@@ -539,6 +539,71 @@ for (const [mode, label] of [["error", "a 500 from upstream"], ["slow", "an upst
   console.log("[token facts live] real rewriter on the real index.html: box inside #tk-facts, specific title/description, Solana chip in the initial HTML (Base unchanged), tf null = old page, noindex unchanged, hostile strings inert; full pipeline with a real KV: pool/same-symbol/follow/report links, no extra upstream host");
 }
 
+/* ---- ۸ج. [token rh] /t/<0x…>?chain=robinhood روی workerd واقعی ----
+   فیکسچر شکلِ پاسخِ واقعیِ GT را دارد (price_usd رشته، relationships.top_pools). هیچ تماسِ verdictِ Base نباید برود. */
+{
+  const REAL = fs.readFileSync(path.join(here, "..", "web", "index.html"), "utf8");
+  const TSLA = "0xA1B2c3D4e5F60718293a4B5c6D7e8F9012345678";
+  const RHGT = (liq) => ({
+    data: {
+      id: "robinhood_" + TSLA.toLowerCase(), type: "token",
+      attributes: { address: TSLA.toLowerCase(), name: "Tesla", symbol: "TSLA", decimals: 18, image_url: "https://assets.example/tsla.png",
+        coingecko_coin_id: null, price_usd: "412.5500", fdv_usd: "9876543.21", total_reserve_in_usd: liq,
+        volume_usd: { h24: "123456.7" }, market_cap_usd: null },
+      relationships: { top_pools: { data: [{ id: "robinhood_0xpool", type: "pool" }] } },
+    },
+  });
+  const chipOf = (html) => (/<span class="tkChip" id="tk-chip"[^>]*>[\s\S]*?<\/span>\s*<a class="tkAddr/.exec(html) || [""])[0];
+  const boxOf = (html) => (/<section class="tkFactsBox"[\s\S]*?<\/section>/.exec(html) || [""])[0];
+  const fetchPage = async (qs, reply) => {
+    upstreamHits = []; upstreamReply = reply;
+    const m = mf(REAL);
+    const res = await m.dispatchFetch("https://zaexa.com/t/" + TSLA + qs);
+    const html = await res.text();
+    await m.dispose();
+    return { html, hits: upstreamHits.slice(), status: res.status };
+  };
+  const rh = await fetchPage("?chain=robinhood", RHGT("250500"));
+  ok(rh.status === 200, "[token rh] status " + rh.status);
+  ok(rh.hits.some((u) => u.includes("/networks/robinhood/tokens/" + TSLA)) && !rh.hits.some((u) => /\/networks\/base\//.test(u)),
+     "[token rh] GT robinhood meta requested, no Base network call: " + JSON.stringify(rh.hits));
+  ok(rh.hits.every((u) => /coingecko|geckoterminal/.test(u)), "[token rh] no Base verdict/RPC/DexScreener call: " + JSON.stringify(rh.hits));
+  const rc = chipOf(rh.html);
+  ok(rc.includes('data-chain="robinhood"') && rc.includes("<span>Robinhood Chain</span>") && rc.includes('fill="#00C805"') && !rc.includes("0052FF") && !rc.includes("<span>Base</span>"),
+     "[token rh] chip is the Robinhood chip: " + rc.slice(0, 220));
+  // آیکون عیناً همان که کلاینت می‌نشاند: کپیِ svgِ #srcOptRobinhood
+  const srcSvg = /id="srcOptRobinhood"[\s\S]*?(<svg[\s\S]*?<\/svg>)/.exec(REAL)[1];
+  ok(rc.includes(srcSvg), "[token rh] the chip icon is byte-identical to the client's #srcOptRobinhood svg");
+  ok(rh.html.includes("<title>TSLA (Robinhood Chain) \u2014 not confirmed \u00b7 Zaexa</title>") &&
+     rh.html.includes('property="og:title" content="TSLA (Robinhood Chain) \u2014 not confirmed \u00b7 Zaexa"'), "[token rh] title and og:title");
+  ok(!/Exit check: (Sell route quoted|No sell route)|exit check: (sell route quoted|no sell route)/.test(rh.html) && /Exit check: Not confirmed/.test(rh.html) && /exit check: not confirmed\./.test(rh.html), "[token rh] verdict is null: 'not confirmed' chip and description, never 'sell route quoted' without a check");
+  ok(new RegExp('property="og:image" content="https://zaexa\\.com/og/t/' + TSLA + '\\.png\\?v=1&amp;h=[0-9a-f]{8}&amp;chain=robinhood"').test(rh.html), "[token rh] og:image carries the chain");
+  ok(rh.html.includes('property="og:url" content="https://zaexa.com/t/' + TSLA + '?chain=robinhood"') && rh.html.includes('<link rel="canonical" href="https://zaexa.com/t/' + TSLA + '?chain=robinhood">'), "[token rh] og:url and canonical keep ?chain=robinhood");
+  ok(rh.html.includes('property="og:image:alt" content="TSLA on Robinhood Chain \u2014 Zaexa"'), "[token rh] image alt names the chain");
+  ok(new RegExp('id="tk-addr"[^>]*href="https://robinhoodchain\\.blockscout\\.com/token/' + TSLA + '"').test(rh.html) && !/basescan/.test(boxOf(rh.html) + (/id="tk-addr"[^>]*>/.exec(rh.html) || [""])[0]),
+     "[token rh] explorer link is the Robinhood explorer, never basescan");
+  const bx = boxOf(rh.html);
+  ok(bx.includes('<div class="k">Liquidity</div><div class="v">$250.5K</div>') && bx.includes('<div class="k">FDV</div><div class="v">$9.88M</div>') && !/Exit checks|In Exit Report|tkfPanel|tkfPool|First check/.test(bx),
+     "[token rh] facts box: Now tiles only, no report rows, no same-name block: " + bx.slice(0, 300));
+  ok(!/<meta name="robots"/.test(rh.html), "[token rh] liquidity above the minimum is indexable");
+  const thin = await fetchPage("?chain=robinhood", RHGT("120"));
+  ok(/<meta name="robots" content="noindex,follow">/.test(thin.html), "[token rh] liquidity below the report minimum -> noindex (Robinhood meta)");
+  const unk = await fetchPage("", RHGT("250500")), unk2 = await fetchPage("?chain=Robinhood", RHGT("250500")), unk3 = await fetchPage("?chain=solana&x=1", RHGT("250500"));
+  ok(unk.html === unk2.html && unk.html === unk3.html && unk.hits.some((u) => /\/networks\/base\/tokens\//.test(u)) && /\(Base\)/.test(unk.html) && !/property="og:url" content="[^"]*chain=robinhood/.test(unk.html) && !/og\/t\/[^"]*chain=robinhood/.test(unk.html),
+     "[token rh] an unknown chain value is ignored: same page as no param, Base network");
+  // کارتِ تصویر: ?chain=robinhood → کارتِ عمومی، بدونِ تماسِ بالادستی (نوارِ Robinhood در اطلسِ کارت نیست)
+  upstreamHits = []; upstreamReply = RHGT("250500");
+  const m2 = mf(REAL);
+  const ogr = await m2.dispatchFetch("https://zaexa.com/og/t/" + TSLA + ".png?v=1&h=00000000&chain=robinhood");
+  const buf = Buffer.from(await ogr.arrayBuffer());
+  const gen = await m2.dispatchFetch("https://zaexa.com/og.png");
+  const genBuf = Buffer.from(await gen.arrayBuffer());
+  await m2.dispose();
+  ok(ogr.status === 200 && ogr.headers.get("content-type") === "image/png" && buf.equals(genBuf) && upstreamHits.length === 0,
+     "[token rh] /og/t/<addr>.png?chain=robinhood honours the chain: generic card (never a Base-labelled one), no upstream call");
+  console.log("[token rh] workerd: GT robinhood meta, Robinhood chip (client svg byte-identical), '(Robinhood Chain) \u2014 not confirmed' title, chain on og:image/og:url/canonical, Robinhood explorer, Now-only facts, noindex by liquidity, unknown chain ignored, image route honours the chain, no Base verdict call");
+}
+
 /* ---- ۹. Exit value: تگ‌های /exit/<آدرس> و /og/exit/<آدرس>.png روی workerd (HTMLRewriter و Cache API واقعی) ----
    جهانِ ساختگی فقط یک کیفِ «فقط ETH» است (هلدینگ + یک دسته‌ی قیمت؛ کوت لازم نیست)، تا بدونِ شبکه‌ی واقعی
    همه‌ی مسیرِ سرور — محاسبه، کش، رندرِ PNG، تزریقِ تگ — روی موتورِ واقعی اجرا شود. */

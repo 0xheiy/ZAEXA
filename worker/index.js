@@ -160,7 +160,7 @@ async function gtUpstream(rest, env, opts) {
 
 import { ogTags, ogTitle, pickTokenMeta, pickDsMeta, pickCmcMeta } from "./og.js";
 import { tokenSeo, ogGuarded } from "./tokseo.js";
-import { tokFacts, idxPassStep, SOL_CHIP_INNER } from "./tokfacts.js";
+import { tokFacts, idxPassStep, SOL_CHIP_INNER, RH_CHIP_INNER } from "./tokfacts.js";
 import { ogImageResponse } from "./og-image.js";
 import { badgesRoute, runBadgesPass, baseRpcList, BADGES_CRON } from "./badges.js";
 import { tokenCardPng, renderable, logoFromJpeg } from "./og-token.js";
@@ -559,6 +559,22 @@ async function proxyGt(request, url, ctx, env) {
 const OG_NETWORK = "base";
 const OG_TIMEOUT_MS = 1200;
 
+/* ۲۷ نوامبر — زنجیره‌ی *صفحه*: آدرسِ EVM به‌تنهایی Base است (chainOf)؛ فقط پرچمِ دقیقِ
+   ?chain=robinhood آن را Robinhood می‌کند — همان قاعده‌ی کلاینت (BOOT_RH). هر مقدارِ دیگر
+   (حروفِ بزرگ، ناشناخته) نادیده گرفته می‌شود و رفتار عیناً قبلی است؛ سولانا هرگز پرچم نمی‌گیرد.
+   chains.js دست‌نخورده می‌ماند: شبکه‌ی GT این برچسب همین‌جا (ogGtNetwork) می‌آید. */
+function pageChainOf(addr, search) {
+  const c = chainOf(addr);
+  if (c !== "base") return c;
+  try {
+    const q = search instanceof URLSearchParams ? search : new URLSearchParams(search || "");
+    return q.get("chain") === "robinhood" ? "robinhood" : "base";
+  } catch (e) {
+    return "base";
+  }
+}
+const ogGtNetwork = (ck) => (ck === "robinhood" ? "robinhood" : gtNetworkOf(ck) || OG_NETWORK);
+
 /* سقفِ کلِ خط‌لوله‌ی کارت — متادیتا + verdict، هر دو. یک آدم پشتِ این
    درخواست منتظر است؛ handlerهای HTMLRewriter پایین‌تر همین Promiseها را
    await می‌کنند، پس هر میلی‌ثانیه‌ی اینجا یک میلی‌ثانیه‌ی صفحه‌ی سفید است.
@@ -584,11 +600,14 @@ export const VD_CACHE_HOST = "zaexa-verdict.internal";
    signal.aborted می‌گوید تایم‌اوت بود یا نه) از «بدنه‌ی غیرقابلِ‌پارس/شکلِ
    بد» فقط با دو مرحله‌ی جدا ممکن است — یک try مشترک هر دو را زیرِ یک
    catch گم می‌کرد. */
-async function ogFetchMetaDetail(addr, env) {
+async function ogFetchMetaDetail(addr, env, chainKey) {
   // شبکه از رویِ خودِ آدرس، نه از رویِ OG_NETWORK — از امروز این تابع هم
   // برای Base هم برای سولانا صدا زده می‌شود (/t/<mint سولانا> دیگر ۴۰۴
   // نمی‌گیرد)، و همین یک خط بدونِ هیچ تغییری هر دو را درست می‌فهمد.
-  const network = gtNetworkOf(chainOf(addr)) || OG_NETWORK;
+  // ۲۷ نوامبر: chainKey (اختیاری) = زنجیره‌ی صفحه (pageChainOf)؛ «robinhood» شبکه‌ی GT همان را می‌خواهد.
+  // بدونِ آن (همه‌ی فراخوانیِ قبلی) رفتار بایت‌به‌بایت همان است.
+  const ck = chainKey || chainOf(addr);
+  const network = ogGtNetwork(ck);
   const key = (env && typeof env.CG_KEY === "string" && env.CG_KEY) || "";
   const rest = "networks/" + network + "/tokens/" + addr;
   const target = (key ? UPSTREAM_KEYED : UPSTREAM_FREE) + "/" + rest;
@@ -637,7 +656,7 @@ async function ogFetchMetaDetail(addr, env) {
      decimals null باشند حکمِ Base صادقانه «نامعلوم» می‌شود؛ حکمِ سولانا
      هیچ‌کدام را لازم ندارد. تایم‌اوتِ جداگانه؛ بعد از تایم‌اوتِ GT نمی‌رود. */
   if (!out.meta && out.why !== "meta:timeout") {
-    const ds = await dsFetchMeta(addr, chainOf(addr), env);
+    const ds = await dsFetchMeta(addr, ck, env);   // robinhood: dsFetchMeta فقط base/solana را می‌شناسد → null
     if (ds) return { meta: ds, why: null };
   }
   return out;
@@ -672,8 +691,8 @@ async function dsFetchMeta(addr, chain, env) {
   }
 }
 
-async function ogFetchMeta(addr, env) {
-  return (await ogFetchMetaDetail(addr, env)).meta;
+async function ogFetchMeta(addr, env, chainKey) {
+  return (await ogFetchMetaDetail(addr, env, chainKey)).meta;
 }
 
 /* نسخه‌ی دسته‌ایِ ogFetchMetaDetail — فقط Base، فقط برایِ گذرِ گزارش (worker/
@@ -2378,7 +2397,7 @@ function injectOg(res, url, addr, metaPromise, vdPromise, chain, tfPromise) {
         // تا سرِ نخِ زمانی هر دو handler یکی باشد — نه اینکه عنوان زودتر
         // از verdict چاپ شود و بعد head دوباره صبر کند.
         const [meta, vd, tf] = await Promise.all([metaPromise, vdPromise, tfP]);
-        el.setInnerContent(seoOf(meta, vd, tf).title || ogTitle(meta), { html: false });
+        el.setInnerContent(seoOf(meta, vd, tf).title || ogTitle(meta, chain), { html: false });
       },
     })
     .on("head", {
@@ -2412,6 +2431,12 @@ function injectOg(res, url, addr, metaPromise, vdPromise, chain, tfPromise) {
        همان آیکون و متنی که کلاینت (paintReportNetwork) می‌نشاند از سرور می‌آید. Base دست‌نخورده. */
     .on("#tk-chip", {
       element(el) {
+        if (chain === "Robinhood Chain") {
+          // ۲۷ نوامبر: همان آیکون و متنی که کلاینت (paintReportNetwork("robinhood")) می‌نشاند
+          el.setAttribute("data-chain", "robinhood");
+          el.setInnerContent(RH_CHIP_INNER, { html: true });
+          return;
+        }
         if (chain !== "Solana") return;
         el.setAttribute("data-chain", "solana");
         el.setInnerContent(SOL_CHIP_INNER, { html: true });
@@ -2423,7 +2448,7 @@ function injectOg(res, url, addr, metaPromise, vdPromise, chain, tfPromise) {
       async element(el) {
         const [meta, vd, tf] = await Promise.all([metaPromise, vdPromise, tfP]);
         if (!tf || !seoOf(meta, vd, tf).facts) return;
-        el.setAttribute("href", (chain === "Solana" ? "https://solscan.io/token/" : "https://basescan.org/token/") + addr);
+        el.setAttribute("href", (chain === "Solana" ? "https://solscan.io/token/" : chain === "Robinhood Chain" ? "https://robinhoodchain.blockscout.com/token/" : "https://basescan.org/token/") + addr);
         el.setAttribute("title", addr);
         el.setInnerContent(addr.slice(0, 6) + "\u2026" + addr.slice(-4), { html: false });
       },
@@ -2515,6 +2540,10 @@ async function ogTokenRoute(request, url, env, ctx, addr) {
   try {
     const chainKey = chainOf(addr);
     if (!chainKey) return ogGenericFallback(request, url);
+    /* ۲۷ نوامبر: ?chain=robinhood را می‌پذیرد (og:image صفحه‌ی توکنِ Robinhood آن را دارد). پیکسلِ نوارِ بالای کارت
+       (Base/Solana) از اطلسِ ازپیش‌ساخته می‌آید و نوارِ Robinhood ندارد؛ کشیدنِ آن با برچسبِ «Base» غلط است
+       → کارتِ عمومی (همان بازگشتِ همیشگی)، بدونِ هیچ تماسِ GT یا verdict. پرچمِ دیگر نادیده گرفته می‌شود. */
+    if (pageChainOf(addr, url.searchParams) === "robinhood") return ogGenericFallback(request, url);
     const store = cacheStore();
     const cacheKey = new Request(url.toString(), { method: "GET" });
     if (store) {
@@ -5564,17 +5593,22 @@ export default {
          لحظه‌ای که متادیتا برگشت (که خودش می‌تواند تا OG_TIMEOUT_MS طول
          بکشد و مهلتِ verdict را بی‌صدا آب کند). */
       const deadlineAt = Date.now() + OG_BUDGET_MS;
-      const metaPromise = withinLimit ? ogFetchMeta(addr, env) : null;
+      /* ۲۷ نوامبر: زنجیره‌ی صفحه — فقط ?chain=robinhood روی آدرسِ EVM آن را Robinhood می‌کند؛ بقیه‌ی مقدارها نادیده‌اند */
+      const pageChain = pageChainOf(addr, url.searchParams);
+      const metaPromise = withinLimit ? ogFetchMeta(addr, env, pageChain) : null;
       /* verdict فقط بعد از متادیتا معنا دارد (به decimals/priceUsd همان
          نیاز دارد)، پس زنجیر می‌شود، نه موازیِ کامل — ولی چون خودش هم یک
          Promise جداست، صفحه هنوز پشتِ آن صف نمی‌ایستد؛ هر دو Promise با
          هم در injectOg پایین await می‌شوند.
          روی سقف نرخ metaPromise اصلاً null است، پس اینجا هم هیچ verdict‌ای
          ساخته نمی‌شود — دقیقاً همان استدلالِ metaPromise بالا. */
-      const vdPromise = metaPromise ? metaPromise.then((m) => ogFetchVerdictDetail(addr, m, deadlineAt, env, ctx)) : null;
+      /* Robinhood: چکِ فروشِ سمتِ سرور نداریم → verdict همیشه null («not confirmed»)؛ هیچ تماسِ verdictِ Base نمی‌رود */
+      const vdPromise = metaPromise
+        ? (pageChain === "robinhood" ? metaPromise.then(() => null) : metaPromise.then((m) => ogFetchVerdictDetail(addr, m, deadlineAt, env, ctx)))
+        : null;
       /* ۲۶ نوامبر — «Token facts»: ردیف‌های گزارش + هم‌نام‌ها از KV (فقط KV، بدونِ تماسِ بالادستی)،
          زیرِ همان مهلتِ OG_BUDGET_MS؛ تایم‌اوت/خطا → null و صفحه مثلِ قبل. */
-      const tfPromise = metaPromise ? tokFacts(addr, chainOf(addr), env, deadlineAt, metaPromise) : null;
+      const tfPromise = metaPromise ? tokFacts(addr, pageChain, env, deadlineAt, metaPromise) : null;
       /* ⚠️ «/app» نه «/». از روزی که صفحه‌ی معرفی روی ریشه نشست، «/» دیگر
          اپ نیست. اگر این خط روی «/» بماند، هر لینکِ /t/<آدرس> صفحه‌ی
          معرفی را باز می‌کند و اپ هرگز بالا نمی‌آید — و چون ۲۰۰ برمی‌گردد،
@@ -5583,7 +5617,7 @@ export default {
       const res = await env.ASSETS.fetch(new Request(new URL("/app", url), request));
       // همان chainOf(addr) که ogFetchVerdict بالاتر برای انتخابِ verdictِ
       // درست به کار می‌برد — یک منبعِ حقیقت، نه تشخیصِ دومی داخلِ og.js.
-      const chain = chainOf(addr) === "solana" ? "Solana" : "Base";
+      const chain = pageChain === "solana" ? "Solana" : pageChain === "robinhood" ? "Robinhood Chain" : "Base";
       return withinLimit ? injectOg(res, url, addr, metaPromise, vdPromise, chain, tfPromise) : res;
     }
     // بقیه‌ی سایت دست‌نخورده از فایل‌های ثابت می‌آید.
@@ -5612,7 +5646,7 @@ export default {
 };
 
 // برای تست‌ها — در زمان اجرا روی Worker استفاده نمی‌شود.
-export { injectOg, PATH_OK, QUERY_OK, ttlFor, EV_OK, EV_DETAIL_OK, EV_SURFACE_OK, EV_MAX_BODY, pairsRowsFor };
+export { injectOg, pageChainOf, PATH_OK, QUERY_OK, ttlFor, EV_OK, EV_DETAIL_OK, EV_SURFACE_OK, EV_MAX_BODY, pairsRowsFor };
 export { rateOk, rlHits, RL_LIMIT, RL_WINDOW_MS };
 export { OG_NETWORK, OG_TIMEOUT_MS, ogFetchMeta, ogFetchVerdict, ogFetchMetaMany };
 export { baseVenueCovered, baseVenueCoveredDetail, ogFetchVerdictDetail };

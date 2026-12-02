@@ -153,10 +153,11 @@ const PITCH =
 /* عنوان و توضیح.
    وقتی داده نداریم (بالادست نداد، یا دیر کرد) کارت **عمومی** می‌شود، نه
    غلط. یک کارت عمومی از یک کارت با نام اشتباه خیلی بهتر است. */
-export function ogTitle(meta) {
+export function ogTitle(meta, chain) {
   const sym = meta && meta.symbol;
   const name = meta && meta.name;
-  if (!sym && !name) return "Token on Base — Zaexa";
+  // ۲۷ نوامبر: فقط Robinhood برچسبِ خودش را دارد؛ Base/Solana/غیابِ آرگومان عیناً همان قبلی
+  if (!sym && !name) return chain === "Robinhood Chain" ? "Token on Robinhood Chain — Zaexa" : "Token on Base — Zaexa";
   if (!sym) return name + " — Zaexa";
   if (!name || name.toLowerCase() === sym.toLowerCase()) return sym + " — Zaexa";
   return sym + " · " + name + " — Zaexa";
@@ -220,7 +221,8 @@ function fnv1aHex(str) {
 /* over (اختیاری): { title, desc } — عنوان/توضیحِ مخصوصِ توکن (worker/tokseo.js)؛ بدونِ آن
    یا با مقدارِ خالی همان ogTitle/ogDescription همیشگی می‌آید. */
 export function ogTags(meta, addr, origin, verdict, chain, cause, over) {
-  const title = (over && over.title) || ogTitle(meta);
+  const rh = chain === "Robinhood Chain";   // ۲۷ نوامبر: آدرس‌های canonical/og:url/og:image پرچمِ زنجیره را نگه می‌دارند
+  const title = (over && over.title) || ogTitle(meta, chain);
   const desc = (over && over.desc) || ogDescription(meta, verdict, chain, cause);
   let img = origin + OG_IMAGE_PATH + "?v=" + OG_IMAGE_V;
   let alt = "Zaexa";
@@ -231,10 +233,10 @@ export function ogTags(meta, addr, origin, verdict, chain, cause, over) {
     const parts = [meta.symbol, meta.name || "", meta.liquidity || "", meta.vol24 || "", verdict || "", ch];
     if (verdict === "nosell" && ch !== "Solana" && (cause === "empty-pool" || cause === "sell-reverts" || cause === "one-way-pool")) parts.push(cause);
     const h = fnv1aHex(parts.join("|"));
-    img = origin + "/og/t/" + addr + ".png?v=" + OG_TOKEN_IMAGE_V + "&h=" + h;
+    img = origin + "/og/t/" + addr + ".png?v=" + OG_TOKEN_IMAGE_V + "&h=" + h + (rh ? "&chain=robinhood" : "");
     alt = meta.symbol + " on " + ch + " — Zaexa";
   }
-  const canonical = origin + "/t/" + addr;
+  const canonical = origin + "/t/" + addr + (rh ? "?chain=robinhood" : "");
   const m = (attr, k, v) =>
     "<meta " + attr + '="' + k + '" content="' + ogEscape(v) + '">';
   return [

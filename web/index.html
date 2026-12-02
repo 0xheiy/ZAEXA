@@ -2177,7 +2177,8 @@ html:not(.ctaReady) #actBtn:disabled,html:not(.ctaReady) #solSwapBtn:disabled{ba
 .wlHead .wlClose{display:none;margin-left:0;font-size:14px;line-height:1}
 /* گوشی (≤۹۴۰): همان پاپ‌اوور به شکل شیتِ fixed زیرِ هدر؛ اسکرولِ بدنه قفل نمی‌شود */
 @media(max-width:940px){.wlHead .wlClose{display:inline-grid}}
-.wlList{overflow-y:auto;min-height:0;padding:0 14px 6px;overscroll-behavior:contain}
+.wlList{overflow-y:auto;min-height:0;padding:0 14px 6px;overscroll-behavior:contain;scrollbar-width:thin}
+.wlConnect{margin:0 0 14px;min-height:36px}
 .wlEmpty{margin:0;padding:6px 0 14px;font-size:12.5px;line-height:1.6;color:var(--tx3)}
 .wlStatus{margin:0;padding:0 14px 12px;font-size:11.5px;line-height:1.5;color:var(--tx3);flex:none}
 .wlStatus:empty{display:none}
@@ -3050,7 +3051,7 @@ try{(function(){
       <h4>Resources</h4>
       <a href="#faq" id="faqLink">How it works &amp; FAQ</a>
       <span class="footRow">
-        <span class="footLbl">Contract on BaseScan</span>
+        <span class="footLbl" id="ctrLbl">Contract on BaseScan</span>
         <a id="ctrLink" target="_blank" rel="noopener" class="mono"></a>
       </span>
       <a href="https://github.com/0xheiy/ZAEXA" target="_blank" rel="noopener">Source on GitHub</a>
@@ -4814,7 +4815,8 @@ function shareCtx(btn){
   }
   if(!verdict)verdict="Exit not checked yet";
   const age=Number.isFinite(at)&&at>0?agoText(at):"—";
-  const text=(sym||"Token")+" on "+(sol?"Solana":"Base")+" — "+verdict+" · checked "+age;
+  // نامِ زنجیره در متنِ اشتراک هم باید با لینک یکی باشد (Robinhood، نه «Base»)
+  const text=(sym||"Token")+" on "+(sol?"Solana":activeChain==="robinhood"?"Robinhood Chain":"Base")+" — "+verdict+" · checked "+age;
   return {link,text,summary:text+" · "+link};
 }
 let shareMenuBtn=null;
@@ -6910,6 +6912,7 @@ function setChain(next){
   solInvalidateQuote();
   activeChain=next;
   storeChain(next);
+  footContractPaint();
   if(next==="robinhood"){
     // هر کارِ نیمه‌کاره‌ی Base (کوتِ زمان‌بندی‌شده، نمودار، اسکن) همین‌جا باطل می‌شود؛ جوابِ دیررسشان نادیده گرفته می‌شود
     clearTimeout(qTimer);currentPlan=null;++quoteSeq;++chartSeq;++scanSeq;++exitSeq;
@@ -7936,7 +7939,16 @@ function paintSrc(){
 /* Browser-only watchlist. Only public token identifiers and labels are stored.
    Chain + address is the identity; Base and Robinhood are case-insensitive, Solana is not.
    ETH/SOL بومی با نشانیِ توکنِ بسته‌بندی‌شده‌شان ذخیره می‌شوند (همان قاعده‌ی watchAddr): WETH و ETH عمداً یک ردیف‌اند. */
-const SAVED_WATCH_KEY="zaexa.watchlist.v1",SAVED_WATCH_MAX=30;
+/* ۲۷ نوامبر — دیده‌بان به کیف‌پول تعلق دارد (تصمیمِ مالک). مالک = نشانیِ EVMِ وصل‌شده (کوچک‌حرف)؛ وگرنه کلیدِ عمومیِ
+   Solanaِ وصل‌شده (حساسِ حروف)؛ وگرنه هیچ. اگر هر دو وصل باشند EVM برنده است. کلیدِ ذخیره zaexa.watchlist.v2:<مالک>.
+   zaexa.watch.active = مالکِ فعلی، فقط تا وقتی کیف‌پول وصل است (pairs.html آن را می‌خواند).
+   ⚠️ هنوز فقط داخلِ همین مرورگر است: هیچ‌چیز به هیچ سروری نمی‌رود و روی دستگاهِ دیگر دیده نمی‌شود؛ «متعلق به کیف‌پول» یعنی
+   فهرستِ هر کیف‌پول جداست، نه اینکه با کیف‌پول همگام شود. بدونِ کیف‌پول هیچ فهرستی خوانده یا نوشته نمی‌شود.
+   v1 (قدیمی، بدونِ کیف‌پول) فقط یک بار به *اولین* مالکی که وصل می‌شود ادغام و پاک می‌شود. */
+const SAVED_WATCH_V1="zaexa.watchlist.v1",SAVED_WATCH_V2="zaexa.watchlist.v2:",SAVED_WATCH_ACTIVE="zaexa.watch.active",SAVED_WATCH_MAX=30;
+const SAVED_WATCH_LOCKED="Connect a wallet to use your watchlist";
+let savedWatchOwner=null,savedWatchOwnerInit=false;
+const savedWatchStoreKey=()=>savedWatchOwner?SAVED_WATCH_V2+savedWatchOwner:null;
 let savedWatchRows=[],savedWatchReady=false,savedWatchSeq=0;
 const savedWatchPrices=new Map();
 function savedWatchClean(row){
@@ -7955,7 +7967,9 @@ const savedWatchChainName=chain=>chain==='base'?'Base':chain==='robinhood'?'Robi
 // Base: /t/<آدرس>؛ Solana: همان رفتارِ قبلی (/t/<mint>)؛ Robinhood: صفحه‌ی توکنِ Robinhood با پرچمِ chain (قالبِ موجودِ /t/0x…?chain=robinhood)
 const savedWatchHref=row=>'/t/'+encodeURIComponent(row.address)+(row.chain==='robinhood'?'?chain=robinhood':'');
 function savedWatchRead(){
-  const raw=localStorage.getItem(SAVED_WATCH_KEY);
+  const sk=savedWatchStoreKey();
+  if(!sk)return [];                    // بدونِ کیف‌پول: هیچ فهرستی خوانده نمی‌شود
+  const raw=localStorage.getItem(sk);
   if(!raw)return [];
   if(raw.length>50000)throw new Error('Invalid watchlist');
   const parsed=JSON.parse(raw);
@@ -8022,19 +8036,71 @@ function savedWatchSelection(){
   for(const [id,chain] of [['baseWatch',savedWatchEvmChain()],['solWatch','solana'],['tokenWatch',activeChain],['swapWatch',activeChain]]){
     const b=$(id);if(!b)continue;
     const row=id==='swapWatch'?savedWatchReceived(chain):savedWatchCurrent(chain),on=!!row&&savedWatchRows.some(r=>savedWatchKey(r)===savedWatchKey(row));
-    b.disabled=!row;b.setAttribute('aria-pressed',String(on));b.textContent=on?'★':'☆';
+    b.disabled=!row||!savedWatchOwner;b.setAttribute('aria-pressed',String(on));b.textContent=on?'★':'☆';
     const lab=(on?'Stop watching ':'Watch ')+(row&&row.symbol?row.symbol:'token');
+    if(!savedWatchOwner){b.setAttribute('aria-label',SAVED_WATCH_LOCKED);b.title=SAVED_WATCH_LOCKED;continue;}
     b.setAttribute('aria-label',lab);b.title=row?lab:'Select a token first';
   }
 }
-function savedWatchStatus(text){$('savedStatus').textContent=text;watchStatusText=text||'';document.querySelectorAll('.wlStatus').forEach(n=>{n.textContent=watchStatusText;});}
+function savedWatchOwnerNow(){
+  // let-هایی که ممکن است هنوز مقداردهی نشده باشند (paintWallet پیش از پایانِ اسکریپت صدا می‌خورد) → try
+  try{if(typeof account==='string'&&account)return account.toLowerCase();}catch{}
+  try{if(solAccount&&typeof solAccount.address==='string'&&solAccount.address)return solAccount.address;}catch{}
+  return null;
+}
+/* v1 → اولین مالک. ادغام: ردیف‌های فعلیِ مالک اول، بعد v1؛ تکراری (زنجیره+نشانی) حذف، سقفِ ۳۰ ردیفِ معتبر،
+   ردیفِ نافهمیده (زنجیره‌ی ناشناس، فیلدِ آینده) عیناً می‌ماند. فقط پس از نوشتنِ موفقِ v2، v1 پاک می‌شود. */
+function savedWatchMigrate(owner){
+  let rawV1;
+  try{rawV1=localStorage.getItem(SAVED_WATCH_V1);}catch{return;}
+  if(rawV1===null)return;
+  let old;
+  try{if(rawV1.length>50000)return;old=JSON.parse(rawV1);}catch{return;}   // نخوانا: دست نمی‌زنیم
+  if(!Array.isArray(old))return;
+  const k=SAVED_WATCH_V2+owner;
+  let cur=[];
+  try{const t=localStorage.getItem(k);if(t&&t.length<=50000){const j=JSON.parse(t);if(Array.isArray(j))cur=j;}}catch{cur=[];}
+  const seen=new Set(),out=[];let n=0;
+  const take=arr=>arr.forEach((r,i)=>{
+    const c=i<300?savedWatchClean(r):null;
+    if(!c){out.push(r);return;}
+    const key=savedWatchKey(c);
+    if(seen.has(key)||n>=SAVED_WATCH_MAX)return;
+    seen.add(key);n++;out.push(r);
+  });
+  take(cur);take(old);
+  const txt=JSON.stringify(out);
+  if(txt.length>50000)return;
+  try{localStorage.setItem(k,txt);localStorage.removeItem(SAVED_WATCH_V1);}catch{}
+}
+/* مالک را از وضعیتِ کیف‌پول می‌گیرد؛ تغییر ← فهرست عوض، ستاره‌ها/پنل‌ها دوباره. از paintWallet / solPaintWallet صدا می‌خورد
+   (اتصال، قطع، accountsChanged). force فقط هنگامِ راه‌اندازی است (تا active کهنه‌ی تب بسته‌شده پاک شود). */
+function savedWatchOwnerSync(force){
+  const next=savedWatchOwnerNow();
+  if(!force&&savedWatchOwnerInit&&next===savedWatchOwner)return;
+  savedWatchOwnerInit=true;
+  const changed=next!==savedWatchOwner;
+  savedWatchOwner=next;
+  try{if(next)localStorage.setItem(SAVED_WATCH_ACTIVE,next);else localStorage.removeItem(SAVED_WATCH_ACTIVE);}catch{}
+  if(next)savedWatchMigrate(next);
+  savedWatchRows=[];
+  if(next){try{savedWatchRows=savedWatchRead();}catch{savedWatchStatus('Your saved list could not be read. New saves will replace it.');}}
+  if(!savedWatchReady)return;
+  ++savedWatchSeq;
+  if(changed)savedWatchStatus('');
+  savedWatchRender();
+  if(next&&savedWatchRows.length&&(($('savedWatch').open)||watchSurfaceOpen()))savedWatchRefresh();
+}
+function savedWatchStatus(text){$('savedStatus').textContent=text;watchStatusText=(text===SAVED_WATCH_LOCKED)?'':(text||'');document.querySelectorAll('.wlStatus').forEach(n=>{n.textContent=watchStatusText;});}
 /* ⚠️ نوشتن هرگز ردیفی را که نمی‌فهمد دور نمی‌ریزد (زنجیره‌ی ناشناس، فیلدِ آینده، ردیفِ Robinhood در نسخه‌ی قدیمی):
    آرایه‌ی خامِ ذخیره‌شده دوباره خوانده می‌شود، ردیف‌های فهمیده‌شده فقط اگر در فهرستِ جدید هستند می‌مانند، بقیه عیناً،
    و ردیف‌های تازه ته‌اش می‌آیند. سقف: ۳۰ ردیفِ معتبر و ۵۰۰۰۰ نویسه. */
 function savedWatchMerge(rows){
+  const sk=savedWatchStoreKey();
+  if(!sk)throw new Error('No wallet');
   let raw=[];
   try{
-    const txt=localStorage.getItem(SAVED_WATCH_KEY);
+    const txt=localStorage.getItem(sk);
     if(txt&&txt.length<=50000){const j=JSON.parse(txt);if(Array.isArray(j))raw=j;}
   }catch{raw=[];}
   const want=new Set(rows.map(savedWatchKey)),kept=new Set(),out=[];
@@ -8050,7 +8116,8 @@ function savedWatchMerge(rows){
   return txt;
 }
 function savedWatchCommit(rows,message){
-  try{localStorage.setItem(SAVED_WATCH_KEY,savedWatchMerge(rows));}
+  if(!savedWatchOwner){savedWatchStatus(SAVED_WATCH_LOCKED);return false;}
+  try{localStorage.setItem(savedWatchStoreKey(),savedWatchMerge(rows));}
   catch{savedWatchStatus('Could not save in this browser. Check your storage settings and try again.');watchPopOpen();return false;}
   savedWatchRows=rows;++savedWatchSeq;savedWatchRender();savedWatchStatus(message);return true;
 }
@@ -8061,6 +8128,7 @@ function savedWatchToggle(chain){
 // برمی‌گرداند false فقط وقتی فهرست پر است؛ quiet=true یعنی پنل را باز نکن (ستاره‌ی تابلو)
 function savedWatchToggleRow(row,quiet){
   if(!row)return true;
+  if(!savedWatchOwner){savedWatchStatus(SAVED_WATCH_LOCKED);return true;}   // «پر است» نیست؛ ستاره‌ها از پیش غیرفعال‌اند
   // Merge the latest persisted list before editing, including edits in another tab.
   try{savedWatchRows=savedWatchRead();}catch{}
   const key=savedWatchKey(row),on=savedWatchRows.some(r=>savedWatchKey(r)===key);
@@ -8075,7 +8143,7 @@ function savedWatchRender(){
   $('savedCount').textContent=String(savedWatchRows.length);
   $('savedRefresh').disabled=savedWatchRows.length===0;
   const box=$('savedList');box.replaceChildren();
-  if(!savedWatchRows.length){const p=document.createElement('p');p.className='savedEmpty';p.textContent='Keep tokens here with the ☆ star beside a token’s exit check.';box.append(p);}
+  if(!savedWatchRows.length){const p=document.createElement('p');p.className='savedEmpty';p.textContent=savedWatchOwner?'Keep tokens here with the ☆ star beside a token’s exit check.':SAVED_WATCH_LOCKED+'.';box.append(p);}
   const el=(tag,cls,text)=>{const n=document.createElement(tag);n.className=cls;if(text!=null)n.textContent=text;return n;};
   for(const row of savedWatchRows){
     const key=savedWatchKey(row),wrap=el('div','savedRow'),a=el('a','savedLink');
@@ -8216,7 +8284,20 @@ function watchRailPlace(){
   // بالای ریل = بالای اولین کارتِ محتوا (نوار Market watch)؛ اگر کارتی دیده نشد، زیرِ هدر
   const tops=[...document.querySelectorAll("main .card,main .marketWatch")].filter(e=>e.getClientRects().length>0&&!e.closest("#watchRail,#watchPop,#savedWatch")).map(e=>e.getBoundingClientRect().top+scrollY);
   const top=Math.max(0,Math.round(tops.length?Math.min(...tops):h.offsetHeight+16));
-  r.style.left=Math.round(watchRailSide==="left"?Math.max(8,mr.left+pl-24-r.offsetWidth):mr.right-pr+24)+"px";r.style.top=top+"px";r.style.maxHeight="calc(100vh - "+top+"px - 16px)";
+  r.style.left=Math.round(watchRailSide==="left"?Math.max(8,mr.left+pl-24-r.offsetWidth):mr.right-pr+24)+"px";r.style.top=top+"px";
+  watchRailFit();
+}
+/* ۲۷ نوامبر — ریل هرگز زیر/روی فوتر نمی‌رود. ریل fixed است (نه داخلِ ستونِ سند)، پس «ته» را خودمان می‌بندیم:
+   بلندیِ بیشینه = min(پایینِ نما − ۲۴px، بالای فوتر − ۱۲px) − بالای ریل؛ هدرِ پنل (عنوان/شمارنده/refresh/جابه‌جایی) flex:none است
+   و فقط .wlList اسکرول می‌کند. با اسکرولِ صفحه (فوتر وارد نما می‌شود) دوباره حساب می‌شود. */
+function watchRailFit(){
+  const r=$("watchRail");if(!r||r.hidden)return;
+  const top=parseFloat(r.style.top)||0,ft=document.querySelector("footer");
+  let bottom=innerHeight-24;
+  if(ft){const fr=ft.getBoundingClientRect();if(fr.height>0)bottom=Math.min(bottom,fr.top-12);}
+  const h=Math.max(0,Math.floor(bottom-top));
+  r.style.maxHeight=h+"px";
+  r.style.visibility=h<96?"hidden":"";   // جایی برای سرتیتر نمانده (فوتر تا زیرِ ریل بالا آمده)
 }
 // روی گوشی پاپ‌اوور شیتِ fixed است؛ بالایش = پایینِ هدر + ۸
 // پاپ‌اوور/شیت همیشه fixed است: بالا = پایینِ هدر + ۸؛ چپ/راست = لبه‌های کارتِ سواپ (اگر نبود، اجتماعِ کارت‌های محتوا)
@@ -8231,9 +8312,19 @@ function watchPopPlace(){
   const l=Math.min(...rs.map(r=>r.left)),r=Math.max(...rs.map(r=>r.right));
   p.style.setProperty("--wlLeft",l+"px");p.style.setProperty("--wlW",(r-l)+"px");
 }
+/* ۲۷ نوامبر — روی دسکتاپ (۹۴۱+) پاپ‌اوور هم هرگز روی فوتر نمی‌افتد: بلندی = min(۷۰vh، پایینِ نما − ۲۴، بالای فوتر − ۱۲) − بالای پاپ‌اوور.
+   گوشی (≤۹۴۰) دست‌نخورده می‌ماند (شیتِ fixed با max-height خودِ CSS). */
+function watchPopFit(){
+  const p=$("watchPop");if(!p||p.hidden)return;
+  if(innerWidth<=940){p.style.removeProperty("max-height");return;}
+  const top=p.getBoundingClientRect().top,ft=document.querySelector("footer");
+  let bottom=innerHeight-24;
+  if(ft){const fr=ft.getBoundingClientRect();if(fr.height>0)bottom=Math.min(bottom,fr.top-12);}
+  p.style.maxHeight=Math.max(0,Math.floor(Math.min(innerHeight*0.7,bottom-top)))+"px";
+}
 function watchPopOpen(){
   const w=$("watchWrap"),p=$("watchPop");if(!w||w.hidden||!p||!p.hidden)return;
-  watchPopPlace();p.hidden=false;$("watchBtn").setAttribute("aria-expanded","true");
+  watchPopPlace();p.hidden=false;$("watchBtn").setAttribute("aria-expanded","true");watchPopFit();
 }
 function watchPopClose(focusBack){
   const p=$("watchPop"),b=$("watchBtn");if(!p||p.hidden)return;
@@ -8270,7 +8361,16 @@ function watchPanelFill(root){
     head.append(mv);
   }
   const list=el("div","wlList");
-  if(!n)list.append(el("p","wlEmpty","Star a token to keep it here."));
+  if(!savedWatchOwner){
+    // بدونِ کیف‌پول: حالتِ خالی با همان جمله و دکمه‌ی اتصالِ موجود (روی صفحه‌ی توکنِ Robinhood اتصال وجود ندارد → دکمه نیست)
+    const em=el("p","wlEmpty",SAVED_WATCH_LOCKED+".");list.append(em);
+    const cb=$("connectBtn");
+    if(cb&&!cb.disabled){
+      const b=el("button","chip solid wlConnect","Connect wallet");b.type="button";
+      b.onclick=()=>{if(root.id==="watchPop")watchPopClose(false);cb.click();};
+      list.append(b);
+    }
+  }else if(!n)list.append(el("p","wlEmpty","Star a token to keep it here."));
   for(const row of savedWatchRows){
     const key=savedWatchKey(row),sym=row.symbol||shortAddr(row.address),wrap=el("div","wlRow"),a=el("a","wlLink");
     a.href=savedWatchHref(row);a.title=row.name||row.symbol||row.address;
@@ -8313,20 +8413,23 @@ function initWatchSurfaces(){
   // ✕ ردیف را از DOM برمی‌دارد؛ contains(target) پاپ‌اوور را غلط می‌بست، پس composedPath
   document.addEventListener("click",e=>{const p=$("watchPop");if(!p||p.hidden)return;if(!e.composedPath().includes($("watchWrap")))watchPopClose(false);});
   document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("watchPop").hidden){e.preventDefault();watchPopClose(true);}});
-  addEventListener("resize",()=>{try{watchSurfaceSync();watchPopPlace();}catch{}});
+  addEventListener("resize",()=>{try{watchSurfaceSync();watchPopPlace();watchPopFit();}catch{}});
   try{const mn=document.querySelector("main");if(mn&&window.ResizeObserver)new ResizeObserver(()=>{try{watchRailPlace();}catch{}}).observe(mn);}catch{}
+  let railRaf=0;
+  addEventListener("scroll",()=>{if(railRaf)return;railRaf=requestAnimationFrame(()=>{railRaf=0;try{watchRailFit();watchPopFit();}catch{}});},{passive:true});
   for(const mq of [WATCH_RAIL_MQ])mq.addEventListener("change",()=>{try{watchSurfaceSync();}catch{}});
 }
 function initSavedWatch(){
   if(savedWatchReady)return;
   savedWatchReady=true;
-  try{savedWatchRows=savedWatchRead();}catch{savedWatchStatus('Your saved list could not be read. New saves will replace it.');}
+  savedWatchOwnerSync(true);
   for(const [id,chain] of [['baseWatch',savedWatchEvmChain()],['solWatch','solana'],['tokenWatch',null]])$(id).onclick=()=>savedWatchToggle(chain||activeChain);
   $('swapWatch').onclick=()=>{const row=savedWatchReceived(activeChain);if(row)savedWatchToggleRow(row,false);};
   $('savedRefresh').onclick=savedWatchRefresh;
   $('savedWatch').ontoggle=()=>{if($('savedWatch').open)savedWatchRefresh();};
   addEventListener('storage',e=>{
-    if(e.key!==SAVED_WATCH_KEY&&e.key!==null)return;
+    if(!savedWatchOwner)return;
+    if(e.key!==savedWatchStoreKey()&&e.key!==null)return;
     try{savedWatchRows=savedWatchRead();++savedWatchSeq;savedWatchPrices.clear();savedWatchRender();savedWatchStatus('Watchlist updated from another tab.');if($('savedWatch').open)savedWatchRefresh();}
     catch{savedWatchStatus('Could not read the watchlist update.');}
   });
@@ -10098,6 +10201,8 @@ function fbStarSync(){
     const on=fbStarOn(r.it.addr),sym=r.it.symbol;
     b.setAttribute("aria-pressed",String(on));b.textContent=on?"★":"☆";
     b.setAttribute("aria-label",(on?"Stop watching ":"Watch ")+sym);b.title=(on?"Stop watching ":"Watch ")+sym;
+    b.disabled=!savedWatchOwner;
+    if(!savedWatchOwner){b.setAttribute("aria-label",SAVED_WATCH_LOCKED);b.title=SAVED_WATCH_LOCKED;}
   });
 }
 function fbSkeleton(){
@@ -10141,7 +10246,7 @@ function fbPaint(){
         if(rh){cls="";lbl="Not checked";ttl="Sell routes are not checked on Robinhood Chain yet";lblHtml=null;}   // حکمِ سمتِ سرور نداریم؛ هرگز «Unknown» یا حکمِ ساختگی
         const sw=rh?false:fbStarOn(it.addr);
         h+=`<tr class="fbRow" tabindex="0" role="link" data-i="${i}" data-addr="${esc(it.addr)}">
-          ${rh?'<td class="fbStarTd"></td>':''}${rh?'':`<td class="fbStarTd"><button type="button" class="iconBtn fbStar savedToggle" data-fbstar="${i}" aria-pressed="${sw?"true":"false"}" aria-label="${sw?"Stop watching ":"Watch "}${esc(it.symbol)}" title="${sw?"Stop watching ":"Watch "}${esc(it.symbol)}">${sw?"★":"☆"}</button></td>`}
+          ${rh?'<td class="fbStarTd"></td>':''}${rh?'':`<td class="fbStarTd"><button type="button" class="iconBtn fbStar savedToggle" data-fbstar="${i}"${savedWatchOwner?"":" disabled"} aria-pressed="${sw?"true":"false"}" aria-label="${savedWatchOwner?(sw?"Stop watching ":"Watch ")+esc(it.symbol):SAVED_WATCH_LOCKED}" title="${savedWatchOwner?(sw?"Stop watching ":"Watch ")+esc(it.symbol):SAVED_WATCH_LOCKED}">${sw?"★":"☆"}</button></td>`}
           <td><div class="fbTok"><span class="av fbAv" data-i="${i}"></span><span class="fbTkTx"><b>${esc(it.symbol)}</b>${est?"":`<span class="fbAge">${esc(fbAge(it.created,now))}</span>`}</span></div></td>
           <td class="mono fbNet" style="font-weight:620">${net}</td>
           <td class="fbBS mono" style="color:var(--tx2)">${bs}</td>
@@ -10950,8 +11055,9 @@ async function openRhTokenPage(addr){
   $("tk-addr").textContent=shortAddr(a);$("tk-addr").href=RH_EXPLORER+"/token/"+a;
   paintFallbackAvatar($("tk-av"),a,"");
   rhTkCur={address:a,symbol:"",name:""};savedWatchSelection();   // ★ی صفحه‌ی توکن از همین آدرس؛ نماد بعد از GT می‌رسد
-  $("tk-exitBox").innerHTML=rhNotCheckedHtml("Not checked","Sell-back and exit checks are not available on Robinhood Chain yet. Not checked does not mean safe.");
-  $("tk-safetyBody").innerHTML=rhNotCheckedHtml("Not checked","Token safety checks are not available on Robinhood Chain yet. Anyone can create a token with any name here, including look-alikes of well-known names — check the contract address.");
+  try{watchSurfacesRender();}catch{}   // حالتِ خالیِ «بدونِ کیف‌پول» در ریل/پاپ‌اوور: روی این صفحه دکمه‌ی اتصال نیست (tokenPage الان درست است)
+  renderRoundTrip($("tk-exitBox"),null);   // «داریم می‌سنجیم»؛ نتیجه را rhTokenCheck (همان مسیرِ سواپِ Robinhood) می‌نویسد
+  $("tk-safetyBody").innerHTML='<div class="empty"><span class="spin"></span>Scanning bytecode, ownership and liquidity…</div>';
   rhTkMountCards();
   let meta=null,pools=[];
   try{
@@ -10985,6 +11091,30 @@ async function openRhTokenPage(addr){
   rhTkChart(a,seq,sym,okPool(poolId)?poolId:"",side);
   ebStartBase({address:a,symbol:sym},net);                       // Early buyers: GT-only، همان قاعده‌ی Base
   lgStartBase({address:a,symbol:sym},net,{noPnl:true,explorer:RH_EXPLORER});   // Large trades: بدونِ P&L (آن به Worker/Base می‌رود)
+}
+/* Exit check و کارتِ ایمنیِ صفحه‌ی توکنِ Robinhood: عیناً همان مسیرِ سواپِ Robinhood (و صفحه‌ی توکنِ Base) —
+   scheduleQuote ← runQuote ← runExitCheck (staticCall از اجراکننده‌ی RH) ← renderExit، و runScan ← scanToken.
+   منطقِ سنجشِ تازه‌ای نیست. سمتِ سرور «تأییدنشده» می‌ماند (fetchVdVerdict روی RH هیچ درخواستی نمی‌فرستد). */
+async function rhTokenCheck(addr){
+  const seq=rhTkSeq,a=String(addr).toLowerCase();
+  let t=null;try{t=await resolveTokenRef(a);}catch{t=null;}
+  if(seq!==rhTkSeq||!tokenPage||activeChain!=="robinhood")return;
+  if(!t){
+    renderRoundTrip($("tk-exitBox"),{state:"unknown",reason:"We could not read this address."});
+    $("tk-safetyBody").innerHTML='<div class="empty">This address is not a standard ERC-20 on '+
+      'Robinhood Chain, or the network did not answer. We are not saying it is unsafe — we are saying '+
+      'we could not read it.</div>';
+    return;
+  }
+  tokenOut=t;
+  const ref=BASE_TOKENS.find(x=>x.symbol===CHAIN.reference);
+  const eth=BASE_TOKENS.find(x=>x.native)||BASE_TOKENS[0];
+  tokenIn=(ref&&t.address.toLowerCase()===ref.address.toLowerCase())?eth:ref;
+  mode="exactIn";
+  $("amtIn").value=(tokenIn&&tokenIn.native)?"0.03":"100";
+  paintToken("in",tokenIn);paintToken("out",tokenOut);
+  runScan(t);
+  scheduleQuote();
 }
 // خروج از صفحه‌ی توکنِ Robinhood (leaveTokenPage): کارت‌های جابه‌جا‌شده به جای خود برمی‌گردند
 function rhTokenLeave(){
@@ -11487,13 +11617,8 @@ async function switchNetwork(){
   }
 }
 function paintWallet(){
+  try{savedWatchOwnerSync();}catch{}   // مالکِ دیده‌بان از وضعیتِ کیف‌پول: اتصال/قطع/accountsChanged همه از اینجا رد می‌شوند
   const b=$("connectBtn"),addr=$("walletAddr");
-  /* Robinhood (فاز ۱): هیچ اتصال/تعویضِ زنجیره‌ای نیست — دکمه غیرفعال و بی‌اثر است (کیف‌پولِ Base/Solana دست‌نخورده می‌ماند). */
-  if(activeChain==="robinhood"&&tokenPage){
-    b.removeAttribute("aria-busy");b.disabled=true;b.textContent="Connect wallet";b.className="chip solid";
-    b.title="Wallets are not supported on Robinhood Chain yet";addr.textContent="—";closeWalletMenu();return;
-  }
-  if(b.title==="Wallets are not supported on Robinhood Chain yet")b.removeAttribute("title");
   // روی /app با زنجیره‌ی Solana، این دکمه کیف‌پولِ سولانا را نشان می‌دهد —
   // کیف‌پولِ Base (account) دست‌نخورده در پس‌زمینه می‌ماند، فقط پنهان است.
   if(activeChain!=="solana")b.removeAttribute("aria-busy");
@@ -12471,6 +12596,9 @@ function shareUrl(){
 function tokenPageUrl(t){
   const tok=t||tokenOut;
   if(!tok||tok.native)return null;
+  /* Robinhood: بدونِ ?chain=robinhood همین لینک روی سرور و در بوت Base باز می‌شد («Unknown token»، چیپ و لوگوی Base).
+     آدرس کوچک‌حرف مثلِ بقیه‌ی لینک‌های Robinhood (ردیفِ دیده‌بان، fbOpen). */
+  if(activeChain==="robinhood")return location.origin+"/t/"+String(tok.address).toLowerCase()+"?chain=robinhood";
   return location.origin+"/t/"+tok.address;
 }
 
@@ -13207,6 +13335,7 @@ function solDisconnectWallet(setOff){
 }
 
 function solPaintWallet(){
+  try{savedWatchOwnerSync();}catch{}
   const btn=$("solConnectBtn");
   if(solAccount){
     btn.textContent=shortAddr(solAccount.address);
@@ -15128,8 +15257,8 @@ function stkWatchRow(sym){
 function stkStarSync(){
   document.querySelectorAll("#stkTable .stkStar").forEach(b=>{
     const row=stkWatchRow(b.dataset.stkstar),on=!!row&&savedWatchRows.some(r=>savedWatchKey(r)===savedWatchKey(row));
-    b.disabled=!row;b.setAttribute("aria-pressed",String(on));b.textContent=on?"★":"☆";
-    const lab=(on?"Stop watching ":"Watch ")+b.dataset.stkstar;b.setAttribute("aria-label",lab);b.title=row?lab:"Select a token first";
+    b.disabled=!row||!savedWatchOwner;b.setAttribute("aria-pressed",String(on));b.textContent=on?"★":"☆";
+    const lab=(on?"Stop watching ":"Watch ")+b.dataset.stkstar;b.setAttribute("aria-label",savedWatchOwner?lab:SAVED_WATCH_LOCKED);b.title=savedWatchOwner?(row?lab:"Select a token first"):SAVED_WATCH_LOCKED;
   });
 }
 $("stkTable").addEventListener("click",e=>{
@@ -15239,6 +15368,16 @@ function applyTheme(){document.documentElement.setAttribute("data-theme",theme);
   $("themeBtn").setAttribute("aria-checked",String(theme==="dark"));
   if(chartData&&panel("plot").querySelector("svg"))drawChart(chartData);}
 
+/* ۲۷ نوامبر — برچسب و لینکِ «Contract» در فوتر با زنجیره‌ی فعال یکی است.
+   Base و Solana: قراردادِ Base روی BaseScan (روی Solana همین امروز هم همین لینک بود؛ قراردادِ جدایی ندارد پس ردیف پنهان نمی‌شود).
+   Robinhood: CHAIN با بوت عوض شده (CHAIN_RH)، پس explorer/executor همان زنجیره است. */
+function footContractPaint(){
+  const rh=BOOT_RH||activeChain==="robinhood";
+  const lbl=$("ctrLbl"),a=$("ctrLink");if(!lbl||!a)return;
+  lbl.textContent=rh?"Contract on Robinhood Explorer":"Contract on BaseScan";
+  a.href=`${CHAIN.explorer}/address/${CHAIN.executor}#code`;
+  a.textContent=shortAddr(CHAIN.executor);
+}
 function wire(){
   exitWire();
   initSavedWatch();
@@ -15259,8 +15398,7 @@ function wire(){
       "\nReads via: "+(liveSrc||"offline"));
     location.href=`mailto:${LINKS.email}?subject=${encodeURIComponent("Zaexa — problem report")}&body=${body}`;
   };
-  $("ctrLink").href=`${CHAIN.explorer}/address/${CHAIN.executor}#code`;
-  $("ctrLink").textContent=shortAddr(CHAIN.executor);
+  footContractPaint();
   // پرسش‌های متداول: همان لینک، آدرس این‌بار کامل — نه برای اینکه شبیه‌تر
   // شود، بلکه چون کاوشگر [faq] دقیقاً همین متن را با CHAIN.executor می‌سنجد.
   $("faqCtrLink").href=`${CHAIN.explorer}/address/${CHAIN.executor}#code`;
@@ -15272,7 +15410,6 @@ function wire(){
   document.addEventListener("mousedown",e=>{
     if(!$("srcPop").contains(e.target)&&!$("srcChip").contains(e.target))closeSrcMenu();});
   $("connectBtn").onclick=()=>{
-    if(activeChain==="robinhood"&&tokenPage)return;   // صفحه‌ی توکنِ Robinhood: بدونِ اتصال؛ روی سواپِ Robinhood اتصال مثلِ Base است
     if(activeChain==="solana"&&solPendingRestore())return;   // بازیابیِ نشست در جریان است
     if(activeChain==="solana"){
       if(!solAccount){solOpenWalletPicker();return;}
@@ -15693,15 +15830,15 @@ $("setBtn").addEventListener("click",()=>{$("tourBtn").hidden=!!tokenPage;});
   const rhBoot=activeChain==="robinhood";
   if(activeChain!=="solana")globalThis.__zxSolPend=null;
   solArmPendingTimeout();
-  const rhNoEvm=rhBoot&&!!rhTokMatch;   // ۲۳ نوامبر: فقط صفحه‌ی توکنِ Robinhood بدونِ ethers بوت می‌شود؛ سواپ/بقیه‌ی نماها با ethers
-  if(activeChain==="solana"||rhNoEvm||solanaReadOnly)globalThis.__zxBasePend=null;   // Base-pending فقط روی Base
+  const rhTokBoot=rhBoot&&!!rhTokMatch;   // صفحه‌ی توکنِ Robinhood: مثلِ صفحه‌ی توکنِ Base با ethers، RPC و لایه‌ی کیف‌پول بوت می‌شود؛ فقط نمودار/آمارِ آن GT است (rhTkChart)
+  if(activeChain==="solana"||solanaReadOnly)globalThis.__zxBasePend=null;   // Base-pending فقط روی Base
   baseArmPendingTimeout();
   initMarketWatch();
   wire();
   /* ⚠️ همه‌ی این بلوک — ethers، همه‌ی Interfaceها، RPC، جفتِ پیش‌فرض،
      نمودار — فقط برای Base است. رویِ مسیرِ سولانا هیچ‌کدامشان صدا زده
      نمی‌شود: نه loadEthers، نه makeProvider، نه یک eth_call. */
-  if(!solanaReadOnly&&!rhNoEvm){
+  if(!solanaReadOnly){
     /* ۱۱ اکتبر: اسکنِ EIP-6963 و مکثِ ۱۲۰ms همین‌جا شروع می‌شود، موازی با بارگذاریِ ethers
        (قبلاً بعد از دروازه‌ها و applyShareParams و runScan بود). */
     walletsReady=baseWalletsReady();
@@ -15746,9 +15883,10 @@ $("setBtn").addEventListener("click",()=>{$("tourBtn").hidden=!!tokenPage;});
     $("amtIn").value="";$("amtOut").value="";
     restorePair();                // انتخاب قبلیِ خودِ کاربر، اگر بود
     // ۱۳ اکتبر: روی بوتِ سولانا هیچ درخواستِ Base (لوگوی USDC، استخر و نمودار) نمی‌رود؛ با سوییچ به Base همان لحظه نقاشی می‌شود
-    if(activeChain!=="solana")paintToken("in",tokenIn),paintToken("out",tokenOut);
+    if(activeChain!=="solana"&&!rhTokBoot)paintToken("in",tokenIn),paintToken("out",tokenOut);   // صفحه‌ی توکنِ Robinhood: openRhTokenPage خودش جفتِ واقعی را می‌نقاشد
     readFee();
     if(exitBootPath&&activeChain!=="solana")exitSkippedBoot=true;     // /exit: نمودار و اسکنِ سواپ بارگذاری نمی‌شود (GT را برای قیمت‌ها آزاد می‌گذارد)؛ exitLeave جبران می‌کند
+    else if(rhTokBoot){/* نمودارِ این صفحه از GT می‌آید (rhTkChart)، نه جفتِ پیش‌فرضِ سواپ */}
     else if(activeChain!=="solana")loadChart();else baseBootPaintPending=true;
     /* ۱۱ اکتبر: بازیابیِ بی‌صدای Base *همین‌جا* شروع می‌شود، نه آخرِ راه‌اندازی، و منتظر هیچ‌چیز نمی‌ماند
        (نه دروازه‌ها، نه applyShareParams، نه runScan). وابستگی‌های connectWithProvider — E، iErc، iExec،
@@ -15823,8 +15961,15 @@ $("setBtn").addEventListener("click",()=>{$("tourBtn").hidden=!!tokenPage;});
     tokenPage=!!rhTokMatch;
     setView(tokenPage?"token":(onExitRh?"exit":(parseHash().view||"swap")),false);
     paintSrc();paintSrc2();
-    if(tokenPage)await openRhTokenPage(rhTokMatch[1]);
-    else updateSwapViewForChain();
+    if(tokenPage){
+      /* GT (نام/قیمت/استخرها/نمودار) و exit check موازی‌اند؛ exit check فقط منتظرِ دروازه‌های صرافی می‌ماند، مثلِ صفحه‌ی توکنِ Base */
+      const early=openRhTokenPage(rhTokMatch[1]);
+      await ensureBaseDexes();
+      rhTokenCheck(rhTokMatch[1]);
+      await early;
+      if(baseRestoreDone)await baseRestoreDone;
+      refreshButton();
+    }else updateSwapViewForChain();
     return;
   }
   /* /t/<آدرس> یعنی «این توکن را برایم بررسی کن». Worker همین index.html را

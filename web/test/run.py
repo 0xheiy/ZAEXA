@@ -78,6 +78,7 @@ async def _goto_allow_cmc(self, *a, **k):
             body="window.SolIntent={__stub:true,validateQuote:function(q){return q},validateTransaction:async function(){return true},inspectTransaction:async function(){return {routeUnverified:false,targets:{wallet:'W',input:'I',output:'O'}}},balanceAddresses:function(t){return [t.wallet,t.input,t.output]},checkSimulatedBalances:function(){return true},assertSameMessage:function(){}};"))
     resp = await _pw_goto(self, *a, **k)
     await _flow_board_off(self)
+    await _zx_autoconnect(self)
     return resp
 
 
@@ -101,7 +102,17 @@ _pw_reload = _PwPage.reload
 async def _reload_flow_board_off(self, *a, **k):
     resp = await _pw_reload(self, *a, **k)
     await _flow_board_off(self)
+    await _zx_autoconnect(self)
     return resp
+
+
+# ۲۷ نوامبر: دیده‌بان به کیف‌پول تعلق دارد. کاوشگرهای قدیمی بدونِ مفهومِ کیف‌پول نوشته شده‌اند؛ صفحه‌ای که FbEnv.open می‌گشاید
+# page._zx_owner دارد و بعد از هر goto/reload همان کیف‌پولِ آزمایشی «وصل» می‌شود (همان کاری که بازیابیِ بی‌صدای کیف‌پول می‌کند).
+# کاوشگرهای [watch wallet] با owner=None می‌سازند و خودشان وصل/قطع می‌کنند.
+async def _zx_autoconnect(page):
+    owner = getattr(page, "_zx_owner", None)
+    if owner:
+        await we_connect(page, owner)
 
 
 _PwPage.reload = _reload_flow_board_off
@@ -8689,11 +8700,17 @@ class FbEnv:
         self.pnl_gate.set(); self.pnl_hold.set()
         self.pnl_inflight = self.pnl_max = 0
         self.extra = None   # ۲۴ نوامبر: async (route, rest, url) -> True اگر خودش جواب داد (نشان‌ها: /badges/...)
+        # ۲۷ نوامبر: دیده‌بان به کیف‌پول تعلق دارد؛ کاوشگرهای قدیمی بدونِ مفهومِ کیف‌پول نوشته شده‌اند، پس به‌طور پیش‌فرض
+        # یک کیف‌پولِ آزمایشی (WE_OWNER) «وصل» می‌شود. owner=None / env.owner=None = بدونِ کیف‌پول (کاوشگرهای [watch wallet]).
+        self.owner = "default"
 
-    async def open(self, hash_="#flow", vw=1280, vh=900, scheme="dark", board=True, init=None, path="/app", hook=None):
+    async def open(self, hash_="#flow", vw=1280, vh=900, scheme="dark", board=True, init=None, path="/app", hook=None, owner="default"):
+        if owner == "default":
+            owner = WE_OWNER if self.owner == "default" else self.owner
         ctx = await self.b.new_context(viewport={"width": vw, "height": vh}, color_scheme=scheme)
         pg = await ctx.new_page()
         pg._zx_board = board
+        pg._zx_owner = owner if (owner and not path.startswith("/pairs")) else None
         if hook:
             hook(pg)   # Robinhood: ثبتِ همه‌ی درخواست‌ها (حتی ابورت‌شده‌ها) پیش از اولین ناوبری
         pg.on("pageerror", lambda e: self.errs.append("PAGEERROR %s" % e))
@@ -8759,8 +8776,23 @@ class FbEnv:
             return await ok(route, _fbj.dumps(r[1]), r[0])
 
         await pg.route("**/*", handler)
+        if owner and path.startswith("/pairs"):
+            await pg.add_init_script("try{localStorage.setItem('zaexa.watch.active',%r)}catch(e){}" % owner)   # pairs.html خودش کیف‌پول ندارد؛ اپ این کلید را می‌نویسد
         await pg.goto(self.origin + path + hash_)
         return pg
+
+
+async def we_connect(pg, owner):
+    """[watch wallet] کیف‌پولِ آزمایشی: مالکِ دیده‌بان را مستقیم می‌گذارد. اگر صفحه اپ نیست (تابعِ دیده‌بان تعریف نشده)، بی‌صدا رد می‌شود."""
+    try:
+        if not await pg.evaluate("() => typeof savedWatchOwnerSync === 'function'"):
+            return
+        await pg.wait_for_function("() => savedWatchReady === true", timeout=20000)
+    except Exception:
+        return
+    # savedWatchOwnerNow را بازنویسی می‌کند (نه `account` را): رابطِ کیف‌پول (دکمه‌ی سواپ، موجودی‌ها) دست‌نخورده می‌ماند؛ مشتقِ واقعیِ مالک
+    # از account/solAccount را کاوشگر [watch wallet] با اتصالِ واقعی می‌سنجد.
+    await pg.evaluate("(o) => { savedWatchOwnerNow = () => o; savedWatchOwnerSync(true); }", owner)
 
 
 # ---------- فیکسچرهای تابلو ----------
@@ -10437,6 +10469,10 @@ async def main():
         await check_watch_native(p, errors)
         await check_watch_robinhood(p, errors)
         await check_watch_preserve(p, errors)
+        await check_rh_share(p, errors)
+        await check_footer_label(p, errors)
+        await check_watch_rail_cap(p, errors)
+        await check_watch_wallet(p, errors)
         await check_market_watch_rh(p, errors)
         await check_first_visit_tour(p, errors)
         await check_report_page(p, errors)
@@ -10467,6 +10503,7 @@ async def main():
         await check_rh_swap_parity(p, errors)
         await check_rh_swap_live(p, errors)
         await check_rh_exit_check(p, errors)
+        await check_rh_token_check(p, errors)
         await check_rh_config(p, errors)
         await check_rh_v4_keys(p, errors)
         await check_rh_screens(p, errors)
@@ -21634,7 +21671,10 @@ async def main():
 import urllib.parse as _weq
 
 WE_SHOTS = os.environ.get("ZX_WATCH_SHOTS", "/tmp/claude-0/-home-claude/a5e4655c-d218-5df6-a69c-ab944b617993/scratchpad/app")
-WE_KEY = "zaexa.watchlist.v1"
+WE_OWNER = "0x" + "a1" * 20            # کیف‌پولِ آزمایشیِ A (کوچک‌حرف، همان کلیدی که اپ می‌سازد)
+WE_OWNER_B = "0x" + "b2" * 20
+WE_ACTIVE_INIT = "try{localStorage.setItem('zaexa.watch.active','%s')}catch(e){}" % WE_OWNER
+WE_KEY = "zaexa.watchlist.v2:" + WE_OWNER
 
 
 def we_serve():
@@ -21868,7 +21908,7 @@ async def check_strip_watch_merge(p, errors):
         assert "WAA" not in m["text"] and "WBB" not in m["text"] and "Your watchlist" not in m["text"], "[strip watch merge] no watched token or watchlist label in the strip: %r" % m["text"]
         assert not re.search(r"NaN|\$0\.00|undefined", m["text"]), "[strip watch merge] bad text in the strip: %r" % m["text"]
         # حذف/افزودنِ یک دیده‌بانی نوار را تغییر نمی‌دهد
-        await pg.evaluate("""() => { const k = 'zaexa.watchlist.v1'; const r = JSON.parse(localStorage.getItem(k)).filter(x => x.symbol !== 'WAA');
+        await pg.evaluate("""() => { const k = 'zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1'; const r = JSON.parse(localStorage.getItem(k)).filter(x => x.symbol !== 'WAA');
             localStorage.setItem(k, JSON.stringify(r)); savedWatchRows = savedWatchRead(); savedWatchRender(); }""")
         await pg.wait_for_timeout(400)
         assert (await pg.evaluate(STRIP_JS % "base"))["names"] == ["ETH", "AERO", "cbBTC"], "[strip watch merge] the strip does not follow list changes"
@@ -22037,7 +22077,7 @@ async def check_watch_rail(p, errors):
         # حذف با ✕ و ماندگاری
         await pg.click('#watchRail .wlRm[aria-label="Remove WA"]')
         await pg.wait_for_timeout(300)
-        st = await pg.evaluate("() => [document.querySelectorAll('#watchRail .wlRow').length, document.querySelector('#watchRail .savedCount').textContent, JSON.parse(localStorage.getItem('zaexa.watchlist.v1')).length]")
+        st = await pg.evaluate("() => [document.querySelectorAll('#watchRail .wlRow').length, document.querySelector('#watchRail .savedCount').textContent, JSON.parse(localStorage.getItem('zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1')).length]")
         assert st == [3, "3", 3], "[watch rail] the remove button removes the row and updates the stored list: %s" % st
         # دیده‌بانی از ستاره‌ی صفحه: ریل به‌روز می‌شود
         await pg.context.close()
@@ -22065,7 +22105,7 @@ async def check_watch_rail(p, errors):
         await pg.wait_for_timeout(800)
         mh = await pg.evaluate("""() => { const r = document.getElementById('watchRail'), l = r.querySelector('.wlList'), rr = r.getBoundingClientRect(), hd = document.querySelector('header').getBoundingClientRect();
             return {h: rr.height, bottom: rr.bottom, ih: innerHeight, hdb: rr.top, scroll: l.scrollHeight > l.clientHeight + 5, ov: getComputedStyle(l).overflowY}; }""")
-        assert mh["bottom"] <= mh["ih"] - 15 and abs(mh["h"] - (mh["ih"] - mh["hdb"] - 16)) <= 1.5 and mh["scroll"] and mh["ov"] == "auto", "[watch rail] max-height = viewport - rail top - 16 with an internal scroll: %s" % mh
+        assert mh["bottom"] <= mh["ih"] - 23 and abs(mh["h"] - (mh["ih"] - mh["hdb"] - 24)) <= 1.5 and mh["scroll"] and mh["ov"] == "auto", "[watch rail] max-height = viewport - rail top - 24 (was 16; the spec of 27 Nov) with an internal scroll: %s" % mh
         await pg.context.close()
         assert not errs, "[watch rail] console errors: %s" % errs
         print("[watch rail] both sides via the rail header's 28px round ⇄ button (right = content right + 24, left = content left - 24 incl. 1780px; stored as zaexa.layout.v1 {rail}, survives reload, old swap key/garbage/blocked storage harmless, main rects identical left/right/hidden); at 1920: position:fixed, 300px, left = content right + 24, top = the Market watch strip's top (both sides), same rect after a 600px scroll, no overlap and every main/header rect identical with the rail on and off; header, count, Refresh prices, rows (logo, symbol, chain chip, price, 24h change, exit chip, Remove <SYM>), empty text, swap/token views only, 30 tokens scroll inside max-height")
@@ -22451,14 +22491,14 @@ async def check_board_star(p, errors):
         await pg.click(".fbRow .fbStar")
         await pg.wait_for_timeout(300)
         st = await pg.evaluate("""() => ({pressed: (document.querySelector('.fbRow .fbStar') || document.body).getAttribute('aria-pressed'), rows: document.querySelectorAll('.fbRow').length, board: flowBoard, hash: location.hash, view: view,
-            stored: JSON.parse(localStorage.getItem('zaexa.watchlist.v1') || '[]')})""")
+            stored: JSON.parse(localStorage.getItem('zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1') || '[]')})""")
         assert st["pressed"] == "true" and st["board"] is True and st["view"] == "flow" and st["hash"] == "#flow", "[board star] clicking the star must not open the row: %s" % st
         assert [(x["chain"], x["address"]) for x in st["stored"]] == [("base", addr0.lower())], "[board star] stored: %s" % st["stored"]
         # صفحه‌کلید: Enter روی ستاره فقط تاگل می‌کند
         await pg.focus(".fbRow .fbStar")
         await pg.keyboard.press("Enter")
         await pg.wait_for_timeout(300)
-        st = await pg.evaluate("() => [document.querySelector('.fbRow .fbStar').getAttribute('aria-pressed'), flowBoard, JSON.parse(localStorage.getItem('zaexa.watchlist.v1') || '[]').length]")
+        st = await pg.evaluate("() => [document.querySelector('.fbRow .fbStar').getAttribute('aria-pressed'), flowBoard, JSON.parse(localStorage.getItem('zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1') || '[]').length]")
         assert st == ["false", True, 0], "[board star] Enter on the star toggles it off without opening the row: %s" % st
         # همگام با تبِ دیگر
         pg2 = await pg.context.new_page()
@@ -22473,11 +22513,11 @@ async def check_board_star(p, errors):
         await we_shot(pg, "board-star-1280-dark.png")
         # فهرست پر: پیام و بدون افزودن
         full = [{"chain": "base", "address": fb_evm(0xE00 + i), "symbol": "F%d" % i, "name": ""} for i in range(30)]
-        await pg.evaluate("(r) => { localStorage.setItem('zaexa.watchlist.v1', JSON.stringify(r)); }", full)
+        await pg.evaluate("(r) => { localStorage.setItem('zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', JSON.stringify(r)); }", full)
         await pg.click(".fbRow:nth-child(2) .fbStar")
         await pg.wait_for_timeout(300)
         msg = await pg.inner_text("#flowBody")
-        n = await pg.evaluate("() => JSON.parse(localStorage.getItem('zaexa.watchlist.v1')).length")
+        n = await pg.evaluate("() => JSON.parse(localStorage.getItem('zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1')).length")
         assert "Your watchlist is full (30 tokens). Remove a token to add another." in msg and n == 30, "[board star] full list: %s" % n
         # خودِ ردیف هنوز باز می‌شود (کلیک روی بخش دیگر ردیف)
         await pg.click(".fbRow .fbTkTx b")
@@ -22525,12 +22565,13 @@ async def check_pairs_star(p, errors):
                     return await route.continue_()
                 return await route.abort()
             await pg.route("**/*", h)
+            await pg.add_init_script(WE_ACTIVE_INIT)   # ۲۷ نوامبر: اپ zaexa.watch.active را می‌نویسد؛ این صفحه کیف‌پول ندارد
             for sc in (init or []):
                 await pg.add_init_script(sc)
             await pg.goto(origin + "/pairs" + ("?chain=solana" if chain == "solana" else ""))
             await pg.wait_for_selector("#rowsBody .star-btn", state="attached", timeout=15000)
             return ctx, pg
-        stored = lambda pg: pg.evaluate("() => JSON.parse(localStorage.getItem('zaexa.watchlist.v1') || 'null')")
+        stored = lambda pg: pg.evaluate("() => JSON.parse(localStorage.getItem('zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1') || 'null')")
         rows_b = [prow("base", base_a, "AAA"), prow("base", base_b, "BBB")]
         ctx, pg = await open_pairs(1280, rows_b)
         first = await pg.evaluate("() => { const tr = document.querySelector('#rowsBody tr'); const b = tr.querySelector('.star-btn'); return [b.closest('td') === tr.firstElementChild, Math.round(b.getBoundingClientRect().width), b.getAttribute('aria-pressed'), b.getAttribute('aria-label'), document.querySelector('.pairs-table thead th').textContent.trim()]; }")
@@ -22584,7 +22625,7 @@ async def check_pairs_star(p, errors):
         await we_shot(pg, "pairs-star-390-light.png")
         await ctx.close()
         assert not errs, "[pairs star] console errors: %s" % errs
-        print("[pairs star] star as the first column of New pairs (and in the phone cards, no overflow at 390): toggles zaexa.watchlist.v1 with the app's validation (Base lower-cased, Solana mint exact, entries it does not understand kept verbatim), merges with another tab's write before saving, shows the 30-token message when full and never navigates")
+        print("[pairs star] star as the first column of New pairs (and in the phone cards, no overflow at 390): toggles the connected wallet's zaexa.watchlist.v2:<owner> list with the app's validation (Base lower-cased, Solana mint exact, entries it does not understand kept verbatim), merges with another tab's write before saving, shows the 30-token message when full and never navigates")
     finally:
         await b.close()
         srv.shutdown()
@@ -22761,17 +22802,19 @@ async def check_stocks_star(p, errors):
     (حروف کوچک) و mintِ Solana دقیقاً همان؛ کلیک ردیف/Trade را فعال نمی‌کند، aria-pressed دارد و با رویدادِ storage هم‌گام می‌شود."""
     b = await p.chromium.launch()
     errs = []
-    WK = "zaexa.watchlist.v1"
+    WK = WE_KEY
     try:
         for chain in ("base", "solana"):
             tag = "[stocks star] " + chain
             if chain == "base":
                 pg = await stk_open(b, 1440, 900, "light", errs)
                 await stk_wait_loaded(pg)
+                await we_connect(pg, WE_OWNER)
                 sym, n = "TSLAc", 13
             else:
                 pg = await stk_open(b, 1280, 800, "light", errs, init_extra=stk_sol_init(sol=True))
                 await stk_sol_wait(pg)
+                await we_connect(pg, WE_OWNER)
                 sym, n = "AAPLx", 20
             g = await pg.evaluate("""(sym) => { const c = document.querySelector('#view-stocks .card').getBoundingClientRect(), rows = [...document.querySelectorAll('#view-stocks tr[data-sym]')];
                 const b = document.querySelector('#view-stocks tr[data-sym="' + sym + '"] td:first-child .stkStar'), tk = document.querySelector('#view-stocks tr[data-sym="' + sym + '"] .tk');
@@ -23587,7 +23630,7 @@ async def check_swap_star_raised(p, errors):
                 saved = await pg.evaluate(look, "swapWatch")
                 assert saved["pressed"] == "true" and saved["glyph"] == "★", "%s: saving must retain its filled state" % tag
                 assert (saved["bg"], saved["shadow"]) == (chip["bg"], chip["shadow"]), "%s: saved state stays raised at rest" % tag
-                rows = await pg.evaluate("() => JSON.parse(localStorage.getItem('zaexa.watchlist.v1') || '[]')")
+                rows = await pg.evaluate("() => JSON.parse(localStorage.getItem('zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1') || '[]')")
                 assert len(rows) == 1 and rows[0]["address"] == await pg.evaluate("() => tokenOut.address.toLowerCase()"), "%s: persist received token" % tag
                 rect = await pg.locator("#setBtn").bounding_box()
                 await pg.mouse.move(rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2)
@@ -23597,7 +23640,7 @@ async def check_swap_star_raised(p, errors):
                 assert held["bg"] == chip["bg"], "%s: pressing preserves the network-chip background" % tag
                 await pg.mouse.up(); await pg.keyboard.press("Escape")
                 await pg.click("#swapWatch"); await pg.mouse.move(0, 0); await pg.wait_for_timeout(250)
-                assert await pg.evaluate("() => JSON.parse(localStorage.getItem('zaexa.watchlist.v1') || '[]').length") == 0, "%s: second click removes saved token" % tag
+                assert await pg.evaluate("() => JSON.parse(localStorage.getItem('zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1') || '[]').length") == 0, "%s: second click removes saved token" % tag
                 await pg.route(origin + "/app", lambda r: r.fulfill(status=200, content_type="text/html", body=baseline))
                 await pg.reload(); await pg.wait_for_selector("#swapWatch:enabled"); await pg.wait_for_timeout(900)
                 await pg.mouse.move(0, 0)
@@ -25413,7 +25456,7 @@ async def check_rh_flow(p, errors):
 
 
 async def check_rh_token_page(p, errors):
-    """[rh token page] /t/<addr>?chain=robinhood: GT شبکه‌ی robinhood برای نمودار/استخرها/آمار؛ هیچ حکمی؛ فقط Not checked."""
+    """[rh token page] /t/<addr>?chain=robinhood: GT شبکه‌ی robinhood برای نمودار/استخرها/آمار؛ حکمِ Exit/ایمنی از [rh token check]."""
     srv, origin = rh_srv()
     b = await p.chromium.launch()
     errs = []
@@ -25442,15 +25485,14 @@ async def check_rh_token_page(p, errors):
         assert st["chain"] == "robinhood" and st["tokenPage"] and st["view"] == "token" and st["chip"] == "Robinhood Chain" and st["chipChain"] == "robinhood", st
         assert st["addr"] == "https://robinhoodchain.blockscout.com/token/" + RH_TOK, "[rh token page] explorer link: %s" % st["addr"]
         assert st["px"] == "$0.01230" and st["name"] == "Name RHA" and st["pair"] == "RHA / USD", st
-        assert st["exit"].startswith("Not checked") and st["safety"].startswith("Not checked"), \
-            "[rh token page] any verdict/exit panel must read Not checked: %s | %s" % (st["exit"], st["safety"])
-        assert not re.search(r"Sell route|Honeypot|Safe|Exit estimated|Quoted just now|official", st["exit"] + " " + st["safety"] + " " + st["name"], re.I) or \
-            "does not mean safe" in st["exit"], "[rh token page] no verdict wording: %s" % st
+        assert not st["exit"].startswith("Not checked") and not st["safety"].startswith("Not checked") and "not available on Robinhood Chain yet" not in st["exit"] + st["safety"], \
+            "[rh token page] the exit and safety cards run the client-side check now, no 'not available yet' placeholder: %s | %s" % (st["exit"], st["safety"])
+        assert not re.search(r"official|NaN|undefined|\[object", st["exit"] + " " + st["safety"] + " " + st["name"], re.I), "[rh token page] no stray wording: %s" % st
         assert await pg.evaluate("() => window.__factsSeeded === true"), "[rh token page] the probe must have pre-seeded the server-built Base facts"
         assert st["trade"] and st["copy"] and st["facts"], "[rh token page] no Trade/share action and no server-built Base facts: %s" % st
         assert "volume 24h" in st["stats"].lower() and "liquidity" in st["stats"].lower(), "[rh token page] stats panel: %s" % st["stats"]
         assert "RHA / WETH 0.3%" in st["pools"] and "uniswap-v3-robinhood" in st["pools"], "[rh token page] pools panel: %s" % st["pools"]
-        assert st["ethers"] and st["blocked"] == 0, "[rh token page] no ethers and no blocked Base attempt: %s" % st
+        assert not st["ethers"] and st["blocked"] == 0, "[rh token page] the wallet layer (ethers) is loaded like on the Base token page, and no blocked Base attempt: %s" % st
         # Early buyers و Large trades: GT-only (شبکه‌ی robinhood)، Large trades بدونِ P&L (آن به Worker/Base می‌رود)
         await pg.wait_for_function("() => { const e = document.getElementById('flowEarly'); return !e.hidden && e.textContent.trim() !== '' && !e.querySelector('.sk'); }", timeout=20000)
         eb = await pg.evaluate("() => document.getElementById('flowEarly').innerText.replace(/\\s+/g, ' ').trim()")
@@ -25470,7 +25512,7 @@ async def check_rh_token_page(p, errors):
         env.gt = lambda path: (404, {}) if path.endswith("/tokens/" + RH_TOK) else None
         pg = await env.open(hash_="", path="/t/%s?chain=robinhood" % RH_TOK, board=False)
         await pg.wait_for_function("() => document.getElementById('tk-sym').textContent === 'Unknown token'", timeout=20000)
-        assert (await pg.inner_text("#tk-exitBox")).startswith("Not checked"), "[rh token page] unknown token still reads Not checked, never a verdict"
+        assert not (await pg.inner_text("#tk-exitBox")).startswith("Not checked"), "[rh token page] an unknown GT token still gets the client-side check, not the old placeholder"
         await pg.context.close()
         # بدونِ پرچم، همین آدرس Base است (ذخیره‌شده‌ی Robinhood عوضش نمی‌کند): هیچ GT ی با robinhood نمی‌رود
         env.calls.clear()
@@ -26272,6 +26314,71 @@ async def check_rh_exit_check(p, errors):
         await b.close()
         srv.shutdown()
     assert not errs, "[rh exit check] console errors: %s" % errs
+
+
+async def check_rh_token_check(p, errors):
+    """[rh token check] صفحه‌ی توکنِ Robinhood همان exit check و کارتِ ایمنیِ سواپِ Robinhood را اجرا می‌کند (runQuote ← runExitCheck ← staticCall از اجراکننده‌ی RH؛
+    runScan ← scanToken)، بدونِ Worker؛ جایگزینِ «Not checked». فیکسچر: توکنِ WETH با RPC و GTِ ساختگی."""
+    srv, origin = rh_srv()
+    b = await p.chromium.launch()
+    errs = []
+    try:
+        pats = rh_base_forbidden()
+        env = FbEnv(b, origin, errs)
+        g = rh_gt_token(tok=RH_SWAP_WETH_T, pool=RH_SWAP_POOL_T, symbol="WETH")
+        env.gt = lambda path: g(path, "")
+        reqs = []
+        hook = lambda pg_: pg_.on("request", lambda r: reqs.append(r.url))
+        pg = await env.open(hash_="", path="/t/%s?chain=robinhood" % RH_SWAP_WETH_T, init=RH_INIT_SWAP, board=False, hook=hook)
+        await pg.wait_for_function("() => typeof E !== 'undefined' && E && tokenPage && typeof tokenOut !== 'undefined' && tokenOut && tokenOut.address.toLowerCase() === '%s' && enabledDexes().length > 0" % RH_SWAP_WETH_T, timeout=30000)
+        # ۱) بدونِ کیف‌پول: همان نتیجه‌ی مبتنی بر کوتِ سواپ، رندرشده در کارتِ Exit مثلِ Base (نه «Not checked»)
+        await pg.wait_for_function("() => document.querySelector('#tk-exitBox .tripPct, #tk-exitBox .tripBadge') && !document.querySelector('#tk-exitBox .sk')", timeout=30000)
+        await pg.wait_for_function("() => !document.querySelector('#tk-safetyBody .spin') && document.querySelector('#tk-safetyBody .chkRow, #tk-safetyBody .ring, #tk-safetyBody .empty')", timeout=30000)
+        st = await pg.evaluate("""() => ({exit: document.getElementById('tk-exitBox').innerText.replace(/\\s+/g, ' ').trim(),
+            safety: document.getElementById('tk-safetyBody').innerText.replace(/\\s+/g, ' ').trim(),
+            tokenIn: tokenIn.symbol, amt: document.getElementById('amtIn').value, chain: activeChain})""")
+        assert st["chain"] == "robinhood" and st["tokenIn"] == "USDG" and st["amt"] == "100", "[rh token check] the pair is the Robinhood reference (USDG) against the page token: %s" % st
+        assert st["exit"] and not re.search(r"Not checked|not available|NaN|undefined|\[object", st["exit"]), "[rh token check] the Exit card shows a real verdict: %r" % st["exit"]
+        assert st["safety"] and not re.search(r"Not checked on|not available on Robinhood|NaN|undefined|\[object", st["safety"]), "[rh token check] the safety card shows the scan: %r" % st["safety"]
+        # ۲) با کیف‌پول: همان شبیه‌سازیِ رفت‌وبرگشتِ سواپِ Robinhood (staticCall روی اجراکننده‌ی RH)
+        await pg.evaluate(RH_WALLET_JS)
+        res = await pg.evaluate(r"""async () => {
+            const realContract = E.Contract;
+            const seen = [];
+            E.Contract = function (addr, abi, runner) {
+                const f = function () { throw new Error("probe: no send"); };
+                f.staticCall = async (...a) => { seen.push({addr, same: JSON.stringify(a[0]) === JSON.stringify(a[1])}); return (10n ** 6n) * 995n / 1000n * 10n ** 12n; };
+                f.estimateGas = async () => 21000n;
+                return { executeSwap: f };
+            };
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            try {
+                balances[balKey(tokenIn)] = 10n ** 40n; allowance = 10n ** 40n; allowanceKnown = true;
+                await runQuote();
+                for (let i = 0; i < 100 && !seen.length; i++) await sleep(100);
+                await sleep(500);
+            } finally { E.Contract = realContract; }
+            return {seen};
+        }""")
+        assert res["seen"] and all(x["addr"].lower() == RH_EXEC_T.lower() for x in res["seen"]) and any(x["same"] for x in res["seen"]), \
+            "[rh token check] the token page must run the round-trip staticCall on the Robinhood executor %s: %s" % (RH_EXEC_T, res["seen"])
+        shown = await pg.evaluate("() => document.getElementById('tk-exitBox').innerText.replace(/\\s+/g, ' ').trim()")
+        assert shown and not re.search(r"Not checked|NaN|undefined|\[object", shown), "[rh token check] the simulated verdict is shown: %r" % shown
+        # ۳) کارتِ ایمنی = همان چیزی که سواپِ Robinhood برای همین توکن نشان می‌دهد (همان scanToken/verdict)
+        par = await pg.evaluate("""async () => { const rep = await scanToken(tokenOut); const t = document.getElementById('tk-safetyBody').innerText.replace(/\\s+/g, ' ');
+            return {verdict: rep.verdict.txt, score: rep.score, n: rep.findings.length, shown: t.includes(rep.verdict.txt) || t.includes(String(rep.score)), titles: rep.findings.filter(f => f.level !== 'ok').every(f => t.includes(f.title))}; }""")
+        assert par["shown"] and par["titles"], "[rh token check] the safety card shows the same verdict and every flagged finding scanToken returns for this token: %s" % par
+        # ۴) سمتِ سرور تأییدنشده: هیچ /vd و هیچ Base/Worker
+        bad = rh_hit(reqs, pats)
+        assert not bad, "[rh token check] forbidden requests (Worker /vd, Base RPC, ...): %s" % bad
+        log = await pg.evaluate("() => window.__STUB_RPC_LOG__")
+        assert log and all(u == RH_RPC_T for u in log), "[rh token check] every RPC read goes to the Robinhood RPC: %s" % sorted(set(log))
+        await pg.context.close()
+        print("[rh token check] the Robinhood token page runs the swap view's own check: quote-based verdict without a wallet, a round-trip staticCall through executor %s with one (%d simulation(s)), the scanToken report in the safety card, RPC only %s, no /vd or Base call; shows: %s" % (RH_EXEC_T, len(res["seen"]), RH_RPC_T, shown[:70]))
+    finally:
+        await b.close()
+        srv.shutdown()
+    assert not errs, "[rh token check] console errors: %s" % errs
 
 
 async def check_rh_config(p, errors):
@@ -27802,21 +27909,31 @@ async def check_watch_robinhood(p, errors):
         assert not any("/pairs.json" in u for u in reqs) and not env.pairs_calls, "[watch robinhood] /pairs.json is never requested for robinhood: %s" % [u for u in reqs if "pairs" in u]
         assert not any(c.startswith(("networks/base/", "networks/solana/")) for c in env.calls), "[watch robinhood] no GT call for another network: %s" % env.calls
         # روی Robinhood فقط ردیف‌های Robinhood قیمت می‌گیرند؛ ردیفِ Base/Solana خطا نمی‌دهد
-        await pg.evaluate("""() => { const k = 'zaexa.watchlist.v1'; const r = JSON.parse(localStorage.getItem(k)); r.push({chain: 'base', address: '0x%040x', symbol: 'BAS', name: ''}, {chain: 'solana', address: 'So11111111111111111111111111111111111111112', symbol: 'SOL', name: 'Solana'});
+        await pg.evaluate("""() => { const k = 'zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1'; const r = JSON.parse(localStorage.getItem(k)); r.push({chain: 'base', address: '0x%040x', symbol: 'BAS', name: ''}, {chain: 'solana', address: 'So11111111111111111111111111111111111111112', symbol: 'SOL', name: 'Solana'});
             localStorage.setItem(k, JSON.stringify(r)); savedWatchRows = savedWatchRead(); savedWatchRender(); savedWatchRefresh(); }""" % 0xB45)
         await pg.wait_for_function("() => document.querySelector('.wlStatus').textContent.startsWith('Prices refreshed')", timeout=15000)
         assert not any(c.startswith(("networks/base/", "networks/solana/")) for c in env.calls), "[watch robinhood] on a Robinhood boot the Base/Solana rows are not requested (the wire would drop them): %s" % env.calls
-        await pg.evaluate("() => { savedWatchRows = savedWatchRows.filter(r => r.chain === 'robinhood'); localStorage.setItem('zaexa.watchlist.v1', JSON.stringify(savedWatchRows)); savedWatchRender(); }")
+        await pg.evaluate("() => { savedWatchRows = savedWatchRows.filter(r => r.chain === 'robinhood'); localStorage.setItem('zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', JSON.stringify(savedWatchRows)); savedWatchRender(); }")
         # لینکِ ریل → صفحه‌ی توکنِ Robinhood؛ ★ی آنجا از آدرسِ همان صفحه
         await pg.click("#watchRail .wlRow a")
         await pg.wait_for_function("() => activeChain === 'robinhood' && tokenPage === true && rhTkCur && rhTkCur.symbol === 'TSLA'", timeout=25000)
-        st = await pg.evaluate("() => [tokenWatch.disabled, tokenWatch.getAttribute('aria-pressed'), tokenWatch.title, location.pathname + location.search]")
-        assert st == [False, "true", "Stop watching TSLA", "/t/" + tsla + "?chain=robinhood"], "[watch robinhood] the Robinhood token page star is enabled and pressed for the saved token: %s" % st
+        # صفحه‌ی توکنِ Robinhood لایه‌ی کیف‌پولِ همان صفحه‌ی توکنِ Base را دارد: بدونِ اتصال ★ قفل است (جمله‌ی کیف‌پول، دکمه‌ی اتصالِ فعال در هدر و ریل)،
+        # با اتصال ★ فعال است و روی فهرستِ همان مالک کار می‌کند — دیگر برای همیشه قفل نیست
+        LOCK = "Connect a wallet to use your watchlist"
+        st = await pg.evaluate("() => [tokenWatch.disabled, tokenWatch.getAttribute('aria-pressed'), tokenWatch.title, location.pathname + location.search, typeof E !== 'undefined' && !!E]")
+        assert st == [True, "false", LOCK, "/t/" + tsla + "?chain=robinhood", True], "[watch robinhood] the Robinhood token page without a connected wallet: star disabled with the wallet sentence, wallet layer loaded: %s" % st
+        locked = await pg.evaluate("() => [document.querySelector('#watchRail .wlEmpty').textContent, !!document.querySelector('#watchRail .wlConnect'), document.querySelectorAll('#watchRail .wlRow').length, connectBtn.disabled, connectBtn.title]")
+        assert locked == [LOCK + ".", True, 0, False, ""], "[watch robinhood] no wallet: the rail shows the sentence and a working Connect wallet button, the header button is enabled: %s" % locked
+        railtxt = await pg.evaluate("() => document.getElementById('watchRail').innerText")
+        assert railtxt.count(LOCK) == 1, "[watch robinhood] the sentence appears once in the rail: %r" % railtxt
+        await we_connect(pg, WE_OWNER)
+        st = await pg.evaluate("() => [tokenWatch.disabled, tokenWatch.getAttribute('aria-pressed'), tokenWatch.title]")
+        assert st == [False, "true", "Stop watching TSLA"], "[watch robinhood] wallet connected on the Robinhood token page: the star is enabled and shows the owner's saved TSLA: %s" % st
         await pg.click("#tokenWatch")
-        assert await stored(pg) == [], "[watch robinhood] the token page star removes the robinhood row"
+        assert await stored(pg) == [], "[watch robinhood] the token page star removes TSLA from the connected owner's list: %s" % await stored(pg)
         await pg.click("#tokenWatch")
-        s = await stored(pg)
-        assert s == [{"chain": "robinhood", "address": tsla, "symbol": "TSLA", "name": "Name TSLA"}], "[watch robinhood] the token page star saves the page's token: %s" % s
+        again = await stored(pg)
+        assert [(r["chain"], r["address"], r["symbol"]) for r in again] == [("robinhood", tsla, "TSLA")], "[watch robinhood] and saves it again under the same owner (v2:<wallet>): %s" % again
         await pg.context.close()
         # جدولِ سهام: ستاره کار می‌کند
         env.calls.clear()
@@ -27870,7 +27987,7 @@ async def check_watch_preserve(p, errors):
         await pg.click("#watchRail .wlRow:has(.wlChain:text('Robinhood')) .wlRm")
         s = await stored(pg)
         assert s == [zzz, base_row], "[watch preserve] index: the rail's remove button removes only its own row: %s" % s
-        await pg.evaluate("""() => { localStorage.setItem('zaexa.watchlist.v1', JSON.stringify(%s)); savedWatchRows = savedWatchRead(); savedWatchRender(); }""" % _fbj.dumps(seed))
+        await pg.evaluate("""() => { localStorage.setItem('zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', JSON.stringify(%s)); savedWatchRows = savedWatchRead(); savedWatchRender(); }""" % _fbj.dumps(seed))
         await pg.context.close()
         # pairs.html
         rows_p = [{"chain": "base", "address": fb_evm(0xF01), "symbol": "AAA", "name": "AAA token", "v": "sell", "checkKind": "roundtrip", "checkedAt": fb_iso(600),
@@ -27888,6 +28005,7 @@ async def check_watch_preserve(p, errors):
                 return await route.continue_()
             return await route.abort()
         await pg.route("**/*", h)
+        await pg.add_init_script(WE_ACTIVE_INIT)
         await pg.add_init_script(we_seed(seed, "wp2"))
         await pg.goto(origin + "/pairs")
         await pg.wait_for_selector("#rowsBody .star-btn", state="attached", timeout=15000)
@@ -27958,6 +28076,255 @@ async def check_market_watch_rh(p, errors):
         await pg.context.close()
         assert not errs, "[market watch rh] console errors: %s" % errs
         print("[market watch rh] Robinhood swap view at 1440: the Market watch strip shows ETH (ETH icon), NVDA, TSLA in order, quoted in USDG, priced from GT networks/robinhood through the shared renderer, clicking an item selects USDG -> token; the Base and Solana strips are hidden there and the Robinhood strip is hidden on Base; at 390 it follows the Base compact rule (hidden)")
+    finally:
+        await b.close()
+        srv.shutdown()
+
+
+# ====================================================================================
+# ۲۷ نوامبر — Robinhood share، برچسب فوتر، سقفِ ریل، دیده‌بانِ مالکِ کیف‌پول
+# ====================================================================================
+ART2 = "/home/claude/art2"
+
+
+async def check_rh_share(p, errors):
+    """[rh share] روی Robinhood لینکِ اشتراک و صفحه‌ی توکن ?chain=robinhood دارد؛ Base بدونِ تغییر."""
+    srv, origin = we_serve()
+    b = await p.chromium.launch()
+    errs = []
+    tsla = RHW_TSLA.lower()
+    try:
+        env = FbEnv(b, origin, errs)
+        env.gt = rhw_gt(token_page=True)
+        pg = await rhw_open(env, "#swap", vw=1440, vh=900)
+        await pg.wait_for_function("() => typeof tokenOut !== 'undefined' && tokenOut && document.querySelector('#baseHeroRow .swapCard')", timeout=25000)
+        await pg.evaluate("() => { tokenOut = BASE_TOKENS.find(t => t.symbol === 'TSLA'); paintToken('out', tokenOut); }")
+        got = await pg.evaluate("() => [tokenPageUrl(), shareCtx(document.getElementById('checkShare')).link, shareCtx(document.getElementById('checkShare')).text]")
+        want = origin + "/t/" + tsla + "?chain=robinhood"
+        assert got[0] == want and got[1] == want, "[rh share] on Robinhood the token-page link and the share link carry ?chain=robinhood: %s" % got
+        assert "Robinhood Chain" in got[2] and " on Base " not in got[2], "[rh share] the share text names Robinhood Chain: %s" % got[2]
+        # ETH بومی: همان قاعده‌ی «صفحه‌ی توکن ندارد»
+        assert await pg.evaluate("() => tokenPageUrl(BASE_TOKENS.find(t => t.native))") is None, "[rh share] native ETH has no token page"
+        await pg.context.close()
+        # Base: بدونِ پرچم
+        env.gt = lambda path: None
+        pg = await env.open("#swap", vw=1440, vh=900, board=False)
+        await pg.wait_for_function("() => typeof tokenOut !== 'undefined' && tokenOut && activeChain === 'base'", timeout=25000)
+        got = await pg.evaluate("() => { tokenOut = allTokens().find(t => t.symbol === 'USDC'); return [tokenPageUrl(), shareCtx(document.getElementById('checkShare')).link, tokenOut.address]; }")
+        assert got[0] == origin + "/t/" + got[2] and got[1] == got[0] and "chain=" not in got[0], "[rh share] Base share links are unchanged: %s" % got
+        await pg.context.close()
+        assert not errs, "[rh share] console errors: %s" % errs
+        print("[rh share] on Robinhood (TSLA in the exit check) the token-page link and the share link are /t/<tsla>?chain=robinhood and the share text says Robinhood Chain; native ETH still has no token page; Base links stay /t/<addr> with no chain")
+    finally:
+        await b.close()
+        srv.shutdown()
+
+
+async def check_footer_label(p, errors):
+    """[footer label] برچسب و لینکِ Contract با زنجیره: Base/Solana BaseScan، Robinhood Explorer."""
+    srv, origin = we_serve()
+    b = await p.chromium.launch()
+    errs = []
+    FOOT = """() => ({lbl: document.getElementById('ctrLbl').textContent, href: document.getElementById('ctrLink').href, txt: document.getElementById('ctrLink').textContent, exp: CHAIN.explorer, ex: CHAIN.executor})"""
+    try:
+        env = FbEnv(b, origin, errs)
+        pg = await env.open("#swap", vw=1280, vh=900, board=False)
+        await pg.wait_for_function("() => typeof wire === 'function' && savedWatchReady", timeout=25000)
+        f = await pg.evaluate(FOOT)
+        assert f["lbl"] == "Contract on BaseScan" and f["href"].startswith("https://basescan.org/address/" + f["ex"]), "[footer label] Base: %s" % f
+        await pg.evaluate("() => setChain('solana')")
+        await pg.wait_for_function("() => activeChain === 'solana'", timeout=15000)
+        f2 = await pg.evaluate(FOOT)
+        assert f2["lbl"] == "Contract on BaseScan" and f2["href"] == f["href"], "[footer label] Solana keeps the label and link consistent (Base contract on BaseScan): %s" % f2
+        await pg.context.close()
+        env.gt = rhw_gt()
+        pg = await rhw_open(env, "#swap", vw=1280, vh=900)
+        f3 = await pg.evaluate(FOOT)
+        assert f3["lbl"] == "Contract on Robinhood Explorer" and f3["href"].startswith("https://robinhoodchain.blockscout.com/address/" + f3["ex"]) and "basescan" not in f3["href"], "[footer label] Robinhood: %s" % f3
+        await pg.context.close()
+        assert not errs, "[footer label] console errors: %s" % errs
+        print("[footer label] Base: 'Contract on BaseScan' -> basescan.org; switching to Solana keeps the same label and link; Robinhood boot: 'Contract on Robinhood Explorer' -> robinhoodchain.blockscout.com, never basescan")
+    finally:
+        await b.close()
+        srv.shutdown()
+
+
+RAIL_JS = """() => { const r = document.getElementById('watchRail'), l = r.querySelector('.wlList'), h = r.querySelector('.wlHead'), ft = document.querySelector('footer');
+    const hd = document.querySelector('header').getBoundingClientRect();
+    l.scrollTop = l.scrollHeight; const sc = l.scrollTop > 0;
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    const rr = r.getBoundingClientRect(), hr = h.getBoundingClientRect(), fr = ft.getBoundingClientRect();
+    return {h: rr.height, top: rr.top, bottom: rr.bottom, ih: innerHeight, hdb: hd.bottom, scrolled: sc, canScroll: l.scrollHeight > l.clientHeight + 5, ov: getComputedStyle(l).overflowY,
+            headVisible: hr.top >= rr.top - 0.5 && hr.bottom <= rr.bottom && hr.height > 0, footTop: fr.top, vis: getComputedStyle(r).visibility}; }"""
+POP_JS = """() => { const r = document.getElementById('watchPop'), l = r.querySelector('.wlList'), h = r.querySelector('.wlHead'), ft = document.querySelector('footer');
+    const hd = document.querySelector('header').getBoundingClientRect();
+    l.scrollTop = l.scrollHeight; const sc = l.scrollTop > 0;
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    const rr = r.getBoundingClientRect(), hr = h.getBoundingClientRect(), fr = ft.getBoundingClientRect();
+    return {h: rr.height, top: rr.top, bottom: rr.bottom, ih: innerHeight, hdb: hd.bottom, scrolled: sc, canScroll: l.scrollHeight > l.clientHeight + 5,
+            headVisible: hr.top >= rr.top - 0.5 && hr.bottom <= rr.bottom && hr.height > 0, footTop: fr.top}; }"""
+
+
+async def check_watch_rail_cap(p, errors):
+    """[watch rail cap] ۳۰ ردیف: ریل/پاپ‌اور از (نما − هدر) بلندتر نمی‌شود، داخلش اسکرول می‌کند، سرتیترش می‌ماند و ته‌اش هرگز زیرِ فوتر نمی‌رود."""
+    srv, origin = we_serve()
+    b = await p.chromium.launch()
+    errs = []
+    try:
+        env = FbEnv(b, origin, errs)
+        env.gt = wl_gt
+        os.makedirs(ART2, exist_ok=True)
+        # ریل (≥۱۷۸۰): ۱۹۲۰×۹۰۰
+        pg = await env.open("#swap", vw=1920, vh=900, scheme="light", board=False, init=[we_seed(wl_rows(30), "we.cap30")])
+        await pg.wait_for_selector("#watchRail .wlRow", timeout=8000)
+        await pg.wait_for_timeout(800)
+        m = await pg.evaluate(RAIL_JS)
+        await pg.wait_for_timeout(300)
+        m = await pg.evaluate("() => { const r = document.getElementById('watchRail'), rr = r.getBoundingClientRect(), fr = document.querySelector('footer').getBoundingClientRect(), l = r.querySelector('.wlList'), h = r.querySelector('.wlHead').getBoundingClientRect(); return {h: rr.height, top: rr.top, bottom: rr.bottom, ih: innerHeight, hdb: document.querySelector('header').getBoundingClientRect().bottom, footTop: fr.top, canScroll: l.scrollHeight > l.clientHeight + 5, scrolled: l.scrollTop > 0, ov: getComputedStyle(l).overflowY, headVisible: h.top >= rr.top - 0.5 && h.bottom <= rr.bottom && h.height > 0}; }")
+        assert m["h"] <= m["ih"] - 24 and m["canScroll"] and m["scrolled"] and m["ov"] == "auto", "[watch rail cap] 1920x900: rail height <= viewport - header, scrollable list: %s" % m
+        assert m["headVisible"], "[watch rail cap] the header row stays visible after scrolling the rail: %s" % m
+        assert m["bottom"] <= m["footTop"] + 0.5, "[watch rail cap] the rail bottom never passes the footer top at the page bottom: %s" % m
+        await pg.screenshot(path=os.path.join(ART2, "rhfix-rail-bottom-1920x900.png"))
+        await pg.context.close()
+        # پاپ‌اورِ دسکتاپ: ۱۴۴۰×۹۰۰ (ریل از ۱۷۸۰ شروع می‌شود؛ زیرش پاپ‌اور است)
+        pg = await env.open("#swap", vw=1440, vh=900, scheme="light", board=False, init=[we_seed(wl_rows(30), "we.cap30p")])
+        await pg.wait_for_selector("#watchBtn", state="visible", timeout=8000)
+        await pg.click("#watchBtn")
+        await pg.wait_for_selector("#watchPop .wlRow", state="visible", timeout=8000)
+        m0 = await pg.evaluate(POP_JS)
+        assert m0["scrolled"], "[watch rail cap] the popover list scrolls: %s" % m0
+        await pg.wait_for_timeout(300)
+        m = await pg.evaluate("() => { const r = document.getElementById('watchPop'), rr = r.getBoundingClientRect(), fr = document.querySelector('footer').getBoundingClientRect(), l = r.querySelector('.wlList'), h = r.querySelector('.wlHead').getBoundingClientRect(); return {h: rr.height, bottom: rr.bottom, ih: innerHeight, hdb: document.querySelector('header').getBoundingClientRect().bottom, footTop: fr.top, canScroll: l.scrollHeight > l.clientHeight + 5, scrolled: l.scrollTop > 0, headVisible: h.top >= rr.top - 0.5 && h.bottom <= rr.bottom && h.height > 0}; }")
+        assert m["h"] <= m["ih"] and m["canScroll"] and m["headVisible"], "[watch rail cap] 1440x900 popover: capped, scrolls, header row visible: %s" % m
+        assert m["bottom"] <= m["footTop"] + 0.5, "[watch rail cap] 1440x900 popover bottom never passes the footer top: %s" % m
+        await pg.context.close()
+        # گوشی: بدونِ تغییر — پاپ‌اور بدونِ max-height درونی، ریل پنهان
+        pg = await env.open("#swap", vw=390, vh=844, scheme="light", board=False, init=[we_seed(wl_rows(30), "we.cap30m")])
+        await pg.wait_for_selector("#watchBtn", state="visible", timeout=8000)
+        await pg.click("#watchBtn")
+        await pg.wait_for_selector("#watchPop .wlRow", state="visible", timeout=8000)
+        mob = await pg.evaluate("() => [document.getElementById('watchPop').style.maxHeight, getComputedStyle(document.getElementById('watchPop')).maxHeight, document.getElementById('watchRail').getClientRects().length]")
+        assert mob[0] == "" and mob[2] == 0, "[watch rail cap] 390: the mobile sheet is unchanged (no inline max-height, no rail): %s" % mob
+        await pg.context.close()
+        assert not errs, "[watch rail cap] console errors: %s" % errs
+        print("[watch rail cap] 30 rows: at 1920x900 the rail is <= viewport - header, scrolls inside, keeps its header row and ends above the footer at the page bottom; the 1440x900 popover obeys the same; 390 is unchanged")
+    finally:
+        await b.close()
+        srv.shutdown()
+
+
+WALLET_STUB = """() => { E.BrowserProvider = function(){ this.getNetwork = async () => ({chainId: 8453n}); this.getSigner = async () => ({getAddress: async () => account}); };
+    window.__acc = null; window.__prov = {request: async (a) => { if (a.method === 'eth_accounts' || a.method === 'eth_requestAccounts') return [window.__acc]; if (a.method === 'eth_chainId') return '0x2105'; return null; }, on() {}, removeListener() {}}; }"""
+
+
+async def check_watch_wallet(p, errors):
+    """[watch wallet] دیده‌بان به کیف‌پول تعلق دارد: قفلِ بدونِ کیف‌پول، ذخیره زیرِ v2:<مالک>، سوییچ، مهاجرتِ v1 فقط به اولین مالک، pairs.html."""
+    srv, origin = we_serve()
+    b = await p.chromium.launch()
+    errs = []
+    A, B = WE_OWNER, WE_OWNER_B
+    KA, KB = "zaexa.watchlist.v2:" + A, "zaexa.watchlist.v2:" + B
+    LOCK = "Connect a wallet to use your watchlist"
+    rows = wl_rows(4)
+    ls = lambda pg, k: pg.evaluate("(k) => JSON.parse(localStorage.getItem(k) || 'null')", k)
+    try:
+        env = FbEnv(b, origin, errs)
+        env.owner = None
+        env.gt = wl_gt
+        os.makedirs(ART2, exist_ok=True)
+        v1 = rows[:2] + [{"chain": "zzz", "address": "x"}]
+        seed = ("try{if(!sessionStorage.getItem('ww')){localStorage.setItem('zaexa.watchlist.v1',%s);localStorage.setItem(%r,%s);localStorage.setItem('zaexa.watch.active','stale');sessionStorage.setItem('ww','1')}}catch(e){}"
+                % (_fbj.dumps(_fbj.dumps(v1)), KA, _fbj.dumps(_fbj.dumps(rows[2:3]))))
+        pg = await env.open("#swap", vw=1920, vh=1000, scheme="light", board=False, init=[seed])
+        await pg.wait_for_function("() => savedWatchReady", timeout=25000)
+        await pg.evaluate(WALLET_STUB)
+        await pg.evaluate("() => { tokenOut = allTokens().find(t => t.symbol === 'USDC'); paintToken('out', tokenOut); }")
+        st = await pg.evaluate("() => [swapWatch.disabled, swapWatch.title, baseWatch.disabled, baseWatch.title, localStorage.getItem('zaexa.watch.active'), savedWatchRows.length]")
+        assert st == [True, LOCK, True, LOCK, None, 0], "[watch wallet] no wallet: stars disabled with the sentence, stale active key removed, nothing read: %s" % st
+        empty = await pg.evaluate("() => [document.querySelector('#watchRail .wlEmpty').textContent, !!document.querySelector('#watchRail .wlConnect'), document.querySelectorAll('#watchRail .wlRow').length]")
+        assert empty == [LOCK + ".", True, 0], "[watch wallet] no wallet: the rail shows the sentence and a Connect wallet button: %s" % empty
+        await pg.evaluate("() => { savedWatchToggleRow(savedWatchClean({chain:'base', address:'0x%s', symbol:'NOP'}), true); }" % ("12" * 20))
+        cnt = await pg.evaluate("(s) => ['#watchRail'].map(q => document.querySelector(q).innerText.split(s).length - 1)[0]", LOCK)
+        assert cnt == 1, "[watch wallet] no wallet: the sentence appears exactly once in the panel (not repeated under the button): %s" % cnt
+        assert await ls(pg, KA) == rows[2:3] and await ls(pg, "zaexa.watchlist.v1") == v1, "[watch wallet] no wallet: nothing is written to any list"
+        await pg.screenshot(path=os.path.join(ART2, "rhfix-watch-no-wallet.png"))
+        await pg.click("#watchRail .wlConnect")
+        await pg.wait_for_selector("#walList", state="attached", timeout=8000)
+        await pg.evaluate("() => { try { closeWalletPicker && closeWalletPicker(); } catch (e) {} }")
+        # connect A (مسیرِ واقعیِ connectWithProvider)
+        conn = lambda addr: pg.evaluate("(a) => { window.__acc = a; return connectWithProvider(window.__prov, true, 'k').catch(() => {}); }", addr)
+        await conn(A)
+        await pg.wait_for_function("(o) => savedWatchOwner === o", arg=A, timeout=30000)
+        st = await pg.evaluate("() => [localStorage.getItem('zaexa.watch.active'), savedWatchRows.map(r => r.symbol), localStorage.getItem('zaexa.watchlist.v1')]")
+        assert st[0] == A and st[2] is None, "[watch wallet] connect A: active = A, v1 removed (first owner): %s" % st
+        v2a = await ls(pg, KA)
+        assert [r["symbol"] for r in v2a if r["chain"] == "base"] == [rows[2]["symbol"], rows[0]["symbol"], rows[1]["symbol"]] and {"chain": "zzz", "address": "x"} in v2a, "[watch wallet] migration: A's rows first, then v1 rows (deduped), the unknown row preserved: %s" % v2a
+        await pg.evaluate("() => { tokenOut = allTokens().find(t => t.symbol === 'USDC'); paintToken('out', tokenOut); }")
+        assert await pg.evaluate("() => [swapWatch.disabled, swapWatch.title]") == [False, "Watch USDC"], "[watch wallet] connected: the star is enabled"
+        await pg.click("#swapWatch")
+        v2a = await ls(pg, KA)
+        assert any(r.get("symbol") == "USDC" for r in v2a) and await ls(pg, "zaexa.watchlist.v1") is None, "[watch wallet] a star saves under v2:A, never v1: %s" % v2a
+        await pg.screenshot(path=os.path.join(ART2, "rhfix-watch-wallet-a.png"))
+        # disconnect
+        await pg.evaluate("() => disconnect()")
+        await pg.wait_for_function("() => savedWatchOwner === null", timeout=15000)
+        st = await pg.evaluate("() => [localStorage.getItem('zaexa.watch.active'), document.querySelector('#watchRail .wlEmpty').textContent, document.querySelectorAll('#watchRail .wlRow').length]")
+        assert st == [None, LOCK + ".", 0] and await ls(pg, KA) == v2a, "[watch wallet] disconnect: empty state, active removed, v2:A kept hidden: %s" % st
+        # connect B → empty, v1 not moved again
+        await pg.evaluate(WALLET_STUB)
+        await conn(B)
+        await pg.wait_for_function("(o) => savedWatchOwner === o", arg=B, timeout=30000)
+        st = await pg.evaluate("() => [savedWatchRows.length, localStorage.getItem('zaexa.watch.active')]")
+        assert st == [0, B] and await ls(pg, KB) is None, "[watch wallet] connect B: empty list, nothing migrated to a second wallet: %s %s" % (st, await ls(pg, KB))
+        # accountsChanged B → A
+        await pg.evaluate("() => { makeSigner = async () => ({}); refreshBalances = async () => {}; refreshAllowance = async () => {}; }")
+        await pg.evaluate("(a) => handleAccountsChanged([a])", A)
+        await pg.wait_for_function("(o) => savedWatchOwner === o", arg=A, timeout=15000)
+        n = await pg.evaluate("() => [savedWatchRows.length, localStorage.getItem('zaexa.watch.active')]")
+        assert n[0] == len([r for r in v2a if r["chain"] in ("base", "solana", "robinhood")]), "[watch wallet] accountsChanged switches back to list A: %s" % n
+        assert n[1] == A, "[watch wallet] active follows the account: %s" % n
+        await pg.context.close()
+        # Solana مالک، و EVM برنده
+        pg = await env.open("#swap", vw=1280, vh=900, scheme="light", board=False)
+        await pg.wait_for_function("() => savedWatchReady", timeout=25000)
+        sol = "So11111111111111111111111111111111111111112"
+        o = await pg.evaluate("(s) => { solAccount = {address: s}; savedWatchOwnerSync(); const a = savedWatchOwner; account = '0x%s'; savedWatchOwnerSync(); return [a, savedWatchOwner]; }" % ("Cc" * 20), sol)
+        assert o == [sol, "0x" + "cc" * 20], "[watch wallet] owner: Solana key when only Solana is connected, EVM address (lower-case) wins when both are: %s" % o
+        await pg.evaluate("() => { solAccount = null; account = null; }")
+        await pg.context.close()
+        # pairs.html
+        rows_p = [{"chain": "base", "address": fb_evm(0xF01), "symbol": "AAA", "name": "AAA token", "v": "sell", "checkKind": "roundtrip", "checkedAt": fb_iso(600),
+                   "poolCreatedAt": fb_iso(3600), "dex": "uniswap-v3", "priceUsd": 1.5, "reserveUsd": 12000, "vol24hUsd": 5000}]
+        for active in (None, A):
+            ctx = await b.new_context(viewport={"width": 1280, "height": 900}, color_scheme="light")
+            pp = await ctx.new_page()
+
+            async def h(route):
+                u = route.request.url
+                if u.startswith(origin):
+                    if u.split("?")[0][len(origin):] == "/pairs.json":
+                        return await route.fulfill(status=200, content_type="application/json", body=_fbj.dumps({"store": True, "rows": rows_p}))
+                    return await route.continue_()
+                return await route.abort()
+            await pp.route("**/*", h)
+            await pp.add_init_script("try{localStorage.setItem(%r,%s)}catch(e){}" % (KA, _fbj.dumps(_fbj.dumps([{"chain": "zzz", "address": "x"}]))))
+            if active:
+                await pp.add_init_script("try{localStorage.setItem('zaexa.watch.active','%s')}catch(e){}" % active)
+            await pp.goto(origin + "/pairs")
+            await pp.wait_for_selector("#rowsBody .star-btn", state="attached", timeout=15000)
+            info = await pp.evaluate("() => { const b = document.querySelector('#rowsBody .star-btn'); return [b.disabled, b.title]; }")
+            if not active:
+                assert info == [True, LOCK], "[watch wallet] pairs without active: star disabled with the sentence: %s" % info
+                await pp.evaluate("() => document.querySelector('#rowsBody .star-btn').click()")
+                assert await ls(pp, KA) == [{"chain": "zzz", "address": "x"}], "[watch wallet] pairs without active: nothing written"
+            else:
+                assert info[0] is False, "[watch wallet] pairs with active: star enabled: %s" % info
+                await pp.click("#rowsBody .star-btn")
+                s = await ls(pp, KA)
+                assert s == [{"chain": "zzz", "address": "x"}, {"chain": "base", "address": rows_p[0]["address"], "symbol": "AAA", "name": ""}] and await ls(pp, "zaexa.watchlist.v1") is None, "[watch wallet] pairs with active: writes the owner's v2 list and keeps the unknown row: %s" % s
+            await ctx.close()
+        assert not errs, "[watch wallet] console errors: %s" % errs
+        print("[watch wallet] no wallet: stars disabled with the sentence, empty state + Connect wallet opens the connect flow, nothing read or written, stale active removed; connect A: v2:A + active=A, v1 migrated once (merged, deduped, unknown row kept) and removed; disconnect: empty state, v2:A kept; connect B: empty, no second migration; accountsChanged switches lists; EVM beats Solana as owner; pairs.html: no active = disabled stars and no writes, with active = the owner's v2 list")
     finally:
         await b.close()
         srv.shutdown()

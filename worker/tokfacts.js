@@ -158,6 +158,15 @@ export const SOL_CHIP_SVG =
   '<stop offset="0.6" stop-color="#43B4CA"/><stop offset="0.72" stop-color="#28E0B9"/><stop offset="0.97" stop-color="#19FB9B"/>' +
   "</linearGradient></defs></svg>";
 export const SOL_CHIP_INNER = SOL_CHIP_SVG + "<span>Solana</span>";
+/* ۲۷ نوامبر — آیکونِ چیپِ Robinhood: عیناً همان SVGی که کلاینت در #tk-chip می‌نشاند
+   (paintReportNetwork("robinhood"): کپیِ آیکونِ #srcOptRobinhood، که id ندارد؛ فاصله‌ها/خطوطِ تازه هم همان‌اند). */
+export const RH_CHIP_SVG =
+  '<svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">\n' +
+  '<circle cx="12" cy="12" r="12" fill="#00C805"/>\n' +
+  '<path d="M6.5 17.5c.6-4.6 3.7-8.4 9.6-9.6-.4 5.6-3.9 9.2-8.4 9.6" fill="#fff"/>\n' +
+  '<path d="M6.5 17.5 13 11" stroke="#00C805" stroke-width="1.2" stroke-linecap="round"/>\n' +
+  "</svg>";
+export const RH_CHIP_INNER = RH_CHIP_SVG + "<span>Robinhood Chain</span>";
 
 /* ---------- ایندکس: ادغام ---------- */
 
@@ -334,6 +343,11 @@ function sameBlock(ent, selfHash, normText) {
    • مهلتِ سخت: race با deadlineAt؛ تایم‌اوت/خطا → null.
    • هیچ تماسِ بالادستی. */
 export function tokFacts(addr, chain, env, deadlineAt, metaPromise) {
+  /* ۲۷ نوامبر: Robinhood ردیفِ گزارش و ایندکسِ هم‌نام ندارد (Exit Report فقط Base/Solana است) → هیچ خواندنِ KV؛
+     جعبه‌ی Token facts فقط از meta («Now») ساخته می‌شود و بلوکِ هم‌نام نمی‌آید. */
+  if (chain === "robinhood" && typeof addr === "string") {
+    return Promise.resolve({ rows: [], same: null, range: null, dates: [], firstDate: null });
+  }
   const kv = env && env.ZX_KV;
   if (!kv || (chain !== "base" && chain !== "solana") || typeof addr !== "string") return Promise.resolve(null);
   let timer;

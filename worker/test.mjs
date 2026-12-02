@@ -20139,6 +20139,7 @@ console.log(fails === 0
   const todayD = utcDateOf(Date.now());
   const dayMinus = (n) => TF.addDays(todayD, -n);
   const d1 = dayMinus(6), d2 = dayMinus(3), d3 = dayMinus(1);
+  const d1Lbl = TF.fmtDay(d1);   // ۲۷ نوامبر: برچسبِ روزِ اول از خودِ تاریخ (قبلاً «20 Nov» ثابت بود و با گذشتنِ نیمه‌شبِ UTC می‌شکست)
   putDoc(kv, d1, [mkRow({ address: A, symbol: "GRAVY", name: "Gravy Coin", reserveUsd: 8000, fdvUsd: 100000, vol24hUsd: 1200, checkedAt: d1 + "T09:17:00.000Z", poolCreatedAt: d1 + "T08:00:00Z", dex: "uniswap-v4-base", v: null, why: "v4:unproven" })]);
   putDoc(kv, d2, [mkRow({ address: A, checkedAt: d2 + "T10:17:00.000Z", follow: "pool-there", followAt: d2 + "T11:20:00.000Z" }),
     mkRow({ address: B, symbol: "GRAVY", name: "Gravy Coin" }), mkRow({ address: C, symbol: "GRVY", name: "Gravy Coin" })]);
@@ -20212,8 +20213,8 @@ console.log(fails === 0
   ok(seoA.facts.indexOf('<div class="tkChips">') === 0 && seoA.facts.indexOf('<p class="tkAbout">') < seoA.facts.indexOf("tkFactsBox"), T("the box comes after the chips and p.tkAbout"));
   ok(!/<dt>|<dl>|basescan|Contract|>Name<|>Symbol<|>Chain</.test(box), T("no rows that duplicate the header card (name, symbol, chain, contract)"));
   ok(text(box).includes("Uniswap V3 pool · created 10 Nov 2026, 08:00 UTC") && !/Uniswap V4/.test(text(box)) && /<p class="tkfPool">/.test(box), T("pool line: newest row's DEX label and created time: " + text(box).slice(0, 300)));
-  ok(box.includes('<div class="tkfTile"><div class="k">Liquidity</div><div class="v">$14.2K</div><div class="s">First check $8.0K · 20 Nov</div></div>'), T("liquidity tile: Now bold, first check under it: " + box.slice(box.indexOf("tkfTiles"), box.indexOf("tkfTiles") + 400)));
-  ok(box.includes('<div class="k">FDV</div><div class="v">$300.0K</div><div class="s">First check $100.0K · 20 Nov</div>') && box.includes('<div class="k">Volume 24h</div><div class="v">$5.0K</div><div class="s">First check $1.2K · 20 Nov</div>'), T("FDV and volume tiles"));
+  ok(box.includes('<div class="tkfTile"><div class="k">Liquidity</div><div class="v">$14.2K</div><div class="s">First check $8.0K · ' + d1Lbl + '</div></div>'), T("liquidity tile: Now bold, first check under it: " + box.slice(box.indexOf("tkfTiles"), box.indexOf("tkfTiles") + 400)));
+  ok(box.includes('<div class="k">FDV</div><div class="v">$300.0K</div><div class="s">First check $100.0K · ' + d1Lbl + '</div>') && box.includes('<div class="k">Volume 24h</div><div class="v">$5.0K</div><div class="s">First check $1.2K · ' + d1Lbl + '</div>'), T("FDV and volume tiles"));
   ok(!/[Tt]raders/.test(box), T("traders are not shown"));
   ok(box.includes('<li class="g"><i></i><span>Sell route quoted</span><time>Live, this page</time></li>') && text(box).indexOf("Live, this page") < text(box).indexOf(" UTC", text(box).indexOf("Exit checks")), T("exit checks: live item first, green dot, no clock time"));
   const box3 = SEO.tokenSeo({ ...metaA, name: one, symbol: one }, VD, "Base", A, tf3).facts;
@@ -20251,7 +20252,7 @@ console.log(fails === 0
   ok(!/\$0|Liquidity|FDV|Volume 24h|tkfTiles|tkfPool/.test(zero.slice(zero.indexOf("<section"))), T("zero/missing money tiles are omitted, never $0"));
   // فقط مقدارِ اولین چک: همان مقدار می‌شود با «at first check»
   const onlyFirst = SEO.tokenSeo({ ...metaA, liquidity: null, fdvUsd: null, vol24: null }, VD, "Base", A, { ...tf, same: null }).facts;
-  ok(onlyFirst.includes('<div class="k">Liquidity</div><div class="v">$8.0K</div><div class="s">at first check, 20 Nov</div>') && !/Now/.test(onlyFirst), T("a tile with only a first-check value shows it with 'at first check'"));
+  ok(onlyFirst.includes('<div class="k">Liquidity</div><div class="v">$8.0K</div><div class="s">at first check, ' + d1Lbl + '</div>') && !/Now/.test(onlyFirst), T("a tile with only a first-check value shows it with 'at first check'"));
   // سولانا: nosell هرگز
   const seoS = SEO.tokenSeo({ name: "Other", symbol: "GRAVY", liquidity: "$9.0K", liquidityUsd: 9000, vol24: null }, { v: "nosell", cause: "empty-pool" }, "Solana", SOLM, tfSol);
   const sb = seoS.facts.slice(seoS.facts.indexOf("<section"));
@@ -20307,6 +20308,60 @@ console.log(fails === 0
     ok(/\.on\("#tk-chip"/.test(fs.readFileSync(new URL("./index.js", import.meta.url), "utf8")) && TF.SOL_CHIP_INNER.endsWith("<span>Solana</span>"), T("injectOg rewrites #tk-chip"));
   }
   console.log("[token facts] norm/shards, idempotent day merge (<=33 writes, only touched shards, state last), hook odd/even/yesterday/budget/error + cron wiring, tokFacts (<=6 KV reads, deadline, guards, self-exclusion, range), box rendering (omissions, escaping, vocabulary, banned words, Solana), title/description formats, noindex unchanged, Solana chip");
+}
+
+/* ---- ۲۷ نوامبر — [token rh]: /t/<0x…>?chain=robinhood (توابعِ خالص؛ خطِ لوله‌ی کامل در og_live_test.mjs) ---- */
+{
+  const TF = await import("./tokfacts.js");
+  const SEO = await import("./tokseo.js");
+  const OGM = await import("./og.js");
+  const IDX = await import("./index.js");
+  const T = (m) => "[token rh] " + m;
+  const A = "0x" + "a1".repeat(20), SOL = "So11111111111111111111111111111111111111112";
+  // شکلِ پاسخِ واقعیِ GT: price_usd رشته، relationships.top_pools
+  const body = (liq) => ({ data: { attributes: { name: "Tesla", symbol: "TSLA", decimals: 18, image_url: "https://x.example/t.png", price_usd: "412.55",
+    fdv_usd: "9876543.21", total_reserve_in_usd: liq, volume_usd: { h24: "123456.7" } }, relationships: { top_pools: { data: [{ id: "robinhood_0xp", type: "pool" }] } } } });
+  const meta = OGM.pickTokenMeta(body("250500"));
+  ok(meta && meta.symbol === "TSLA" && meta.priceUsd === 412.55 && meta.liquidityUsd === 250500, T("fixture parses through pickTokenMeta (string price)"));
+
+  // pageChainOf: فقط پرچمِ دقیق
+  const pc = IDX.pageChainOf;
+  ok(pc(A, "?chain=robinhood") === "robinhood" && pc(A, new URLSearchParams("chain=robinhood&x=1")) === "robinhood", T("only the exact flag makes an EVM address Robinhood"));
+  ok(pc(A, "") === "base" && pc(A, "?chain=Robinhood") === "base" && pc(A, "?chain=base") === "base" && pc(A, "?chain=solana") === "base" && pc(A, "?chain=robinhood%00") === "base", T("anything else is ignored -> Base"));
+  ok(pc(SOL, "?chain=robinhood") === "solana" && pc("nope", "?chain=robinhood") === null, T("Solana never takes the flag; a bad address stays null"));
+
+  // verdict همیشه null، حتی اگر کالر vd بدهد
+  const RHL = "Robinhood Chain";
+  ok(SEO.guardedKind({ v: "sell" }, RHL).kind === null && SEO.guardedKind({ v: "nosell", cause: "empty-pool" }, RHL).kind === null, T("no server check: verdict is null whatever vd says"));
+  ok(SEO.ogGuarded({ v: "sell" }, RHL).verdict === null, T("ogGuarded null for Robinhood"));
+  ok(SEO.tokenTitle(meta, null, RHL) === "TSLA (Robinhood Chain) \u2014 not confirmed \u00b7 Zaexa", T("title: " + SEO.tokenTitle(meta, null, RHL)));
+  ok(SEO.tokenTitle(meta, { v: "sell" }, "Base") === "TSLA (Base) \u2014 sell route quoted \u00b7 Zaexa", T("Base title unchanged"));
+  const d = SEO.tokenDescription(meta, null, RHL, A, null);
+  ok(/^Tesla \(TSLA\) on Robinhood Chain, contract 0xa1a1\u2026a1a1\. Zaexa's exit check: not confirmed\. Liquidity now \$250\.5K\.$/.test(d), T("description: " + d));
+
+  // noindex بر پایه‌ی نقدینگیِ meta
+  ok(SEO.tokenNoindex(OGM.pickTokenMeta(body("120")), null, RHL) === true && SEO.tokenNoindex(meta, null, RHL) === false && SEO.tokenNoindex(OGM.pickTokenMeta(body(null)), null, RHL) === false, T("noindex only on a known reserve below the minimum"));
+
+  // tokFacts: بدونِ KV، شکلِ خالی
+  let kvTouched = 0;
+  const tf = await TF.tokFacts(A, "robinhood", { ZX_KV: { get() { kvTouched++; return null; } } }, Date.now() + 1000, Promise.resolve(meta));
+  ok(tf && Array.isArray(tf.rows) && tf.rows.length === 0 && tf.same === null && tf.range === null && kvTouched === 0, T("tokFacts: no report rows, no same-name data, no KV read"));
+  const seo = SEO.tokenSeo(meta, null, RHL, A, tf);
+  ok(seo.title && seo.title.includes("(Robinhood Chain)") && /Exit check: Not confirmed/.test(seo.facts) && !/Sell route quoted/.test(seo.facts), T("chip says Not confirmed"));
+  ok(/Tesla \(TSLA\) is a token on Robinhood Chain\./.test(seo.facts) && !/Base/.test(seo.facts), T("about text names Robinhood Chain, never Base: " + seo.facts));
+  const box = (/<section class="tkFactsBox"[\s\S]*<\/section>/.exec(seo.facts) || [""])[0];
+  ok(box.includes('class="k">Liquidity</div><div class="v">$250.5K</div>') && box.includes('class="k">FDV</div><div class="v">$9.88M</div>') && box.includes('class="k">Volume 24h</div><div class="v">$123.5K</div>') && !/First check|Exit checks|In Exit Report|tkfPanel|tkfPool/.test(box), T("facts box: Now tiles only"));
+  const noTiles = SEO.tokenSeo({ ...meta, liquidity: null, vol24: null, fdvUsd: null }, null, RHL, A, tf);
+  ok(!/tkFactsBox/.test(noTiles.facts), T("no meta numbers -> no empty box"));
+
+  // ogTags: زنجیره روی og:image / og:url / canonical / alt
+  const tags = OGM.ogTags(meta, A, "https://zaexa.com", null, RHL, undefined, { title: seo.title, desc: seo.desc });
+  ok(tags.includes('content="https://zaexa.com/t/' + A + '?chain=robinhood"') && tags.includes('<link rel="canonical" href="https://zaexa.com/t/' + A + '?chain=robinhood">'), T("og:url and canonical keep the chain"));
+  ok(new RegExp('og/t/' + A + '\\.png\\?v=1&amp;h=[0-9a-f]{8}&amp;chain=robinhood"').test(tags) && tags.includes("TSLA on Robinhood Chain"), T("og:image carries the chain, alt names it"));
+  const baseTags = OGM.ogTags(meta, A, "https://zaexa.com", "sell", "Base", undefined, undefined);
+  ok(!/chain=robinhood/.test(baseTags) && baseTags.includes('content="https://zaexa.com/t/' + A + '"'), T("Base tags carry no chain"));
+  ok(OGM.ogTitle(null, RHL) === "Token on Robinhood Chain \u2014 Zaexa" && OGM.ogTitle(null) === "Token on Base \u2014 Zaexa" && OGM.ogTitle(null, "Solana") === "Token on Base \u2014 Zaexa", T("generic title only changes for Robinhood"));
+  console.log("[token rh] pageChainOf (exact flag only), verdict always null, title/description/noindex on Robinhood meta, tokFacts without KV, Now-only facts, chain on og:image/og:url/canonical, Base unchanged");
 }
 
 // ۲۴ نوامبر — نشان‌های Portfolio (worker/badges.js)

@@ -376,6 +376,7 @@ h1{font-size:28px;letter-spacing:-.03em;margin:0 0 10px;line-height:1.1}
 .star-btn:hover{color:var(--tx)}
 .star-btn[aria-pressed="true"]{color:var(--acc)}
 .star-btn:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.star-btn:disabled{opacity:.45;cursor:default}
 /* روی کارت ستاره در گوشه‌ی پایینِ راستِ card-main می‌نشیند تا ردیفِ اول (نماد/نشان/سن) جا را از دست ندهد */
 .card-main{position:relative}
 .card-main .star-btn{position:absolute;right:0;bottom:-3px;z-index:2}
@@ -1101,7 +1102,16 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
      (Base و Robinhood بدون حساسیت به حروف، Solana دقیق، سقف ۳۰). پیش از هر نوشتن، فهرستِ ذخیره‌شده دوباره
      خوانده می‌شود تا تغییرِ تبِ دیگر گم نشود. این صفحه فقط ستاره‌ی زنجیره‌ی خودش را نشان می‌دهد، ولی هر ردیفی را که
      نمی‌فهمد (Robinhood، زنجیره‌ی ناشناس) هنگامِ نوشتن عیناً نگه می‌دارد — watchWrite. */
-  var WATCH_KEY = 'zaexa.watchlist.v1', WATCH_MAX = 30;
+  /* ۲۷ نوامبر — دیده‌بان به کیف‌پول تعلق دارد: کلیدِ ذخیره zaexa.watchlist.v2:<مالک> است و مالک را اپ (web/index.html)
+     در zaexa.watch.active می‌نویسد، تا کیف‌پول وصل است. این صفحه خودش کیف‌پول ندارد: active نبود → ستاره‌ها غیرفعال و
+     هیچ فهرستی نه خوانده می‌شود نه نوشته. هنوز فقط داخلِ همین مرورگر است؛ چیزی به هیچ سروری نمی‌رود. */
+  var WATCH_ACTIVE = 'zaexa.watch.active', WATCH_V2 = 'zaexa.watchlist.v2:', WATCH_MAX = 30;
+  var WATCH_LOCKED_TITLE = 'Connect a wallet to use your watchlist';
+  function watchOwner(){
+    try { var a = localStorage.getItem(WATCH_ACTIVE); return (typeof a === 'string' && a.length > 0 && a.length <= 128) ? a : null; }
+    catch (e) { return null; }
+  }
+  function watchKeyNow(){ var o = watchOwner(); return o ? WATCH_V2 + o : null; }
   var WATCH_SOL_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
   function watchClean(row){
     if (!row || typeof row !== 'object' || ['base', 'solana', 'robinhood'].indexOf(row.chain) < 0 || typeof row.address !== 'string') return null;
@@ -1115,7 +1125,9 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
   }
   function watchKeyOf(row){ return row.chain + ':' + row.address; }
   function watchRead(){
-    var raw = localStorage.getItem(WATCH_KEY);
+    var wkey = watchKeyNow();
+    if (!wkey) return [];
+    var raw = localStorage.getItem(wkey);
     if (!raw) return [];
     if (raw.length > 50000) throw new Error('Invalid watchlist');
     var parsed = JSON.parse(raw);
@@ -1134,9 +1146,11 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
      فهرستِ جدید هستند می‌مانند، هر ردیفِ دیگر (Robinhood، زنجیره‌ی ناشناس) عیناً؛ ردیف‌های تازه ته می‌آیند.
      سقف: ۳۰ ردیفِ معتبر (با خودِ فهرستِ جدید) و ۵۰۰۰۰ نویسه — بیشتر از آن پرتاب می‌کند. */
   function watchWrite(rows){
+    var wkey = watchKeyNow();
+    if (!wkey) throw new Error('No wallet');
     var raw = [];
     try {
-      var txt = localStorage.getItem(WATCH_KEY);
+      var txt = localStorage.getItem(wkey);
       if (txt && txt.length <= 50000) { var j = JSON.parse(txt); if (Array.isArray(j)) raw = j; }
     } catch (e) { raw = []; }
     var want = {}, kept = {}, out = [], i;
@@ -1150,7 +1164,7 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
     for (i = 0; i < rows.length; i++) if (!kept[watchKeyOf(rows[i])]) out.push(rows[i]);
     var text = JSON.stringify(out);
     if (text.length > 50000) throw new Error('Watchlist too large');
-    localStorage.setItem(WATCH_KEY, text);
+    localStorage.setItem(wkey, text);
   }
   function watchRowChain(row){ return (row && row.chain === 'solana') ? 'solana' : (row && row.chain === 'base') ? 'base' : currentChain; }
   function watchIsOn(rows, chain, addr){
@@ -1162,7 +1176,9 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
   function starBtnHtml(row, on){
     var sym = (row && row.symbol) || 'token';
     var label = (on ? 'Stop watching ' : 'Watch ') + sym;
-    return '<button type="button" class="star-btn" data-star-addr="' + esc((row && row.address) || '') +
+    var locked = !watchOwner();
+    if (locked) label = WATCH_LOCKED_TITLE;
+    return '<button type="button" class="star-btn"' + (locked ? ' disabled' : '') + ' data-star-addr="' + esc((row && row.address) || '') +
       '" data-star-chain="' + watchRowChain(row) + '" data-star-sym="' + esc((row && row.symbol) || '') +
       '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' +
       (on ? '\u2605' : '\u2606') + '</button>';
@@ -1176,6 +1192,7 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
       b.textContent = on ? '\u2605' : '\u2606';
       var label = (on ? 'Stop watching ' : 'Watch ') + sym;
+      if (!watchOwner()) { label = WATCH_LOCKED_TITLE; b.setAttribute('disabled', ''); } else b.removeAttribute('disabled');
       b.setAttribute('aria-label', label); b.setAttribute('title', label);
     });
   }
@@ -1187,6 +1204,7 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
     var btn = e.target && e.target.closest ? e.target.closest('.star-btn') : null;
     if (!btn) return;
     e.stopPropagation(); e.preventDefault();
+    if (!watchOwner()) { watchSyncStars(); return; }   // بدونِ کیف‌پول چیزی نوشته نمی‌شود
     var row = watchClean({ chain: btn.getAttribute('data-star-chain'), address: btn.getAttribute('data-star-addr'), symbol: btn.getAttribute('data-star-sym') });
     if (!row) return;
     var rows = watchSafeRead();            // آخرین فهرستِ ذخیره‌شده (ممکن است تبِ دیگر عوض کرده باشد)
@@ -1537,7 +1555,7 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
   }
   resultsEl && resultsEl.addEventListener('click', handleCopyClick);
   resultsEl && resultsEl.addEventListener('click', handleStarClick);
-  window.addEventListener('storage', function(e){ if (e.key === WATCH_KEY || e.key === null) { watchNote(''); watchSyncStars(); } });
+  window.addEventListener('storage', function(e){ if (e.key === WATCH_ACTIVE || (typeof e.key === 'string' && e.key.indexOf(WATCH_V2) === 0) || e.key === null) { watchNote(''); watchSyncStars(); } });
 
   // --- جست‌وجو — روی همان آرایه‌ی کاملِ آخرین بارگذاریِ موفق فیلتر می‌کند،
   // نه روی سرور. علامت/نام/آدرس، بدونِ حساسیت به بزرگی‌کوچکیِ حروف. ---
