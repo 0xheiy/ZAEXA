@@ -441,16 +441,52 @@ async function rpcCall(ctx, chain, method, params) {
       });
     } catch (e) { res = null; }
     clearTimeout(timer);
-    if (!res || res.status !== 200) { ctx.dead.add(url); continue; }
+    if (!res || res.status !== 200) { setWhy(ctx, "rpc:" + (res ? res.status : 0)); ctx.dead.add(url); continue; }
     let body = null;
     try { body = await res.json(); } catch (e) { body = null; }
-    if (!body || typeof body !== "object") { ctx.dead.add(url); continue; }
+    if (!body || typeof body !== "object") { setWhy(ctx, "unknown"); ctx.dead.add(url); continue; }
     if (body.error) {
-      if (isRangeError(body.error)) return { ok: false, range: true };
+      if (isRangeError(body.error)) { setWhy(ctx, "range"); return { ok: false, range: true }; }
+      setWhy(ctx, "unknown");
       ctx.dead.add(url);
       continue;
     }
     return { ok: true, result: body.result };
+  }
+  return { ok: false };
+}
+
+/* دلیلِ وضعیت: واژگانِ بسته (no-base-rpc, rpc:<status>, budget, range, unknown). فقط اولین دلیلِ هر زنجیره می‌ماند.
+   هرگز آدرس/مسیر/متنِ خطا نمی‌آید. */
+function setWhy(ctx, why) { if (!ctx.why) ctx.why = why; }
+const WHY_RE = /^(no-base-rpc|budget|range|unknown|rpc:\d{1,3})$/;
+
+/* یک POST با آرایه‌ی JSON-RPC (یک تماسِ شمرده‌شده). خروجی: {ok, items:[result|null ...]} به ترتیبِ ورودی. */
+async function rpcBatch(ctx, chain, calls) {
+  const list = ctx.rpcs[chain] || [];
+  for (const url of list) {
+    if (ctx.dead.has(url)) continue;
+    if (ctx.rpcLeft <= 0 || ctx.chainLeft <= 0) { setWhy(ctx, "budget"); return { ok: false, budget: true }; }
+    ctx.rpcLeft--; ctx.chainLeft--; ctx.rpcUsed++;
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), RPC_TIMEOUT_MS);
+    let res = null;
+    try {
+      res = await fetch(url, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify(calls.map((c, i) => ({ jsonrpc: "2.0", id: i + 1, method: c.method, params: c.params }))), signal: ac.signal,
+      });
+    } catch (e) { res = null; }
+    clearTimeout(timer);
+    if (!res || res.status !== 200) { setWhy(ctx, "rpc:" + (res ? res.status : 0)); ctx.dead.add(url); continue; }
+    let body = null;
+    try { body = await res.json(); } catch (e) { body = null; }
+    if (!Array.isArray(body)) { setWhy(ctx, "unknown"); ctx.dead.add(url); continue; }
+    const items = calls.map(() => null);
+    for (const it of body) {
+      if (it && typeof it === "object" && Number.isInteger(it.id) && it.id >= 1 && it.id <= calls.length && !it.error && it.result !== undefined) items[it.id - 1] = it.result;
+    }
+    return { ok: true, items };
   }
   return { ok: false };
 }
@@ -720,9 +756,13 @@ async function startBlock(ctx, cfg, exec, safeHead) {
 /* ------------------------------ گذرِ یک زنجیره ------------------------------ */
 async function runChain(ctx, cfg, prev) {
   const out = { cursor: null, head: null, complete: false, at: ctx.now() };
+  if (cfg.id === "base" && (ctx.rpcs.base || []).length === 0) {
+    // بدونِ BASE_RPC: Base نامعلوم است (هرگز «none» نیست)؛ Robinhood جدا ادامه می‌دهد
+    return { ...out, stale: true, why: "no-base-rpc", head: prev ? prev.head : null, cursor: prev ? prev.cursor : null };
+  }
   const h = await rpcCall(ctx, cfg.id, "eth_blockNumber", []);
   const head = h.ok ? toNum(h.result) : null;
-  if (head === null) { out.stale = true; out.head = prev ? prev.head : null; out.cursor = prev ? prev.cursor : null; return out; }
+  if (head === null) { out.stale = true; out.why = ctx.why || "unknown"; out.head = prev ? prev.head : null; out.cursor = prev ? prev.cursor : null; return out; }
   const safeHead = head - BADGES_CONF;
   out.head = head;
   let bph = cfg.fallbackBlocksPerHour;
@@ -744,6 +784,11 @@ async function runChain(ctx, cfg, prev) {
     try { raw = await ctx.kv.get(KEY_CUR(cfg.id, exec.addr)); } catch (e) { allDone = false; cursors.push(null); break; }
     cursor = /^\d+$/.test(raw || "") ? Number(raw) : start - 1;
     let stopped = false;
+    if (cfg.id === "base") {
+      const r = await scanBase(ctx, cfg, exec, cursor, safeHead);
+      cursor = r.cursor;
+      stopped = true;
+    }
     while (cursor < safeHead && !stopped) {
       const from = cursor + 1, to = Math.min(from + span - 1, safeHead);
       const r = await rpcCall(ctx, cfg.id, "eth_getLogs", [{ address: exec.addr, topics: [exec.topic], fromBlock: hex(from), toBlock: hex(to) }]);
@@ -762,7 +807,7 @@ async function runChain(ctx, cfg, prev) {
         cursor = done;
         try { await ctx.kv.put(KEY_CUR(cfg.id, exec.addr), String(cursor)); } catch (e) { stopped = true; }
       }
-      if (done < to) stopped = true;
+      if (done < to) { stopped = true; setWhy(ctx, "unknown"); }
     }
     cursors.push(cursor);
     // ترتیبِ زمانی: v6 فقط بعد از اینکه v5 تا سرِ زنجیره خوانده شد
@@ -773,7 +818,90 @@ async function runChain(ctx, cfg, prev) {
   out.cursor = got.length === cfg.execs.length ? Math.min(...got) : (prev ? prev.cursor : null);
   out.complete = got.length === cfg.execs.length && got.every((c) => c >= head - bph);
   out.bph = bph;
+  if (!out.complete || ctx.why) {
+    out.why = ctx.why || (allDone ? undefined : "budget");
+    if (ctx.why && ctx.why !== "budget") out.stale = true;
+    if (out.why === undefined) delete out.why;
+  }
   return out;
+}
+
+/* ------------------------------ Base: alchemy_getAssetTransfers + رسیدهای دسته‌ای ------------------------------ */
+const ALCHEMY_PAGE = "0x3e8";   // maxCount = ۱۰۰۰
+const RECEIPT_BATCH = 50;
+const hexOrNull = (x) => (typeof x === "string" && /^0x[0-9a-fA-F]+$/.test(x) ? x : null);
+
+/* از cursor+1 تا safeHead. هر صفحه: انتقال‌های ورودیِ اجراکننده ← هشِ یکتا ← یک (یا چند) POSTِ دسته‌ایِ رسید ← applyLogs.
+   cursor فقط وقتی جلو می‌رود که کلِ صفحه کامل پردازش شده باشد؛ هر شکست = نامعلوم، نه «نه». */
+async function scanBase(ctx, cfg, exec, cursor0, safeHead) {
+  let cursor = cursor0;
+  const from0 = cursor0 + 1;
+  let pageKey = null;
+  while (cursor < safeHead) {
+    const prm = { fromBlock: hex(from0), toBlock: hex(safeHead), toAddress: exec.addr, category: ["external", "erc20"],
+      withMetadata: true, excludeZeroValue: true, maxCount: ALCHEMY_PAGE, order: "asc" };
+    if (pageKey) prm.pageKey = pageKey;
+    const r = await rpcCall(ctx, "base", "alchemy_getAssetTransfers", [prm]);
+    if (!r.ok) { if (r.budget) setWhy(ctx, "budget"); break; }
+    const res = r.result;
+    if (!res || typeof res !== "object" || !Array.isArray(res.transfers)) { setWhy(ctx, "unknown"); break; }
+    const nextKey = typeof res.pageKey === "string" && res.pageKey ? res.pageKey : null;
+    // هش‌های یکتا + زمانِ بلاک (ثانیه) از metadata
+    const txs = new Map();
+    let lastBlock = null, bad = false;
+    for (const t of res.transfers) {
+      const bn = t && typeof t === "object" ? toNum(hexOrNull(t.blockNum)) : null;
+      const h = t && typeof t.hash === "string" && /^0x[0-9a-fA-F]{64}$/.test(t.hash) ? t.hash.toLowerCase() : null;
+      if (bn === null || h === null || bn < from0 || bn > safeHead) { bad = true; break; }
+      if (lastBlock === null || bn > lastBlock) lastBlock = bn;
+      if (!txs.has(h)) {
+        const iso = t.metadata && typeof t.metadata.blockTimestamp === "string" ? Date.parse(t.metadata.blockTimestamp) : NaN;
+        txs.set(h, { bn, ts: Number.isFinite(iso) ? Math.floor(iso / 1000) : null });
+      }
+    }
+    if (bad) { setWhy(ctx, "unknown"); break; }
+    // هر دسته ≤۵۰ رسید = یک تماسِ شمرده‌شده
+    const logs = [];
+    const hashes = [...txs.keys()];
+    let failed = false;
+    for (let i = 0; i < hashes.length && !failed; i += RECEIPT_BATCH) {
+      const part = hashes.slice(i, i + RECEIPT_BATCH);
+      const b = await rpcBatch(ctx, "base", part.map((h) => ({ method: "eth_getTransactionReceipt", params: [h] })));
+      if (!b.ok) { failed = true; break; }
+      for (let j = 0; j < part.length; j++) {
+        const rc = b.items[j];
+        const info = txs.get(part[j]);
+        if (!rc || typeof rc !== "object" || !Array.isArray(rc.logs) || String(rc.transactionHash).toLowerCase() !== part[j]
+          || toNum(rc.blockNumber) !== info.bn) {
+          failed = true; setWhy(ctx, "unknown"); break;
+        }
+        for (const lg of rc.logs) {
+          if (lg && String(lg.address).toLowerCase() === exec.addr && Array.isArray(lg.topics) && String(lg.topics[0]).toLowerCase() === exec.topic) {
+            logs.push(info.ts !== null ? { ...lg, blockTimestamp: hex(info.ts) } : lg);
+          }
+        }
+      }
+    }
+    if (failed) break;
+    const lastTx = lastBlock === null ? safeHead : lastBlock;
+    const to = nextKey ? lastTx : safeHead;
+    let done = from0 - 1;
+    try {
+      done = await applyLogs(ctx, cfg, exec, logs, from0, to);
+      await flushUsers(ctx);
+      ctx.users.clear();
+    } catch (e) { break; }
+    // با pageKey فقط بلاک‌های پیش از آخرین بلاکِ صفحه قطعی‌اند
+    const safeDone = nextKey ? Math.min(done, lastTx - 1) : done;
+    if (safeDone > cursor) {
+      cursor = safeDone;
+      try { await ctx.kv.put(KEY_CUR(cfg.id, exec.addr), String(cursor)); } catch (e) { break; }
+    }
+    if (done < to) { setWhy(ctx, "unknown"); break; }
+    if (!nextKey) break;
+    pageKey = nextKey;
+  }
+  return { cursor };
 }
 
 export function baseRpcList(env, v4LogRpcs) {
@@ -791,7 +919,8 @@ export async function runBadgesPass(env, deps) {
   try {
     const ctx = {
       env, kv, deps: d, now: d.now || (() => Date.now()),
-      rpcs: { base: d.baseRpcs || [], rh: BADGE_CHAINS.rh.rpcs },
+      // Base فقط BASE_RPC (آلکمی)؛ هرگز لیستِ عمومی
+      rpcs: { base: env && typeof env.BASE_RPC === "string" && env.BASE_RPC ? [env.BASE_RPC] : [], rh: BADGE_CHAINS.rh.rpcs },
       rpcLeft: BADGES_RPC_MAX, chainLeft: 0, rpcUsed: 0, gtLeft: BADGES_GT_MAX,
       dead: new Set(), ts: new Map(), prices: new Map(), users: new Map(), counted: 0,
     };
@@ -799,10 +928,11 @@ export async function runBadgesPass(env, deps) {
     try { prev = JSON.parse((await kv.get(KEY_STATUS)) || "null"); } catch (e) { prev = null; }
     const status = { base: prev && prev.base ? prev.base : null, rh: prev && prev.rh ? prev.rh : null };
     for (const id of ["rh", "base"]) {
-      ctx.chainLeft = id === "rh" ? Math.min(BADGES_RH_RPC_MAX, ctx.rpcLeft) : ctx.rpcLeft;
+      ctx.chainLeft = id === "rh" ? Math.min(BADGES_RH_RPC_MAX, ctx.rpcLeft) : Math.min(BADGES_RPC_MAX - BADGES_RH_RPC_MAX, ctx.rpcLeft);
+      ctx.why = null;
       ctx.users = new Map();
       try { status[id] = await runChain(ctx, BADGE_CHAINS[id], status[id]); }
-      catch (e) { status[id] = { ...(status[id] || {}), complete: false, stale: true }; }
+      catch (e) { status[id] = { ...(status[id] || {}), complete: false, stale: true, why: "unknown" }; }
     }
     try { await kv.put(KEY_STATUS, JSON.stringify(status)); } catch (e) { /* بعدی */ }
     return { rpc: ctx.rpcUsed, counted: ctx.counted, status };
@@ -898,11 +1028,36 @@ function ogPng() {
   return out;
 }
 
+/* شکلِ بسته‌ی وضعِ هر زنجیره برای /badges/status.json: فقط عددها، بولین‌ها و why از واژگانِ بسته. */
+function projChain(c) {
+  const n = (x) => (Number.isFinite(x) ? x : null);
+  const s = c && typeof c === "object" ? c : {};
+  const cursor = n(s.cursor), head = n(s.head);
+  return {
+    cursor, head, complete: s.complete === true, stale: s.stale === true,
+    why: typeof s.why === "string" && WHY_RE.test(s.why) ? s.why : null,
+    at: n(s.at), behind: cursor !== null && head !== null ? head - cursor : null,
+  };
+}
+export function statusDoc(status) {
+  const s = status && typeof status === "object" ? status : {};
+  return { base: projChain(s.base), rh: projChain(s.rh) };
+}
+
 /* GET /badges/... — هر پاسخ X-Robots-Tag: noindex دارد. هیچ فهرست/ایندکسی نیست. */
 export async function badgesRoute(request, url, env) {
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: NOINDEX });
   const head = request.method === "HEAD";
   const p = url.pathname;
+  if (p === "/badges/status.json") {
+    // فقط GET؛ بدونِ آدرسِ کاربر و URL؛ no-store
+    if (request.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET", ...NOINDEX } });
+    const kv = env && env.ZX_KV;
+    if (!kv) return new Response(JSON.stringify({ error: "unavailable" }), { status: 503, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...NOINDEX } });
+    const st = await readStatus(kv);
+    return new Response(JSON.stringify(statusDoc(st)), { status: 200, headers: {
+      "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "access-control-allow-origin": "*", ...NOINDEX } });
+  }
   const m = ADDR_PATH.exec(p);
   if (m) {
     const addr = m[1].toLowerCase();

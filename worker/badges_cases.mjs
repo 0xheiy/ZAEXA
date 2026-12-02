@@ -76,11 +76,39 @@ function world(over) {
     }
     const body = JSON.parse(init.body);
     const isRh = s.includes("robinhood");
-    W.calls.push({ url: s, m: body.method, rh: isRh });
+    if (Array.isArray(body)) {
+      W.calls.push({ url: s, m: "batch", n: body.length, rh: isRh });
+      if (W.failBatch) return new Response("x", { status: W.failBatch === true ? 503 : W.failBatch });
+      const outs = [];
+      for (const it of body) outs.push(await (await W.fetch(url, { body: JSON.stringify(it), sub: true })).json());
+      return Response.json(outs.map((o, i) => ({ ...o, id: body[i].id })));
+    }
+    if (!init.sub) W.calls.push({ url: s, m: body.method, rh: isRh });
     const ok = (r) => Response.json({ jsonrpc: "2.0", id: 1, result: r });
     const err = (code, message) => Response.json({ jsonrpc: "2.0", id: 1, error: { code, message } });
     const p = body.params;
     if (body.method === "eth_blockNumber") return ok(hex(isRh ? W.rhHead : W.head));
+    if (body.method === "alchemy_getAssetTransfers") {
+      if (W.failLogs && !isRh) return new Response("x", { status: 503 });
+      if (W.failAlchemyFrom && (W.alchemyN = (W.alchemyN || 0) + 1) >= W.failAlchemyFrom) return new Response("x", { status: 503 });
+      if (W.failAlchemy) return W.failAlchemy === "throw" ? (() => { throw new Error("net"); })() : new Response("x", { status: W.failAlchemy });
+      const q = p[0];
+      const f = parseInt(q.fromBlock, 16), t = parseInt(q.toBlock, 16);
+      const all = W.logs.filter((l) => l.address === q.toAddress && parseInt(l.blockNumber, 16) >= f && parseInt(l.blockNumber, 16) <= t)
+        .sort((a, b) => parseInt(a.blockNumber, 16) - parseInt(b.blockNumber, 16));
+      const off = q.pageKey ? Number(String(q.pageKey).slice(2)) : 0;
+      const size = W.pageSize || 1000;
+      W.alchemyQueries = (W.alchemyQueries || []).concat([q]);
+      const part = all.slice(off, off + size);
+      return ok({ transfers: part.map((l) => ({ blockNum: l.blockNumber, hash: l.transactionHash, category: "erc20", from: "0x" + "00".repeat(20), to: q.toAddress,
+        metadata: l.blockTimestamp ? { blockTimestamp: new Date(parseInt(l.blockTimestamp, 16) * 1000).toISOString() } : {} })),
+        ...(off + size < all.length ? { pageKey: "pk" + (off + size) } : {}) });
+    }
+    if (body.method === "eth_getTransactionReceipt" && W.logs.some((l) => l.transactionHash === p[0])) {
+      if (W.failReceiptTx && W.failReceiptTx.has(p[0])) return W.failReceiptMode === "error" ? err(-32000, "boom") : ok(null);
+      const mine = W.logs.filter((l) => l.transactionHash === p[0]).map(({ blockTimestamp, ...rest }) => rest);
+      return ok({ transactionHash: p[0], blockNumber: mine[0].blockNumber, status: "0x1", logs: mine });
+    }
     if (body.method === "eth_getTransactionReceipt") {
       if (W.failReceipt) return new Response("x", { status: 503 });
       const ex = [V5, V6].find((e) => e.creationTx === p[0]);
@@ -113,7 +141,9 @@ async function withWorld(W, fn) {
   try { return await fn(); } finally { globalThis.fetch = saved; }
 }
 
-const DEPS = (extra) => ({ now: () => NOW, baseRpcs: ["https://base.test/rpc"],
+const BASE_URL = "https://base.test/rpc/SECRETKEY";
+const ENV = (kv, extra) => ({ ZX_KV: kv, BASE_RPC: BASE_URL, ...(extra || {}) });
+const DEPS = (extra) => ({ now: () => NOW, baseRpcs: [BASE_URL],
   gt: (rest) => globalThis.fetch("https://api.geckoterminal.com/api/v2/" + rest), ...(extra || {}) });
 const userOf = (kv, n) => { const r = kv.m.get("badge:u:" + u(n)); return r ? JSON.parse(r) : null; };
 const curOf = (kv, ex) => kv.m.get("badges:cur:" + (ex === RHX ? "rh" : "base") + ":" + ex.addr);
@@ -201,7 +231,7 @@ export async function runBadgesCases(ok, worker) {
     ];
     for (let i = 0; i < 10; i++) W.logs.push(mkLog(i < 5 ? V5 : V6, u(5), USDC, OTHER, 6_000_000, 1, i < 5 ? 1000030 + i : 1000070 + i, 0, i < 5 ? tsA : T("2026-11-10")));
     const kv = makeKv();
-    const res = await withWorld(W, () => runBadgesPass({ ZX_KV: kv }, DEPS()));
+    const res = await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
     ok(res && res.rpc <= BADGES_RPC_MAX, "[badges budget] one pass uses at most " + BADGES_RPC_MAX + " RPC calls, used " + (res && res.rpc));
     ok(curOf(kv, V5) === String(1000090) && curOf(kv, V6) === String(1000090), "[badges cursor] after a clean pass both Base cursors sit at head-10: " + curOf(kv, V5) + "/" + curOf(kv, V6));
     ok(kv.m.get("badges:start:base:" + V5.addr) === "1000000" && kv.m.get("badges:start:base:" + V6.addr) === "1000040", "[badges start] Base start blocks come from the creation receipts and are cached in KV");
@@ -210,7 +240,7 @@ export async function runBadgesCases(ok, worker) {
     ok(a2 && a2.n === 1, "[badges pass] ETH swap: 0.01 ETH x the day's close = $30 counted, 0.001 ETH = $3 not counted");
     ok(a3 === null && a4 === null, "[badges pass] a swap with neither side ETH/stable, and a $4.99 swap, write no record at all");
     ok(a5 && a5.n === 10 && a5.ten && a5.ten.ts === T("2026-11-10") && a5.ten.c === "base", "[badges pass] ten across v5 then v6: the 10th swap's own timestamp");
-    ok(W.calls.some((c) => c.m === "eth_getLogs" && c.url === "https://base.test/rpc"), "[badges pass] Base logs go through the injected Base RPC list");
+    ok(W.calls.some((c) => c.m === "alchemy_getAssetTransfers" && c.url === BASE_URL) && !W.calls.some((c) => c.m === "eth_getLogs" && !c.rh), "[badges pass] Base discovery goes through env.BASE_RPC with alchemy_getAssetTransfers, never eth_getLogs");
     ok(!W.calls.some((c) => c.m === "eth_getLogs" && c.rh && c.url.includes("base")), "[badges pass] chains never mix endpoints");
     ok(W.gtCalls.length === 2 && /ohlcv\/day/.test(W.gtCalls[1]) && W.ohlcvPool.includes("0x" + "22".repeat(20)), "[badges eth] the ETH-USD table comes from one pool lookup + one daily OHLCV call (the deepest WETH/USDC pool): " + W.gtCalls.length);
     ok(kv.m.get("badges:ethusd:2026-11-09") === "3000", "[badges eth] a finished day's close is cached under badges:ethusd:<date>");
@@ -220,12 +250,12 @@ export async function runBadgesCases(ok, worker) {
     // بازپخشِ همان گذر با cursor پاک‌شده: هیچ سواپی دوبار شمرده نمی‌شود
     const before = JSON.stringify([...kv.m.entries()].filter(([k]) => k.startsWith("badge:u:")));
     kv.m.delete("badges:cur:base:" + V5.addr); kv.m.delete("badges:cur:base:" + V6.addr);
-    await withWorld(W, () => runBadgesPass({ ZX_KV: kv }, DEPS()));
+    await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
     const after = JSON.stringify([...kv.m.entries()].filter(([k]) => k.startsWith("badge:u:")));
     ok(before === after, "[badges dedupe] re-reading the whole history (cursor lost) changes no user record");
     // کارتِ دوم: دومین گذر فقط همان یک ohlcv را از KV می‌گیرد
     const gt0 = W.gtCalls.length;
-    await withWorld(W, () => runBadgesPass({ ZX_KV: kv }, DEPS()));
+    await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
     ok(W.gtCalls.length === gt0, "[badges eth] cached days need no GeckoTerminal call");
   }
   {
@@ -233,12 +263,12 @@ export async function runBadgesCases(ok, worker) {
     const W = world({ failLogs: true });
     W.logs = [mkLog(V5, u(1), USDC, OTHER, 20_000_000, 1, 1000010, 0, T("2026-11-09"))];
     const kv = makeKv();
-    await withWorld(W, () => runBadgesPass({ ZX_KV: kv }, DEPS()));
+    await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
     ok(curOf(kv, V5) === undefined && curOf(kv, V5) !== "1000090" && !userOf(kv, 1), "[badges unknown] a failed getLogs advances no cursor and writes no record (a failed read is never 'no swaps'): " + curOf(kv, V5));
     const st = JSON.parse(kv.m.get("badges:status"));
     ok(st.base.complete === false, "[badges unknown] and the chain is reported incomplete (pending), not complete");
     W.failLogs = false;
-    await withWorld(W, () => runBadgesPass({ ZX_KV: kv }, DEPS()));
+    await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
     ok(userOf(kv, 1) && userOf(kv, 1).n === 1, "[badges unknown] the next healthy pass reads the same range and counts the swap");
   }
   {
@@ -255,7 +285,7 @@ export async function runBadgesCases(ok, worker) {
       mkLog(V5, u(3), USDC, OTHER, 30_000_000, 1, 1000030, 0, T("2026-11-09")),
     ];
     const kv = makeKv();
-    await withWorld(W, () => runBadgesPass({ ZX_KV: kv }, DEPS()));
+    await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
     ok(curOf(kv, V5) === "1000019", "[badges unknown] an ETH swap inside the still-open hour has no close yet: the cursor stops one block before it, got " + curOf(kv, V5));
     ok(userOf(kv, 1) && !userOf(kv, 2) && !userOf(kv, 3), "[badges unknown] earlier swaps are recorded, the unpriced one and everything after it wait");
     ok(curOf(kv, V6) === undefined, "[badges unknown] v6 is not read until v5 is fully read (time order)");
@@ -265,21 +295,21 @@ export async function runBadgesCases(ok, worker) {
       const W3 = world(); W3.gtHours = { [doneHour]: 2600 };
       W3.logs = [mkLog(V5, u(4), ZERO, OTHER, 10n ** 17n, 1, 1000020, 0, doneHour + 120)];
       const kv3 = makeKv();
-      await withWorld(W3, () => runBadgesPass({ ZX_KV: kv3 }, DEPS()));
+      await withWorld(W3, () => runBadgesPass(ENV(kv3), DEPS()));
       ok(userOf(kv3, 4) && userOf(kv3, 4).n === 1 && W3.gtCalls.some((c) => /ohlcv\/hour/.test(c)), "[badges hour] today's ETH swap in a finished hour counts from that hour's close, without waiting for the day");
       const W4 = world(); W4.gtHours = {};
       W4.logs = [mkLog(V5, u(4), ZERO, OTHER, 10n ** 17n, 1, 1000020, 0, doneHour + 120)];
       const kv4 = makeKv();
-      await withWorld(W4, () => runBadgesPass({ ZX_KV: kv4 }, DEPS()));
+      await withWorld(W4, () => runBadgesPass(ENV(kv4), DEPS()));
       ok(!userOf(kv4, 4) && curOf(kv4, V5) === "1000019", "[badges hour] a missing hourly close is unknown, never zero: the cursor waits");
     }
-    await withWorld(W, () => runBadgesPass({ ZX_KV: kv }, later));
+    await withWorld(W, () => runBadgesPass(ENV(kv), later));
     ok(userOf(kv, 2) && userOf(kv, 2).n === 1 && userOf(kv, 3) && curOf(kv, V5) === "1000090", "[badges unknown] once the day is over and its close is known, the ETH swap counts ($250) and the cursor moves on");
     // GT خراب برای روزِ تمام‌شده هم نامعلوم است
     const W2 = world({ gtOk: false });
     W2.logs = [mkLog(V5, u(2), ZERO, OTHER, 10n ** 17n, 1, 1000020, 0, T("2026-11-09"))];
     const kv2 = makeKv();
-    await withWorld(W2, () => runBadgesPass({ ZX_KV: kv2 }, DEPS()));
+    await withWorld(W2, () => runBadgesPass(ENV(kv2), DEPS()));
     ok(curOf(kv2, V5) === "1000019" && !userOf(kv2, 2), "[badges unknown] a price source that fails is unknown, never zero: no record, cursor before the swap");
   }
   {
@@ -287,55 +317,130 @@ export async function runBadgesCases(ok, worker) {
     const W = world();
     W.logs = [mkLog(V5, u(1), USDC, OTHER, 20_000_000, 1, 1000010, 0, null)];
     const kv = makeKv();
-    await withWorld(W, () => runBadgesPass({ ZX_KV: kv }, DEPS()));
+    await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
     ok(!userOf(kv, 1) && curOf(kv, V5) === "1000009", "[badges unknown] no blockTimestamp and the block lookup fails: stop before that block");
     W.blockTs[1000010] = T("2026-11-09");
-    await withWorld(W, () => runBadgesPass({ ZX_KV: kv }, DEPS()));
+    await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
     ok(userOf(kv, 1) && userOf(kv, 1).first.ts === T("2026-11-09"), "[badges ts] the timestamp comes from eth_getBlockByNumber when the log has none");
   }
   {
-    // خطای بازه: span نصف می‌شود، در KV می‌ماند، cursor جلو می‌رود
-    const W = world({ maxSpan: 30000, head: 1060100 });
-    W.logs = [mkLog(V5, u(1), USDC, OTHER, 20_000_000, 1, 1000010, 0, T("2026-11-09"))];
+    // شکلِ پرسشِ آلکمی + رسیدهای دسته‌ای: یک POSTِ دسته‌ایِ N رسید، نه N تماس
+    const W = world();
+    W.logs = [1, 2, 3].map((n) => mkLog(V5, u(n), USDC, OTHER, 20_000_000, 1, 1000010 + n, 0, T("2026-11-09")));
     const kv = makeKv();
-    await withWorld(W, () => runBadgesPass({ ZX_KV: kv }, DEPS()));
-    ok(kv.m.get("badges:span:base") === "25000", "[badges span] a range error halves 50000 -> 25000 and the working span is remembered in KV: " + kv.m.get("badges:span:base"));
-    ok(curOf(kv, V5) === "1060090" && userOf(kv, 1), "[badges span] and the pass still reads everything: " + curOf(kv, V5));
-    const W2 = world({ maxSpan: 100, head: 1060100 });
-    W2.logs = [];
-    const kv2 = makeKv();
-    await withWorld(W2, () => runBadgesPass({ ZX_KV: kv2 }, DEPS()));
-    ok(curOf(kv2, V5) === undefined && Number(kv2.m.get("badges:span:base")) >= 500, "[badges span] the span never goes below 500 and a hopeless range moves no cursor");
+    await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
+    const q = (W.alchemyQueries || [])[0];
+    ok(q && q.toAddress === V5.addr && q.fromBlock === hex(1000000) && q.toBlock === hex(1000090) && q.maxCount === "0x3e8" && q.order === "asc" && q.withMetadata === true && q.excludeZeroValue === true
+      && JSON.stringify(q.category) === JSON.stringify(["external", "erc20"]) && !("pageKey" in q), "[badges base] the transfers query is exactly toAddress/category/withMetadata/excludeZeroValue/maxCount 0x3e8/asc from start to head-10: " + JSON.stringify(q));
+    const bt = W.calls.filter((c) => c.m === "batch");
+    ok(bt.length === 1 && bt[0].n === 3 && !W.calls.some((c) => c.m === "eth_getTransactionReceipt" && c.url === BASE_URL && c.n) , "[badges base] three swaps = ONE batch POST carrying 3 receipt requests: " + JSON.stringify(bt.map((c) => c.n)));
+    ok([1, 2, 3].every((n) => userOf(kv, n) && userOf(kv, n).n === 1 && userOf(kv, n).base && userOf(kv, n).first) && curOf(kv, V5) === "1000090", "[badges base] one page without pageKey: all 3 users credited like the getLogs path, cursor = safeHead");
+    ok(JSON.parse(kv.m.get("badges:status")).base.complete === true, "[badges base] head-cursor within one hour of blocks: complete");
+    ok(W.calls.filter((c) => !c.rh).length <= BADGES_RPC_MAX - 8, "[badges base] Base fetches stay within its share: " + W.calls.filter((c) => !c.rh).length);
   }
   {
-    // بودجه: تاریخچه‌ی بلند با span کوچک — سقفِ ۲۰ تماس ثابت می‌ماند و cursor تا همان‌جا می‌رود
-    const W = world({ head: 1500000 });
+    // دو صفحه با pageKey: cursor روی lastBlock-1، بعد safeHead؛ سواپِ بلاکِ مرزی یک بار
+    const mk = () => { const W = world({ pageSize: 2 });
+      W.logs = [mkLog(V5, u(1), USDC, OTHER, 20_000_000, 1, 1000010, 0, T("2026-11-09")), mkLog(V5, u(2), USDC, OTHER, 20_000_000, 1, 1000020, 0, T("2026-11-09")),
+        mkLog(V5, u(3), USDC, OTHER, 20_000_000, 1, 1000020, 1, T("2026-11-09")), mkLog(V5, u(4), USDC, OTHER, 20_000_000, 1, 1000030, 0, T("2026-11-09"))]; return W; };
+    const W = mk(); W.failAlchemyFrom = 2;
     const kv = makeKv();
-    kv.m.set("badges:span:base", "500");
-    const res = await withWorld(W, () => runBadgesPass({ ZX_KV: kv }, DEPS()));
-    ok(res.rpc <= BADGES_RPC_MAX && W.calls.filter((c) => !c.rh).length + W.calls.filter((c) => c.rh).length <= BADGES_RPC_MAX, "[badges budget] a long backlog still stops at " + BADGES_RPC_MAX + " RPC calls (" + W.calls.length + ")");
-    const cur = Number(curOf(kv, V5));
-    ok(cur > 1000000 && cur < 1499990, "[badges budget] and the cursor moved only over what was read: " + cur);
-    ok(JSON.parse(kv.m.get("badges:status")).base.complete === false, "[badges budget] with a backlog the chain is not complete");
+    await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
+    ok(curOf(kv, V5) === "1000019", "[badges base pages] after page 1 (last block 1000020) the cursor is lastBlock-1 = 1000019, got " + curOf(kv, V5));
+    ok(userOf(kv, 1) && userOf(kv, 2) && !userOf(kv, 3) && !userOf(kv, 4), "[badges base pages] page 1 credited only its own swaps");
+    W.failAlchemyFrom = 0;
+    await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
+    ok(curOf(kv, V5) === "1000090" && [1, 2, 3, 4].every((n) => userOf(kv, n) && userOf(kv, n).n === 1), "[badges base pages] page 2 read next: cursor = safeHead and the boundary-block swap (replayed) is counted exactly once, all n=1");
+    const W2 = mk(), kv2 = makeKv();
+    await withWorld(W2, () => runBadgesPass(ENV(kv2), DEPS()));
+    ok(curOf(kv2, V5) === "1000090" && [1, 2, 3, 4].every((n) => userOf(kv2, n) && userOf(kv2, n).n === 1) && (W2.alchemyQueries || []).length >= 2 && W2.alchemyQueries[1].pageKey === "pk2" && W2.alchemyQueries[1].fromBlock === W2.alchemyQueries[0].fromBlock,
+      "[badges base pages] both pages in one pass while the budget lasts; page 2 carries the pageKey with the same fromBlock");
+  }
+  {
+    // شکستِ رسید/429/پرتاب: cursor ثابت، هیچ اعتباری، why ثبت، هرگز «no»
+    const run = async (mut) => {
+      const W = world(); W.logs = [1, 2, 3].map((n) => mkLog(V5, u(n), USDC, OTHER, 20_000_000, 1, 1000010 + n, 0, T("2026-11-09")));
+      mut(W); const kv = makeKv();
+      await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
+      return { W, kv, st: JSON.parse(kv.m.get("badges:status")).base };
+    };
+    const bad = (r, why, label) => {
+      ok(curOf(r.kv, V5) === undefined && !userOf(r.kv, 1) && !userOf(r.kv, 2) && !userOf(r.kv, 3) && r.st.complete === false && r.st.why === why, "[badges base fail] " + label + ": cursor unchanged, nothing credited, why=" + why + ", got " + JSON.stringify(r.st));
+      ok(badgesDoc(u(1), null, { base: r.st, rh: { complete: true } }).badges.filter((b) => b.id !== "rh").every((b) => b.state !== "none"), "[badges base fail] " + label + ": no badge is ever 'none' while the chain is incomplete");
+    };
+    bad(await run((W) => { W.failReceiptTx = new Set([W.logs[1].transactionHash]); }), "unknown", "one receipt missing in the batch");
+    bad(await run((W) => { W.failReceiptTx = new Set([W.logs[1].transactionHash]); W.failReceiptMode = "error"; }), "unknown", "one receipt answered with an error");
+    bad(await run((W) => { W.failBatch = 429; }), "rpc:429", "the batch POST answers 429");
+    bad(await run((W) => { W.failAlchemy = 429; }), "rpc:429", "alchemy answers 429");
+    bad(await run((W) => { W.failAlchemy = "throw"; }), "rpc:0", "a thrown fetch");
+  }
+  {
+    // بدونِ BASE_RPC: Base رد می‌شود (نامعلوم)، Robinhood با سهمِ خودش ادامه می‌دهد
+    const W = world({ rhHead: 700 });
+    W.rhLogs = [mkLog(RHX, u(7), R.stables[0], OTHER, 8_000_000, 1, 400, 0, T("2026-11-09"))];
+    W.logs = [mkLog(V5, u(1), USDC, OTHER, 20_000_000, 1, 1000010, 0, T("2026-11-09"))];
+    const kv = makeKv();
+    for (let i = 0; i < 4; i++) await withWorld(W, () => runBadgesPass({ ZX_KV: kv }, DEPS()));
+    const st = JSON.parse(kv.m.get("badges:status"));
+    ok(W.calls.filter((c) => !c.rh).length === 0, "[badges base norpc] no Base call at all without env.BASE_RPC (the public list is never used): " + W.calls.filter((c) => !c.rh).length);
+    ok(st.base.why === "no-base-rpc" && st.base.complete === false && st.base.stale === true && !userOf(kv, 1), "[badges base norpc] status base.why = no-base-rpc, incomplete, nothing credited: " + JSON.stringify(st.base));
+    ok(userOf(kv, 7) && userOf(kv, 7).rh && st.rh.complete === true, "[badges base norpc] Robinhood still runs and completes");
+    ok(W.calls.filter((c) => c.rh).length <= 4 * 8, "[badges base norpc] Robinhood stays inside its own share");
+  }
+  {
+    // بودجه: Base بیشتر از (کل - سهمِ RH) نمی‌گیرد، حتی وقتی RH بیکار است و Base کارِ زیاد دارد
+    const W = world({ pageSize: 1, rhHead: 600 });
+    W.logs = []; for (let i = 0; i < 40; i++) W.logs.push(mkLog(V5, u(100 + i), USDC, OTHER, 20_000_000, 1, 1000010 + i, 0, T("2026-11-09")));
+    W.rhLogs = [mkLog(RHX, u(7), R.stables[0], OTHER, 8_000_000, 1, 400, 0, T("2026-11-09"))];
+    const kv = makeKv();
+    kv.m.set("badges:start:rh:" + RHX.addr, "337");
+    const res = await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
+    const baseN = W.calls.filter((c) => !c.rh).length, rhN = W.calls.filter((c) => c.rh).length;
+    ok(baseN === BADGES_RPC_MAX - 8 && rhN >= 1 && res.rpc <= BADGES_RPC_MAX, "[badges base budget] a long Base backlog uses exactly " + (BADGES_RPC_MAX - 8) + " calls and leaves Robinhood its share (base " + baseN + ", rh " + rhN + ", total " + res.rpc + ")");
+    const st = JSON.parse(kv.m.get("badges:status"));
+    ok(st.base.complete === false && st.base.why === "budget" && Number(curOf(kv, V5)) < 1000090, "[badges base budget] backlog: not complete, why=budget, cursor short of safeHead: " + JSON.stringify(st.base));
+    ok(userOf(kv, 7) && userOf(kv, 7).rh, "[badges base budget] Robinhood still counted its swap in the same pass");
+  }
+  {
+    // /badges/status.json: شکلِ بسته، بدونِ URL و آدرس، GET-only
+    const W = world({ failAlchemy: 429 }); W.logs = [mkLog(V5, u(1), USDC, OTHER, 20_000_000, 1, 1000010, 0, T("2026-11-09"))];
+    const kv = makeKv();
+    await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
+    const get = (m) => badgesRoute(new Request("https://zaexa.com/badges/status.json", { method: m || "GET" }), new URL("https://zaexa.com/badges/status.json"), ENV(kv));
+    const r = await get(), txt = await r.text(), j = JSON.parse(txt);
+    ok(r.status === 200 && /no-store/.test(r.headers.get("cache-control")) && /noindex/.test(r.headers.get("x-robots-tag")), "[badges status] 200, no-store, noindex");
+    const shape = (c) => JSON.stringify(Object.keys(c)) === JSON.stringify(["cursor", "head", "complete", "stale", "why", "at", "behind"]);
+    ok(shape(j.base) && shape(j.rh) && Object.keys(j).length === 2, "[badges status] closed shape {base,rh} x {cursor,head,complete,stale,why,at,behind}");
+    ok(j.base.why === "rpc:429" && j.base.complete === false && j.base.stale === true, "[badges status] why for a 429 is rpc:429: " + JSON.stringify(j.base));
+    ok(!/base\.test|SECRETKEY|https?:|0x[0-9a-f]{40}/i.test(txt), "[badges status] no URL, host, key or address anywhere in the body");
+    kv.m.set("badges:status", JSON.stringify({ base: { cursor: 5, head: 25, complete: false, stale: true, why: BASE_URL + "?k=1", at: 1 }, rh: { cursor: 1, head: 1, complete: true, extra: BASE_URL } }));
+    const t2 = await (await get()).text(), j2 = JSON.parse(t2);
+    ok(j2.base.why === null && j2.base.behind === 20 && j2.rh.behind === 0 && !/base\.test|SECRETKEY/.test(t2), "[badges status] a poisoned stored doc is projected: unknown why -> null, behind = head-cursor, extra fields dropped");
+    kv.m.set("badges:status", "garbage");
+    const j3 = await (await get()).json();
+    ok(j3.base.cursor === null && j3.base.behind === null && j3.base.complete === false, "[badges status] an unreadable doc gives nulls, never a guess");
+    ok((await get("POST")).status === 405 && (await get("HEAD")).status === 405, "[badges status] only GET: POST and HEAD answer 405");
+    const pj = await badgesRoute(new Request("https://zaexa.com/badges/" + u(1) + ".json"), new URL("https://zaexa.com/badges/" + u(1) + ".json"), ENV(kv));
+    ok(!/base\.test|SECRETKEY/.test(await pj.text()), "[badges status] the per-address json never carries the RPC URL either");
   }
   // ---------- Robinhood: شروعِ بلاک با جست‌وجوی دودویی، قابلِ ادامه ----------
   {
     const W = world({ rhHead: 700, rhDeploy: 337 });
     W.rhLogs = [mkLog(RHX, u(7), R.stables[0], OTHER, 8_000_000, 1, 400, 0, T("2026-11-09"))];
     const kv = makeKv();
-    await withWorld(W, () => runBadgesPass({ ZX_KV: kv }, DEPS()));
+    await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
     const rhCalls1 = W.calls.filter((c) => c.rh).length;
     ok(rhCalls1 <= 8, "[badges rh] Robinhood gets its own cap of 8 calls per pass, used " + rhCalls1);
-    for (let i = 0; i < 3; i++) await withWorld(W, () => runBadgesPass({ ZX_KV: kv }, DEPS()));
+    for (let i = 0; i < 3; i++) await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
     const raw = kv.m.get("badges:start:rh:" + RHX.addr);
     ok(raw && /^\d+$/.test(raw) && Number(raw) === 337, "[badges rh] the first block with code is found by binary search on eth_getCode (337): " + raw);
     ok(userOf(kv, 7) && userOf(kv, 7).rh && userOf(kv, 7).first && !userOf(kv, 7).base, "[badges rh] USDG swap on Robinhood: rh + first, never base");
     const W2 = world({ rhHead: 20000, rhDeploy: 9001 });
     const kv2 = makeKv();
-    await withWorld(W2, () => runBadgesPass({ ZX_KV: kv2 }, DEPS()));
+    await withWorld(W2, () => runBadgesPass(ENV(kv2), DEPS()));
     const st = kv2.m.get("badges:start:rh:" + RHX.addr);
     ok(st && st.startsWith("{") && JSON.parse(st).hi > JSON.parse(st).lo + 1, "[badges rh] a search that runs out of budget saves {lo,hi} and resumes (no guess): " + st);
-    for (let i = 0; i < 4; i++) await withWorld(W2, () => runBadgesPass({ ZX_KV: kv2 }, DEPS()));
+    for (let i = 0; i < 4; i++) await withWorld(W2, () => runBadgesPass(ENV(kv2), DEPS()));
     ok(kv2.m.get("badges:start:rh:" + RHX.addr) === "9001", "[badges rh] resumed passes converge on the exact first block with code: " + kv2.m.get("badges:start:rh:" + RHX.addr));
   }
   // ---------- [ref parse] ----------
@@ -359,7 +464,7 @@ export async function runBadgesCases(ok, worker) {
     const REF = u(900), REF2 = u(901);
     const D = T("2026-11-09");
     const lg = (user, blk, ts, opts, amt) => mkLog(V5, user, USDC, OTHER, amt || 20_000_000, 1, blk, 0, ts, opts);
-    const runAll = async (W, kv, n) => { let last = null; for (let i = 0; i < (n || 6); i++) last = await withWorld(W, () => runBadgesPass({ ZX_KV: kv }, DEPS())); return last; };
+    const runAll = async (W, kv, n) => { let last = null; for (let i = 0; i < (n || 6); i++) last = await withWorld(W, () => runBadgesPass(ENV(kv), DEPS())); return last; };
     const txCalls = (W) => W.calls.filter((c) => c.m === "eth_getTransactionByHash").length;
     {
       const W = world();
@@ -453,9 +558,9 @@ export async function runBadgesCases(ok, worker) {
     const W = world();
     W.logs = [mkLog(V5, F, USDC, OTHER, 20_000_000, 1, 1000010, 0, D, { ref: REF })];
     const kv = makeKv();
-    for (let i = 0; i < 4; i++) await withWorld(W, () => runBadgesPass({ ZX_KV: kv }, DEPS()));
+    for (let i = 0; i < 4; i++) await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
     kv.m.set("badges:status", JSON.stringify({ base: { cursor: 1, head: 1, complete: true }, rh: { cursor: 1, head: 1, complete: true } }));
-    const env = { ZX_KV: kv };
+    const env = ENV(kv);
     const get = (p) => worker.fetch(new Request("https://zaexa.com" + p), env, { waitUntil() {} });
     const pieces = (a) => [a, a.toUpperCase().replace("0X", "0x"), a.slice(0, 6) + "…" + a.slice(-4), a.slice(2)];
     const refJson = await (await get("/badges/" + REF + ".json")).text(), refPage = await (await get("/badges/" + REF)).text();
@@ -486,7 +591,7 @@ export async function runBadgesCases(ok, worker) {
     const W = world({ rhHead: 700, rhDeploy: 337 });
     W.rhLogs = [mkLog(RHX, u(8), R.stables[0], RH_STOCKS[3], 8_000_000, 1, 400, 0, T("2026-11-09")), mkLog(RHX, u(9), R.stables[0], OTHER, 8_000_000, 1, 401, 0, T("2026-11-09"))];
     const kv = makeKv();
-    for (let i = 0; i < 6; i++) await withWorld(W, () => runBadgesPass({ ZX_KV: kv }, DEPS()));
+    for (let i = 0; i < 6; i++) await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
     ok(userOf(kv, 8) && userOf(kv, 8).stock && userOf(kv, 8).stock.c === "rh" && userOf(kv, 9) && !userOf(kv, 9).stock, "[badges stock rh] through a real pass: stock-token swap on Robinhood -> stock, other token -> none");
   }
   // ---------- نقطه‌های پایانی ----------
@@ -497,7 +602,7 @@ export async function runBadgesCases(ok, worker) {
     applyCounted(rec, "base", "0xaa", 0, T("2026-11-10"), OTHER);
     kv.m.set("badge:u:" + A, JSON.stringify(rec));
     kv.m.set("badges:status", JSON.stringify({ base: { cursor: 1, head: 1, complete: true }, rh: { cursor: null, head: null, complete: false } }));
-    const env = { ZX_KV: kv };
+    const env = ENV(kv);
     const get = (p, init) => worker.fetch(new Request("https://zaexa.com" + p, init), env, { waitUntil() {} });
     const r = await get("/badges/" + A + ".json");
     const j = await r.json();
@@ -632,7 +737,7 @@ export async function runBadgesCases(ok, worker) {
     globalThis.fetch = (url, init) => W.fetch(url, init);
     const waited = [];
     try {
-      await worker.scheduled({ cron: "47 * * * *" }, { ZX_KV: kv, BASE_RPC: "https://base.test/rpc" }, { waitUntil: (p) => waited.push(p) });
+      await worker.scheduled({ cron: "47 * * * *" }, ENV(kv), { waitUntil: (p) => waited.push(p) });
     } finally { globalThis.fetch = saved; }
     ok(kv.m.has("badges:status") && !kv.m.has("report:passlog"), "[badges cron] the 47-minute cron runs the badges pass and nothing of the report pass");
     const kv2 = makeKv();
