@@ -87,14 +87,18 @@ function world(over) {
     const ok = (r) => Response.json({ jsonrpc: "2.0", id: 1, result: r });
     const err = (code, message) => Response.json({ jsonrpc: "2.0", id: 1, error: { code, message } });
     const p = body.params;
-    if (body.method === "eth_blockNumber") return ok(hex(isRh ? W.rhHead : W.head));
+    if (body.method === "eth_blockNumber") {
+      if (isRh && W.rhPublic429 && s === R.rpcs[0]) return new Response("x", { status: 429 });
+      return ok(hex(isRh ? W.rhHead : W.head));
+    }
     if (body.method === "alchemy_getAssetTransfers") {
       if (W.failLogs && !isRh) return new Response("x", { status: 503 });
       if (W.failAlchemyFrom && (W.alchemyN = (W.alchemyN || 0) + 1) >= W.failAlchemyFrom) return new Response("x", { status: 503 });
       if (W.failAlchemy) return W.failAlchemy === "throw" ? (() => { throw new Error("net"); })() : new Response("x", { status: W.failAlchemy });
       const q = p[0];
       const f = parseInt(q.fromBlock, 16), t = parseInt(q.toBlock, 16);
-      const all = W.logs.filter((l) => l.address === q.toAddress && parseInt(l.blockNumber, 16) >= f && parseInt(l.blockNumber, 16) <= t)
+      if (isRh && W.failRhAlchemy) return new Response("x", { status: W.failRhAlchemy });
+      const all = (isRh ? W.rhLogs : W.logs).filter((l) => l.address === q.toAddress && parseInt(l.blockNumber, 16) >= f && parseInt(l.blockNumber, 16) <= t)
         .sort((a, b) => parseInt(a.blockNumber, 16) - parseInt(b.blockNumber, 16));
       const off = q.pageKey ? Number(String(q.pageKey).slice(2)) : 0;
       const size = W.pageSize || 1000;
@@ -104,9 +108,9 @@ function world(over) {
         metadata: l.blockTimestamp ? { blockTimestamp: new Date(parseInt(l.blockTimestamp, 16) * 1000).toISOString() } : {} })),
         ...(off + size < all.length ? { pageKey: "pk" + (off + size) } : {}) });
     }
-    if (body.method === "eth_getTransactionReceipt" && W.logs.some((l) => l.transactionHash === p[0])) {
+    if (body.method === "eth_getTransactionReceipt" && (isRh ? W.rhLogs : W.logs).some((l) => l.transactionHash === p[0])) {
       if (W.failReceiptTx && W.failReceiptTx.has(p[0])) return W.failReceiptMode === "error" ? err(-32000, "boom") : ok(null);
-      const mine = W.logs.filter((l) => l.transactionHash === p[0]).map(({ blockTimestamp, ...rest }) => rest);
+      const mine = (isRh ? W.rhLogs : W.logs).filter((l) => l.transactionHash === p[0]).map(({ blockTimestamp, ...rest }) => rest);
       return ok({ transactionHash: p[0], blockNumber: mine[0].blockNumber, status: "0x1", logs: mine });
     }
     if (body.method === "eth_getTransactionReceipt") {
@@ -450,6 +454,41 @@ export async function runBadgesCases(ok, worker) {
     await withWorld(W3, () => runBadgesPass(ENV(kv3), DEPS()));
     ok(!kv3.m.has("badges:start:rh:" + RHX.addr) && !userOf(kv3, 8), "[badges rh] an unreadable creation receipt -> no start stored, nothing credited (unknown, never no)");
   }
+  // ---------- [badges rh alchemy] RH_RPC (آلکمی) به‌جای RPCِ عمومی که به کلادفلر 429 می‌دهد ----------
+  {
+    const RH_URL = "https://robinhood-mainnet.test/v2/RHSECRETKEY";
+    const W = world({ rhHead: 700, rhDeploy: 337, rhPublic429: true });
+    W.rhLogs = [mkLog(RHX, u(21), R.stables[0], OTHER, 8_000_000, 1, 400, 0, T("2026-11-09")), mkLog(RHX, u(22), R.stables[0], RH_STOCKS[3], 9_000_000, 1, 450, 0, T("2026-11-09"))];
+    const kv = makeKv();
+    await withWorld(W, () => runBadgesPass(ENV(kv, { RH_RPC: RH_URL }), DEPS()));
+    const rhCalls = W.calls.filter((c) => c.rh);
+    ok(rhCalls.length > 0 && rhCalls.every((c) => c.url === RH_URL), "[badges rh alchemy] with env.RH_RPC every Robinhood call goes to it, never the public RPC: " + JSON.stringify([...new Set(rhCalls.map((c) => c.url))]));
+    ok(rhCalls.some((c) => c.m === "alchemy_getAssetTransfers") && !rhCalls.some((c) => c.m === "eth_getLogs"), "[badges rh alchemy] Robinhood discovery uses alchemy_getAssetTransfers, never eth_getLogs (free-tier log range)");
+    ok(rhCalls.length <= 8, "[badges rh alchemy] still inside the Robinhood share of 8 calls: " + rhCalls.length);
+    const st = JSON.parse(kv.m.get("badges:status"));
+    ok(st.rh && st.rh.complete === true && st.rh.stale !== true && !st.rh.why, "[badges rh alchemy] the chain completes with no why: " + JSON.stringify(st.rh));
+    ok(userOf(kv, 21) && userOf(kv, 21).rh && !userOf(kv, 21).base && userOf(kv, 22) && userOf(kv, 22).stock && userOf(kv, 22).stock.c === "rh", "[badges rh alchemy] swaps found through transfers are credited the same way (rh, and stock for an RH stock token)");
+    ok(!/RHSECRETKEY|robinhood-mainnet\.test/.test([...kv.m.values()].join("\n")), "[badges rh alchemy] the RH_RPC URL is never written to KV (status included)");
+    // بدونِ RH_RPC همان رفتارِ قبلی: RPCِ عمومی + eth_getLogs؛ 429 = نامعلوم با why، هیچ اعتباری داده نمی‌شود
+    const W2 = world({ rhHead: 700, rhDeploy: 337, rhPublic429: true });
+    W2.rhLogs = [mkLog(RHX, u(23), R.stables[0], OTHER, 8_000_000, 1, 400, 0, T("2026-11-09"))];
+    const kv2 = makeKv();
+    await withWorld(W2, () => runBadgesPass(ENV(kv2), DEPS()));
+    const st2 = JSON.parse(kv2.m.get("badges:status"));
+    ok(st2.rh.why === "rpc:429" && st2.rh.stale === true && st2.rh.complete === false && !userOf(kv2, 23), "[badges rh alchemy] without RH_RPC a public 429 stays unknown with why rpc:429 and credits nothing: " + JSON.stringify(st2.rh));
+    const W3 = world({ rhHead: 700, rhDeploy: 337 });
+    W3.rhLogs = [mkLog(RHX, u(24), R.stables[0], OTHER, 8_000_000, 1, 400, 0, T("2026-11-09"))];
+    const kv3 = makeKv();
+    await withWorld(W3, () => runBadgesPass(ENV(kv3, { RH_RPC: "http://plain.robinhood.test/x" }), DEPS()));
+    ok(W3.calls.filter((c) => c.rh).every((c) => c.url === R.rpcs[0]), "[badges rh alchemy] a non-https RH_RPC is ignored (public RPC used)");
+    // آلکمی 429 بدهد: نامعلوم، بدونِ برگشت به RPCِ عمومی
+    const W4 = world({ rhHead: 40000, rhDeploy: 337, failRhAlchemy: 429 });
+    W4.rhLogs = [mkLog(RHX, u(25), R.stables[0], OTHER, 8_000_000, 1, 400, 0, T("2026-11-09"))];
+    const kv4 = makeKv();
+    await withWorld(W4, () => runBadgesPass(ENV(kv4, { RH_RPC: RH_URL }), DEPS()));
+    const st4 = JSON.parse(kv4.m.get("badges:status"));
+    ok(st4.rh.why === "rpc:429" && st4.rh.complete === false && !userOf(kv4, 25) && !W4.calls.some((c) => c.rh && c.url === R.rpcs[0]), "[badges rh alchemy] an RH_RPC 429 is unknown (why rpc:429), credits nothing, and never falls back to the public RPC: " + JSON.stringify(st4.rh) + " " + JSON.stringify(W4.calls.filter((c) => c.rh).map((c) => c.m)));
+  }
   // ---------- [ref parse] ----------
   {
     const REFA = u(0x7e1);
@@ -765,6 +804,7 @@ export async function runBadgesCases(ok, worker) {
   console.log("[ref parse] referrer read from tx input: blob = 20-byte address + 5a585201, with or without the ERC-8021 builder suffix (stripped by its declared length); garbage, too short, wrong magic, zero address, overrunning suffix -> null; uppercase -> lowercase; never throws");
   console.log("[ref index] first counted swap only ($5+, one tx lookup before applyCounted, failure = Unknown + clean replay with exactly one attribution); tx.to must be the emitting executor, tx.from the user, no self-invite, no-ref first swap closes the door; 10 friends by time, 11th ignored, same friend once, under-$5 swap makes no lookup");
   console.log("[ref privacy] badgesDoc and /badges pages of a referrer and a friend contain neither address of the other and no refs/refBy field");
+  console.log("[badges rh alchemy] with env.RH_RPC Robinhood is read through Alchemy transfers + batched receipts (no public RPC, no eth_getLogs, URL never stored); without it the old public path, a 429 stays unknown");
   console.log("[badges stock rh] 205 official Robinhood stock tokens match the docs list fingerprint; an RH swap into one gives stock, any other RH token does not, Base rule unchanged");
   console.log("[badges] topic0 from signatures (and from SwapExecutor.sol), v5/v6 decode, usd rule (stable 6dp, ETH x daily close, >= $5, neither side not counted), derivation (first/base/rh/stock/ten/ref1/ref10, dedupe, watermark), unknown is never no (RPC failure, unknown price, missing timestamp, range errors), 20-call budget, Robinhood resumable start search, /badges json+page+art+og (noindex, validation, pending, no enumeration), sitemap/robots, banned words, B20 parity, two-cron dispatch");
 }

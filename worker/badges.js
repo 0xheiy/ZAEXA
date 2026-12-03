@@ -789,7 +789,8 @@ async function runChain(ctx, cfg, prev) {
     try { raw = await ctx.kv.get(KEY_CUR(cfg.id, exec.addr)); } catch (e) { allDone = false; cursors.push(null); break; }
     cursor = /^\d+$/.test(raw || "") ? Number(raw) : start - 1;
     let stopped = false;
-    if (cfg.id === "base") {
+    // Base همیشه، و Robinhood وقتی RH_RPC (آلکمی) تنظیم شده: کشف با alchemy_getAssetTransfers
+    if (cfg.id === "base" || (cfg.id === "rh" && ctx.rhAlchemy)) {
       const r = await scanBase(ctx, cfg, exec, cursor, safeHead);
       cursor = r.cursor;
       stopped = true;
@@ -846,7 +847,7 @@ async function scanBase(ctx, cfg, exec, cursor0, safeHead) {
     const prm = { fromBlock: hex(from0), toBlock: hex(safeHead), toAddress: exec.addr, category: ["external", "erc20"],
       withMetadata: true, excludeZeroValue: true, maxCount: ALCHEMY_PAGE, order: "asc" };
     if (pageKey) prm.pageKey = pageKey;
-    const r = await rpcCall(ctx, "base", "alchemy_getAssetTransfers", [prm]);
+    const r = await rpcCall(ctx, cfg.id, "alchemy_getAssetTransfers", [prm]);
     if (!r.ok) { if (r.budget) setWhy(ctx, "budget"); break; }
     const res = r.result;
     if (!res || typeof res !== "object" || !Array.isArray(res.transfers)) { setWhy(ctx, "unknown"); break; }
@@ -871,7 +872,7 @@ async function scanBase(ctx, cfg, exec, cursor0, safeHead) {
     let failed = false;
     for (let i = 0; i < hashes.length && !failed; i += RECEIPT_BATCH) {
       const part = hashes.slice(i, i + RECEIPT_BATCH);
-      const b = await rpcBatch(ctx, "base", part.map((h) => ({ method: "eth_getTransactionReceipt", params: [h] })));
+      const b = await rpcBatch(ctx, cfg.id, part.map((h) => ({ method: "eth_getTransactionReceipt", params: [h] })));
       if (!b.ok) { failed = true; break; }
       for (let j = 0; j < part.length; j++) {
         const rc = b.items[j];
@@ -921,11 +922,14 @@ export async function runBadgesPass(env, deps) {
   const d = deps || {};
   const kv = env && env.ZX_KV;
   if (!kv) return { skipped: "no-kv" };
+  const rhRpc = env && typeof env.RH_RPC === "string" && /^https:\/\//.test(env.RH_RPC) ? env.RH_RPC : "";
   try {
     const ctx = {
       env, kv, deps: d, now: d.now || (() => Date.now()),
-      // Base فقط BASE_RPC (آلکمی)؛ هرگز لیستِ عمومی
-      rpcs: { base: env && typeof env.BASE_RPC === "string" && env.BASE_RPC ? [env.BASE_RPC] : [], rh: BADGE_CHAINS.rh.rpcs },
+      // Base فقط BASE_RPC (آلکمی)؛ هرگز لیستِ عمومی.
+      // Robinhood: اگر RH_RPC (آلکمی) تنظیم شده فقط همان — RPCِ عمومی به IPِ مشترکِ کلادفلر 429 می‌دهد؛ وگرنه RPCِ عمومی.
+      rpcs: { base: env && typeof env.BASE_RPC === "string" && env.BASE_RPC ? [env.BASE_RPC] : [], rh: rhRpc ? [rhRpc] : BADGE_CHAINS.rh.rpcs },
+      rhAlchemy: !!rhRpc,
       rpcLeft: BADGES_RPC_MAX, chainLeft: 0, rpcUsed: 0, gtLeft: BADGES_GT_MAX,
       dead: new Set(), ts: new Map(), prices: new Map(), users: new Map(), counted: 0,
     };
