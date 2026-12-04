@@ -52,6 +52,20 @@ function relayCfg(env) {
   if (!u || !k || !u.startsWith("https://")) return null;
   return { base: u.replace(/\/+$/, ""), key: k };
 }
+/* ۴ دسامبر — نامِ میزبانِ رله هرگز در خروجیِ عمومی دیده نشود. /vd/passes بی‌کلید
+   خواناست و sub.byHost نامِ میزبان را می‌شمارد؛ پیش از پاسخ هر رخدادِ نامِ میزبانِ
+   GT_RELAY_URL (در کلید یا مقدار، هر جای رکورد، حتی ردیف‌های قدیمیِ ذخیره‌شده) با
+   برچسبِ ثابتِ «relay» عوض می‌شود. بی‌رله یا آدرسِ ناخوانا → دست‌نخورده. */
+function maskRelayHost(value, env) {
+  const cfg = relayCfg(env);
+  if (!cfg) return value;
+  let host = "";
+  try { host = new URL(cfg.base).hostname; } catch (e) { return value; }
+  if (!host) return value;
+  const txt = JSON.stringify(value);
+  if (txt.indexOf(host) < 0) return value;
+  return JSON.parse(txt.split(host).join("relay"));
+}
 /* ۱۴ اکتبر: CoinMarketCap فقط پشتیبانِ متادیتای بدونِ مبلغ در گذرِ ساعتی است.
    کلید فقط در هدر می‌رود — هرگز در URL، پاسخ، لاگ یا رکوردِ گذر. */
 const CMC_TOKEN_URL = "https://pro-api.coinmarketcap.com/v1/dex/token";
@@ -3018,7 +3032,7 @@ async function diagVerdict(request, url, env, ctx) {
   if (url.pathname === "/vd/passes") {
     const kv = env && env.ZX_KV;
     const passes = kv ? await readPassLog(kv) : [];
-    return vdDone(200, { passes });
+    return vdDone(200, { passes: maskRelayHost(passes, env) });
   }
 
   const addr = url.pathname.slice("/vd/".length);

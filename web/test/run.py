@@ -10501,6 +10501,7 @@ async def main():
         await check_rh_na_menu(p, errors)
         await check_rh_stocks(p, errors)
         await check_rh_swap_parity(p, errors)
+        await check_rh_chart_side(p, errors)
         await check_rh_swap_live(p, errors)
         await check_rh_exit_check(p, errors)
         await check_rh_token_check(p, errors)
@@ -26138,6 +26139,41 @@ RH_ADAPTER_T = "0x4DF8c399DA86F9c51926ABB6E57abc90Ee678C3B"
 RH_RPC_T = "https://rpc.mainnet.chain.robinhood.com"
 RH_USDG_T = "0x5fc5360d0400a0fd4f2af552add042d716f1d168"
 RH_INIT_SWAP = [RH_CHAIN_JS, "window.__STUB_RPC_LOG__ = [];"]
+
+
+async def check_rh_chart_side(p, errors):
+    """[chart token side] ۴ دسامبر — شمعِ دلاریِ هر پای نمودار باید قیمتِ *همان* توکن باشد (token=<آدرس>)، نه توکنِ پایه‌ی استخر.
+    زنده: روی Robinhood استخرِ برترِ WETH جفتِ WETH/USDG است و GT بی‌token= قیمتِ USDG (~۱$) را می‌داد → «USDG / WETH» ≈ ۱ WETH."""
+    srv, origin = rh_srv()
+    b = await p.chromium.launch()
+    errs = []
+    try:
+        env = FbEnv(b, origin, errs)
+        inner = rh_gt_swap()
+        weth_q = "token=" + RH_SWAP_WETH_T
+
+        def gt(path):
+            if "/ohlcv/" in path:
+                q = (env.calls[-1] if env.calls else "").lower()
+                close = 2000.0 if weth_q in q else 1.0   # بی‌token= همان قیمتِ USDGِ پایه‌ی استخر
+                t0 = int(__import__("time").time()) - 6 * 900
+                return (200, {"data": {"attributes": {"ohlcv_list": [[t0 + i * 900, close, close, close, close, 1000] for i in range(6)]}}})
+            return inner(path)
+        env.gt = gt
+        pg = await env.open(hash_="#swap", vw=1440, vh=900, init=[RH_CHAIN_JS], board=False)
+        await pg.wait_for_function("() => typeof activeChain !== 'undefined' && activeChain === 'robinhood' && typeof tokenOut !== 'undefined' && tokenOut && document.querySelector('#plot svg')", timeout=25000)
+        await pg.wait_for_timeout(600)
+        info = await pg.evaluate("() => ({pair: document.querySelector('#pairName').textContent, px: document.querySelector('#pxNow').textContent})")
+        hit = [c for c in env.calls if "/ohlcv/" in c]
+        assert info["pair"] == "USDG / ETH", "[chart token side] default Robinhood pair: %s" % info
+        assert hit and all(weth_q in c.lower() for c in hit), "[chart token side] every ohlcv request for WETH must carry token=<WETH address>: %s" % hit
+        assert info["px"] == "0.000500 ETH", "[chart token side] 1 USDG must be 1/2000 ETH when ETH is $2000, not the pool's base-token price: %s" % info
+        await pg.context.close()
+    finally:
+        await b.close()
+        srv.shutdown()
+    assert not errs, "[chart token side] console errors: %s" % errs
+    print("[chart token side] the chart asks GT for each leg's own USD price (token=<address>), so USDG / ETH on Robinhood reads 1/ETH, not the pool's base token")
 
 
 def rh_gt_swap():

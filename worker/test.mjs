@@ -11478,6 +11478,28 @@ function stripAllowedWording(t) {
   ok(JSON.stringify(bWithLog.passes) === JSON.stringify(fakeRing),
      "GET /vd/passes must return exactly the stored ring, got " + JSON.stringify(bWithLog));
 
+  // [relay host masked] ۴ دسامبر — نامِ میزبانِ رله هرگز در /vd/passes (بی‌کلید) دیده نشود.
+  {
+    const relayHost = "gtc.relay-test.example.net";
+    const ringR = [{ at: "2026-12-04T08:18:28.357Z", base: { n: 1, nulls: 0, firstNullIdx: -1 },
+      sub: { total: 3, byHost: { [relayHost]: 2, "base-mainnet.g.alchemy.com": 1 } } }];
+    const kvR = { get: async (k) => (k === PASS_LOG_KEY ? JSON.stringify(ringR) : null) };
+    const envR = { ASSETS, ZX_KV: kvR, GT_RELAY_URL: "https://" + relayHost + "/gt/", GT_RELAY_KEY: "k-test" };
+    const rR = await call("/vd/passes", { headers: { "cf-connecting-ip": "203.0.113.94" } }, envR);
+    const tR = await rR.text();
+    ok(rR.status === 200 && tR.indexOf(relayHost) < 0,
+       "[relay host masked] /vd/passes must never show the relay hostname, got " + tR);
+    const bR = JSON.parse(tR);
+    ok(bR.passes[0].sub.byHost.relay === 2 && bR.passes[0].sub.byHost["base-mainnet.g.alchemy.com"] === 1,
+       "[relay host masked] relay calls must be counted under \"relay\", others untouched, got " + tR);
+    const rNoRelay = await call("/vd/passes", { headers: { "cf-connecting-ip": "203.0.113.95" } },
+      { ASSETS, ZX_KV: kvR });
+    const bNoRelay = await rNoRelay.json();
+    ok(JSON.stringify(bNoRelay.passes) === JSON.stringify(ringR),
+       "[relay host masked] without GT_RELAY_URL the ring must pass through unchanged, got " + JSON.stringify(bNoRelay));
+    console.log("[relay host masked] /vd/passes replaces the relay hostname with \"relay\"");
+  }
+
   const rPostP = await call("/vd/passes",
     { method: "POST", headers: { "cf-connecting-ip": "203.0.113.92" } }, { ASSETS, ZX_KV: kvWithLog });
   ok(rPostP.status === 405, "POST /vd/passes must be 405, got " + rPostP.status);
