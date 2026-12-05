@@ -5710,37 +5710,90 @@ async def check_report_picker(p, errors):
 import json as _stkjson
 # ۱۱ اکتبر — فهرستِ مستقلِ Base (۱۲ تا؛ ۱۹ نوامبر ANTc شد ۱۳ تا): نماد، نام، توکن، استخر، فید (None = بدون فیدِ Chainlink). عمداً کپیِ جدا از index.html.
 STK_BASE_EXPECT = [
-    ('AAPLc', 'Apple', '0xb200000000000000000000C2e324d24d7eEcd1fb', '0xa3b1e3f9747065e2073722ff4c9027d3ea4994f0', '0x787f13dEa48Db0897CbCDD985de77809D837F988'),
-    ('AMZNc', 'Amazon', '0xb200000000000000000000d9192b6B456483C2E8', '0xd03bc8c7f2faedce2aac81bf0444aea08ea06e9b', '0x06A8E4b3aBB3B7543d8396FB2B763d22820cB295'),
+    ('AAOIc', 'Applied', '0xb200000000000000000000cf36D05963A3E2205c', '0xfb35d41801893197b5a4d477d0bf6737d2ad6106', None),
+    ('AAPLc', 'Apple', '0xb200000000000000000000C2e324d24d7eEcd1fb', '0xf5fcb9cdafce67d50afef298f88e709d2b946ba6', '0x787f13dEa48Db0897CbCDD985de77809D837F988'),
+    ('ADBEc', 'Adobe', '0xB20000000000000000000034533Ed3961f222Cd4', '0x80997e422e1d03f8d41fe831a306df674128050d', None),
+    ('AMDc', 'AMD', '0xB2000000000000000000000d8Ce462E99ee7A47B', '0x138cb591c4a7d854d796e1906af8228d84cb7642', None),
+    ('AMZNc', 'Amazon', '0xb200000000000000000000d9192b6B456483C2E8', '0x532e0f46d1e528507fc9454d5847c231f23bddf6', '0x06A8E4b3aBB3B7543d8396FB2B763d22820cB295'),
     ('ANTc', 'Anthropic', '0xb20000000000000000000016e38FD364d271Ba28', '0x599c4225fe90214795a0be228d20d7680f8ced15', None),
-    ('GOOGLc', 'Alphabet', '0xb2000000000000000000002D0BA3164cc74f58B7', '0xb1987cad1682841b4b641d50e520777ec5ab5542', '0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2'),
-    ('METAc', 'Meta', '0xb2000000000000000000008bC8786B856E61707C', '0xeaf57753bc382e0324a1d43f72e7027705a2273e', '0x6526aE6797A76123638b863AeE4dD27Ba4E4b27D'),
-    ('MSFTc', 'Microsoft', '0xB200000000000000000000Ab99cFa739E253872B', '0x7103eb3c9590d1281f7dc03b2a9ee27c39df5d54', '0xeB10A6c9aa7E537aEd766C08c35Dae35B321b18c'),
-    ('MSTRc', 'Strategy', '0xb2000000000000000000004884b426556b92883d', '0x8b27f626ab668197000bc722a1012022caed10e2', '0xB3cE282CD188b35DA0E38D8Bc7d58e33173D202a'),
-    ('MUc', 'Micron', '0xb200000000000000000000Fd2f87532B90095211', '0x17e1beb2cd65493da73ed4bbbc7becaaa0f91c73', None),
-    ('NVDAc', 'NVIDIA', '0xb20000000000000000000078ee7ce2fE4908108C', '0x853f5f1b92b16714fe6cda67caad0856b83c7ab9', '0x04689a41629776563E6822F76f2e57D148d28513'),
-    ('PLTRc', 'Palantir', '0xb2000000000000000000007d16372840dF4dAbbe', '0x650cc267aa248191978013d5ae421e5dc2a6e242', None),
-    ('SNDKc', 'Sandisk', '0xb200000000000000000000397293Cb8cda9a10c5', '0x5a8236f575471e7bfca2c8462a200c28f737246e', '0x388b0dC46C0Fb05A74BeE0994fa5b02c6Fcca2eA'),
-    ('SPCXc', 'SpaceX', '0xb2000000000000000000007b9fcbd005511aCBd5', '0x0bf58fe0fac935ac69595c19b12ba0d75e3f8c0e', '0x6A634B235903C4ad6376892180d6fF8612e3Fa68'),
-    ('TSLAc', 'Tesla', '0xb2000000000000000000001e800a7f5189430cD0', '0x469337fdcc5e8f38e2e4b670b04f57865d13a7bb', '0xFaf869185383a24F8cb00e27BdA6b63B9905DCb4'),
+    ('AVGOc', 'Broadcom', '0xB200000000000000000000Fc737aeA6196aB5a4c', '0x086a1447d0851f0aea9d09d6c547fec8e97be413', None),
+    ('BEc', 'Bloom', '0xb20000000000000000000016f9dfe862feBA122b', '0xde2bfe5409ad9e825cdb3562a06edafb9d753dfc', None),
+    ('BRK.Bc', 'Berkshire', '0xb20000000000000000000024170488e788CBbCb4', '0xbc5682de77d729397739982a577b7963ef2f6556', None),
+    ('CRCLc', 'Circle', '0xB20000000000000000000019f6E7C675b73C2e4D', '0x294666ad6a415e8c33af801225c04079bb4f1133', None),
+    ('CRWVc', 'CoreWeave', '0xB200000000000000000000F111184A74720787E6', '0x4d942b4239e0894e5a80ca2b3944e3467f4ee464', None),
+    ('GMEc', 'GameStop', '0xb2000000000000000000007790ed6E48e06eD935', '0xe1199a8b3cc490e2538adbd24c4853f78cbcaa07', None),
+    ('GOOGLc', 'Alphabet', '0xb2000000000000000000002D0BA3164cc74f58B7', '0x16c70f04c3080a127486cdf5a4c33c066bbf47c3', '0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2'),
+    ('HIMSc', 'Hims', '0xB20000000000000000000043a599976181Bcf336', '0x41d7793faa4ca181b6f021423ff3f9015c00b2ff', None),
+    ('HOODc', 'Robinhood', '0xb2000000000000000000006F944897540579D3f2', '0x25b45ff27bd03dafa0c0bf458762ffd0911fa9de', None),
+    ('INTCc', 'Intel', '0xB2000000000000000000004AFF16039bA04bdFBc', '0x3d384288fa79b51de882b06b617ab7989ccad4f3', None),
+    ('LITEc', 'Lumentum', '0xB200000000000000000000eDA6C2c6F11E0F838f', '0x16b8228cd097865d8f5a534b95e42e17d84551b0', None),
+    ('LLYc', 'Eli Lilly', '0xB200000000000000000000f1a0F91e34892E4718', '0x2b7ee4623ec6afbc1e587b2668c0ed8f3ff44949', None),
+    ('MCDc', 'McDonald', '0xb200000000000000000000d2f4cf2f7DEBB244BB', '0x743f16ee460ab7401321e7f35c3fd187eff7d711', None),
+    ('METAc', 'Meta', '0xb2000000000000000000008bC8786B856E61707C', '0xd072410fa13d242e1d53721bcf7af02e3455dc96', '0x6526aE6797A76123638b863AeE4dD27Ba4E4b27D'),
+    ('MRNAc', 'Moderna', '0xB200000000000000000000e215e9B76ecBA02468', '0x4ae3780242f43ef63c471fb8c2e9d30ec5fd5821', None),
+    ('MRVLc', 'Marvell', '0xB200000000000000000000eC3c4c7395Cc609813', '0x611ab290422d534d9595b01e648911fefa963137', None),
+    ('MSFTc', 'Microsoft', '0xB200000000000000000000Ab99cFa739E253872B', '0x2740c0faab738f6e346e545fde02aef9b1a01ee7', '0xeB10A6c9aa7E537aEd766C08c35Dae35B321b18c'),
+    ('MSTRc', 'Strategy', '0xb2000000000000000000004884b426556b92883d', '0x66dcd42e6314b287110922ae36cb2a8bdeecc153', '0xB3cE282CD188b35DA0E38D8Bc7d58e33173D202a'),
+    ('MUc', 'Micron', '0xb200000000000000000000Fd2f87532B90095211', '0x41e21950362b1014bc629252ecfff8fca5f1646c', None),
+    ('NFLXc', 'Netflix', '0xb20000000000000000000058B8c947e44011dFE6', '0x67ba8dbedc6d7f93f0f5967aa2420715f1edc756', None),
+    ('NOWc', 'ServNow', '0xB20000000000000000000082Cd2C7801305808Df', '0xe2935cd42271a31afdedaeebc1e491214202e6b0', None),
+    ('NVDAc', 'NVIDIA', '0xb20000000000000000000078ee7ce2fE4908108C', '0xf668e21993f0acd7ab00bb1cfbaed0df28a3c8ec', '0x04689a41629776563E6822F76f2e57D148d28513'),
+    ('ORCLc', 'Oracle', '0xb200000000000000000000347AFbA223D7B6b63C', '0x62b5452e80e50b047dcf6dd3fb6a1d266c678eb5', None),
+    ('PLTRc', 'Palantir', '0xb2000000000000000000007d16372840dF4dAbbe', '0xa0473ced0cd1bfb857e3e04b5fa4b6af18c5e44d', None),
+    ('SKHYc', 'SK hynix', '0xb200000000000000000000187f7071D6E321a7d2', '0xebc746a47ebb274de1dbdc9a465e6c5c2301c5da', None),
+    ('SNDKc', 'Sandisk', '0xb200000000000000000000397293Cb8cda9a10c5', '0x2836e062a3fe75943a7f4a552e2365b98e414e75', '0x388b0dC46C0Fb05A74BeE0994fa5b02c6Fcca2eA'),
+    ('SNOWc', 'Snowflake', '0xB2000000000000000000004AcDC9A922FCfBCc7f', '0x20812d6c78d972eea8df85319ec721db1e67b31f', None),
+    ('SPCXc', 'SpaceX', '0xb2000000000000000000007b9fcbd005511aCBd5', '0x880db7dda4407d99508574e680d067d1164b3cfe', '0x6A634B235903C4ad6376892180d6fF8612e3Fa68'),
+    ('TSLAc', 'Tesla', '0xb2000000000000000000001e800a7f5189430cD0', '0x7a33000372f3f028f074182ccb9d16cbeefbf920', '0xFaf869185383a24F8cb00e27BdA6b63B9905DCb4'),
+    ('TTWOc', 'Take-Two', '0xB200000000000000000000f720C26062Bc3067Da', '0x18907cae5a9c7b45f85c5d2e1f7508c27c134f83', None),
+    ('UBERc', 'Uber', '0xb200000000000000000000cAE20cb1446462e24c', '0x10658504d00d3d65610c0fd72a81b6926109117a', None),
+    ('WDCc', 'W. Digital', '0xb2000000000000000000008fde21a1F5c69FeC0b', '0x8468bfd8a3c5bb04c44dabf3329d7902f340b12b', None),
+    ('PAXG', 'Paxos Gold', '0xe904aea5e1b110c9174728fa2effc8aed19e98ef', '0x108c5c97155d35847c61683f1a254d9c0470a591', None),
 ]
+STK_DEC = {"PAXG": 18}   # اعشارِ ردیف‌هایی که ۸ نیستند
 STK_ORDER = [e[0] for e in STK_BASE_EXPECT]
 STK_NAMES = {e[0]: e[1] for e in STK_BASE_EXPECT}
 # sym: (قیمتِ استخر، پاسخِ کوتِ ۸رقمی، پاسخِ فید ×1e8 یا None، حجمِ رشته، تغییرِ رشته)
 STK_FIX = {
+    "AAOIc": (23.17, 431592577, None, "61000.0", "-2.15"),
     "AAPLc": (258.31, 38711500, 25802000000, "4512300.5", "0.85"),
+    "ADBEc": (217.79, 45915790, None, "587283.4", "-0.65"),
+    "AMDc": (315.1, 31735957, None, "850425.1", "0.11"),
     "AMZNc": (224.87, 44470500, 22510000000, "850000.2", "-0.40"),
-    "ANTc": (96.70, 103413114, None, "812000.5", "1.10"),   # ۱۹ نوامبر: کوتِ واقعیِ metaquoter روی استخرِ USDC/ANTc
+    "ANTc": (96.70, 103413114, None, "812000.5", "1.10"),
+    "AVGOc": (197.03, 50753692, None, "1639850.2", "-2.04"),
+    "BEc": (294.34, 33974315, None, "1902991.9", "-1.29"),
+    "BRK.Bc": (391.65, 25533001, None, "2166133.6", "-0.54"),
+    "CRCLc": (78.96, 126646403, None, "2429275.3", "0.22"),
+    "CRWVc": (176.27, 56731151, None, "2692417.0", "0.97"),
+    "GMEc": (273.58, 36552380, None, "2955558.7", "1.72"),
     "GOOGLc": (187.42, 53357000, 18760000000, "1262000", "1.12"),
+    "HIMSc": (58.2, 171821306, None, "3481842.1", "-1.18"),
+    "HOODc": (155.51, 64304546, None, "3744983.8", "-0.43"),
+    "INTCc": (252.82, 39553833, None, "4008125.5", "0.32"),
+    "LITEc": (350.13, 28560820, None, "271267.2", "1.08"),
+    "LLYc": (37.44, 267094017, None, "534408.9", "1.83"),
+    "MCDc": (134.75, 74211503, None, "797550.6", "-1.83"),
     "METAc": (612.15, 16336000, 61120000000, "980400.7", "-2.30"),
+    "MRNAc": (329.37, 30360992, None, "1323834.0", "-0.32"),
+    "MRVLc": (426.68, 23436768, None, "1586975.7", "0.43"),
     "MSFTc": (431.08, 23198000, 43150000000, "2210000.9", "0.05"),
     "MSTRc": (328.40, 30450000, 32790000000, "6120000.3", "-4.75"),
     "MUc": (95.50, 104712042, None, "720300.4", "1.75"),
+    "NFLXc": (405.92, 24635396, None, "2639542.5", "-0.97"),
+    "NOWc": (93.23, 107261611, None, "2902684.2", "-0.22"),
     "NVDAc": (142.63, 70112000, 14250000000, "9840000.1", "2.01"),
+    "ORCLc": (287.85, 34740316, None, "3428967.6", "1.29"),
     "PLTRc": (178.25, 56100982, None, "1530000.8", "-0.65"),
+    "SKHYc": (72.47, 137988133, None, "3955251.0", "-1.61"),
     "SNDKc": (61.27, 163213000, 6110000000, "45200.0", "-0.90"),
+    "SNOWc": (267.09, 37440563, None, "481534.4", "-0.11"),
     "SPCXc": (118.90, 84104000, 11930000000, "310500.4", "3.30"),
     "TSLAc": (377.04, 26522108, 37573000000, "3488482.1", "-1.42"),
+    "TTWOc": (149.02, 67105087, None, "1270959.5", "2.15"),
+    "UBERc": (246.33, 40595949, None, "1534101.2", "-1.51"),
+    "WDCc": (343.64, 29100221, None, "1797242.9", "-0.75"),
+    "PAXG": (4000.00, 25000000000000000, None, "1530000.5", "0.30"),   # ۱۸ اعشار: ۱۰۰ USDC -> ۰٫۰۲۵ PAXG
 }
 # جوابِ هر فیدِ Chainlink (به آدرس؛ هر دو زنجیره از همین فیدها می‌خوانند)
 FEED_ANS = {e[4].lower(): STK_FIX[e[0]][2] for e in STK_BASE_EXPECT if e[4]}
@@ -5750,7 +5803,7 @@ def stk_cfg(**over):
     """پیکربندی فیکسچر از روی خودِ index.html — آدرس‌ها را دستی کپی نمی‌کنیم تا با کد یکی بمانند."""
     src = open(os.path.join(HERE, "..", "index.html"), encoding="utf-8").read()
     feeds, pools = {}, {}
-    for m in re.finditer(r'\{sym:"(\w+)",name:"[^"]*",feed:(null|"0x[0-9a-fA-F]{40}"),pool:"(0x[0-9a-f]{40})"(?:,dex:"[\w-]+")?\}', src):
+    for m in re.finditer(r'\{sym:"([\w.]+)",name:"[^"]*",feed:(null|"0x[0-9a-fA-F]{40}"),pool:"(0x[0-9a-f]{40})"(?:,dex:"[\w-]+")?(?:,dec:\d+,kind:"gold")?\}', src):
         if m.group(2) != "null":
             feeds[m.group(2).strip('"').lower()] = m.group(1)
         pools[m.group(3).lower()] = m.group(1)
@@ -5761,11 +5814,11 @@ def stk_cfg(**over):
             tokens[m.group(2).lower()] = m.group(1)
     quoter = re.search(r'\{id:"aerodrome-cl",.*?quoter:"(0x[0-9a-fA-F]{40})"', src, re.S).group(1).lower()
     meta = re.search(r'\{id:"aerodrome-cl-3",.*?quoter:"(0x[0-9a-fA-F]{40})"', src, re.S).group(1).lower()
-    assert len(feeds) == 10 and len(pools) == 13 and len(tokens) == 13, (
-        "[stocks] could not read the 10 feeds / 13 pools / 13 tokens from index.html: %d/%d/%d" % (len(feeds), len(pools), len(tokens)))
+    assert len(feeds) == 10 and len(pools) == 39 and len(tokens) == 39, (
+        "[stocks] could not read the 10 feeds / 39 pools / 39 tokens from index.html: %d/%d/%d" % (len(feeds), len(pools), len(tokens)))
     cfg = {"feeds": feeds, "pools": pools, "tokens": tokens, "quoter": quoter, "metaquoter": meta,
-           "fix": {s: {"out": f[1], "answer": f[2], "vol": f[3], "chg": f[4]} for s, f in STK_FIX.items()},
-           "ageSec": 300, "failQuote": [], "failAll": False, "failGt": False}
+           "fix": {s: {"out": str(f[1]), "answer": f[2], "vol": f[3], "chg": f[4]} for s, f in STK_FIX.items()},
+           "ageSec": 300, "failQuote": [], "failAll": False, "failGt": False, "failGtPool": []}
     cfg.update(over)
     return cfg
 
@@ -5825,6 +5878,8 @@ STK_INIT_JS = """(() => {
         window.__STK__.gt++; window.__STK__.gtUrls.push(u);
         if (c.failGt) return {ok: false, status: 404, headers: {get: () => null}, json: async () => ({})};
         const addrs = u.split("/pools/multi/")[1].split("?")[0].split(",");
+        // ۵ دسامبر: هر درخواستِ تکه‌ای که یکی از این استخرها در آن باشد شکست می‌خورد (فقط همان تکه)
+        if (addrs.some(a => (c.failGtPool || []).includes(a.toLowerCase()))) return {ok: false, status: 404, headers: {get: () => null}, json: async () => ({})};
         const data = addrs.map(a => { const x = c.fix[c.pools[a.toLowerCase()]];
           return {id: "base_" + a.toLowerCase(), type: "pool", attributes: {address: a.toLowerCase(),
             volume_usd: {h24: x.vol}, price_change_percentage: {h24: x.chg}}}; });
@@ -5838,7 +5893,7 @@ STK_INIT_JS = """(() => {
 # عدد/رشته‌هایی که انتظار داریم، با فرمول مستقل از کدِ صفحه (پایتون)
 def stk_expect(sym):
     px, out, ans, vol, chg = STK_FIX[sym]
-    price = 100 / (out / 1e8)
+    price = 100 / (out / 10 ** STK_DEC.get(sym, 8))
     ref = ans / 1e8 if ans else None  # بدون فید: مرجع «—» و فاصله خالی
     gap = (price / ref - 1) * 100 if ref else None
     v = float(vol)
@@ -5902,12 +5957,16 @@ STK_SOL_EXPECT = [
     ('AAPLx', 'Apple', 'XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp', '0x787f13dEa48Db0897CbCDD985de77809D837F988'),
     ('AMZNx', 'Amazon', 'Xs3eBt7uRfJX8QUs4suhyU8p2M6DoUDrJyWBa8LLZsg', '0x06A8E4b3aBB3B7543d8396FB2B763d22820cB295'),
     ('ANTx', 'Anthropic', 'XsYzw7XHj8K2WHeoeNQVyevMmzjzXfcJ8tQ4FmdN1DL', None),  # ۱۹ نوامبر — روی زنجیره سنجیده (کلیدهای ناشر = TSLAx)
+    ('AVGOx', 'Broadcom', 'XsgSaSvNSqLTtFuyWPBhK9196Xb9Bbdyjj4fH3cPJGo', None),
+    ('BRK.Bx', 'Berkshire Hathaway', 'Xs6B6zawENwAbWVi7w92rjazLuAr5Az59qgWKcNb45x', None),   # ۵ دسامبر — فهرستِ بزرگ‌تر
     ('COINx', 'Coinbase', 'Xs7ZdzSHLU9ftNJsii5fCeJhoRWSC32SQGzGQtePxNu', None),
     ('CRCLx', 'Circle', 'XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1', None),
     ('GLDx', 'Gold ETF', 'Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re', None),
     ('GMEx', 'GameStop', 'Xsf9mBktVB9BSU5kf4nHxPq5hCBJ2j2ui3ecFGxPRGc', None),
     ('GOOGLx', 'Alphabet', 'XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN', '0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2'),
     ('HOODx', 'Robinhood', 'XsvNBAYkrDRNhA7wPHQfX3ZUXZyZLdnCQDfHZ56bzpg', None),
+    ('INTCx', 'Intel', 'XshPgPdXFRWB8tP1j82rebb2Q9rPgGX37RuqzohmArM', None),
+    ('KOx', 'Coca-Cola', 'XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ', None),
     ('MCDx', "McDonald's", 'XsqE9cRRpzxcGKDXj1BJ7Xmg4GRhZoyY1KpmGSxAWT2', None),
     ('METAx', 'Meta', 'Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu', '0x6526aE6797A76123638b863AeE4dD27Ba4E4b27D'),
     ('MSFTx', 'Microsoft', 'XspzcW1PRtgf6Wj92HCiZdjzKCyFekVD8P5Ueh3dRMX', '0xeB10A6c9aa7E537aEd766C08c35Dae35B321b18c'),
@@ -5919,13 +5978,14 @@ STK_SOL_EXPECT = [
     ('SPYx', 'S&P 500 ETF', 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W', None),
     ('STRCx', 'Strategy Preferred', 'Xs78JED6PFZxWc2wCEPspZW9kL3Se5J7L5TChKgsidH', None),
     ('TSLAx', 'Tesla', 'XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB', '0xFaf869185383a24F8cb00e27BdA6b63B9905DCb4'),
+    ('XAUt0', 'Tether Gold', 'AymATz4TCL9sWNEEV9Kvyz45CHVhDZ6kUgjTJPzLpU9P', None),
 ]
 STK_SOL_ORDER = [e[0] for e in STK_SOL_EXPECT]
 STK_SOL_NAMES = {e[0]: e[1] for e in STK_SOL_EXPECT}
 STK_SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 # حروفِ آواتار = نماد بدونِ حرفِ آخر (c یا x)، حداکثر ۴ حرف
 def stk_av(sym):
-    return sym[:-1][:4]
+    return sym[:4] if sym in ("PAXG", "XAUt0") else sym[:-1][:4]   # ردیف‌های طلا: چهار حرفِ اول
 
 
 # sym: (price_usd رشته، حجم رشته، تغییر رشته). SPCXx با قیمتِ صفر = «—»؛ MSTRx فیدش خراب است = مرجعِ «—».
@@ -5933,12 +5993,16 @@ STK_SOL_FIX = {
     "AAPLx": ("259.04", "5120000.5", "0.50"),
     "AMZNx": ("225.1175", "912345.2", "-1.00"),
     "ANTx": ("96.91", "1218574.2", "-18.16"),
+    "AVGOx": ("352.8841", "2650000.7", "1.85"),
+    "BRK.Bx": ("481.27", "1740000.4", "0.35"),
     "COINx": ("301.77", "2410000.4", "2.20"),
     "CRCLx": ("142.3301", "1780000.9", "-3.10"),
     "GLDx": ("312.45", "654321.7", "0.35"),
     "GMEx": ("27.6", "88000.2", "-0.80"),
     "GOOGLx": ("187.99", "1310000", "1.25"),
     "HOODx": ("118.042", "990100.3", "4.40"),
+    "INTCx": ("37.114", "1190000.2", "-1.15"),
+    "KOx": ("71.9", "360000.9", "0.10"),
     "MCDx": ("296.83", "430000.6", "-0.20"),
     "METAx": ("611.5", "1020400.7", "-2.10"),
     "MSFTx": ("432.1012345", "2330000.9", "0.10"),
@@ -5950,14 +6014,17 @@ STK_SOL_FIX = {
     "SPYx": ("601.18", "8120000.5", "0.45"),
     "STRCx": ("98.7", "712.3", "-0.75"),
     "TSLAx": ("378.5599", "3588482.1", "-1.50"),
+    "XAUt0": ("4000.5", "2840000.6", "0.45"),
 }
 STK_SOL_BADFEED = ["MSTRx"]
 STK_SOL_LEDE = ("Tokenized shares and ETFs issued by Backed (xStocks), each backed 1:1 by the real asset. Trade them on-chain any time "
-                "against USDC; where shown, the reference price comes from Chainlink and moves only while the US market is open.")
+                "against USDC; where shown, the reference price comes from Chainlink and moves only while the US market is open. "
+                "Gold row: XAUt0, the omnichain form of Tether Gold (XAUt), backed by physical gold.")
 STK_SOL_NOTE = ("Prices are the latest on-chain trade prices from GeckoTerminal; your swap quote comes from Jupiter. "
                 "Issuer terms: not offered to US persons. Not investment advice.")
 STK_BASE_LEDE = ("Tokenized stocks issued by Coinbase Onchain SPV Ltd (ADGM) as certificates representing a beneficial interest in the underlying share. The listed companies do not issue these tokens. Trade them on-chain any time "
-                 "against USDC; where shown, the reference price comes from Chainlink and moves only while the US market is open.")
+                 "against USDC; where shown, the reference price comes from Chainlink and moves only while the US market is open. "
+                 "Gold row: Paxos Gold (PAXG), issued by Paxos Trust Company and backed by allocated gold bars.")
 STK_BASE_NOTE = ("Prices are live quotes from the deepest Aerodrome pool for $100. Issuer terms: not offered to US persons. "
                  "Not investment advice.")
 
@@ -5976,7 +6043,7 @@ def stk_sol_parse():
     blk = re.search(r"const STK_SOL=\[(.*?)\n\];", src, re.S)
     assert blk, "[stocks sol] STK_SOL not found in index.html"
     return [(a, b_, c.strip('"') if c != "null" else None)
-            for a, b_, c in re.findall(r'\{sym:"(\w+)",name:"[^"]*",mint:"([^"]+)",feed:(null|"0x[0-9a-fA-F]{40}")\}', blk.group(1))]
+            for a, b_, c in re.findall(r'\{sym:"([\w.]+)",name:"[^"]*",mint:"([^"]+)",feed:(null|"0x[0-9a-fA-F]{40}")(?:,kind:"gold")?\}', blk.group(1))]
 
 
 def stk_sol_rpcs():
@@ -6100,7 +6167,7 @@ async def stk_sol_wait(pg):
 
 async def stk_sol_rows_check(pg, tag, **kw):
     rows = await pg.evaluate(STK_ROWS_JS)
-    assert len(rows) == 20, "%s: expected 20 rows, got %d" % (tag, len(rows))
+    assert len(rows) == 25, "%s: expected 25 rows, got %d" % (tag, len(rows))
     for (xs, _n, mint, _f), r in zip(STK_SOL_EXPECT, rows):
         base = xs
         e = stk_sol_expect(base, **kw)
@@ -6126,18 +6193,18 @@ async def check_stocks_sol(p, errors):
     # ---- [stocks sol mints] ----
     ent = stk_sol_parse()
     assert ent == [(a_, m_, f_) for a_, _n, m_, f_ in STK_SOL_EXPECT], "[stocks sol mints] STK_SOL in index.html differs from the verified list: %s" % (ent,)
-    assert len(ent) == 20 and "SNDKx" not in [e[0] for e in ent], "[stocks sol mints] 20 entries, no SNDKx"
+    assert len(ent) == 25 and "SNDKx" not in [e[0] for e in ent], "[stocks sol mints] 25 entries, no SNDKx"
     for xs, mint, _f in ent:
         assert re.match(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$", mint), "[stocks sol mints] %s is not a base58 mint: %r" % (xs, mint)
-    assert len({m for _, m, _ in ent}) == 20, "[stocks sol mints] twenty distinct mints"
-    assert [e[0] for e in ent] == sorted(e[0] for e in ent), "[stocks sol mints] alphabetical by symbol"
+    assert len({m for _, m, _ in ent}) == 25, "[stocks sol mints] twenty-five distinct mints"
+    assert [e[0] for e in ent[:-1]] == sorted(e[0] for e in ent[:-1]) and ent[-1][0] == "XAUt0", "[stocks sol mints] stocks alphabetical by symbol, the gold row XAUt0 last"
     assert not any(m == "Pren1FvFX6J3E4kXhJuCiAD5aDmGEb7qJRncwA8Lkhw" for _, m, _ in ent), "[stocks sol mints] the PreStocks pre-IPO tracker was removed on 19 Nov once ANTx listed"
-    print("[stocks sol mints] STK_SOL holds exactly the 20 verified xStocks (ANTx since 19 Nov; the PreStocks pre-IPO row removed) (symbol, mint, feed-or-null) entries in order, every mint is base58 (32-44 chars) and distinct, no SNDKx")
+    print("[stocks sol mints] STK_SOL holds exactly the 25 verified rows (24 xStocks incl. ANTx, XAUt0 gold last; the PreStocks pre-IPO row removed) (symbol, mint, feed-or-null) entries in order, every mint is base58 (32-44 chars) and distinct, no SNDKx")
 
     # ---- [stocks sol view] ----
     pg = await open_sol()
     await stk_sol_wait(pg)
-    await pg.wait_for_function("() => document.querySelectorAll('#view-stocks .av img.on').length === 20", timeout=15000)
+    await pg.wait_for_function("() => document.querySelectorAll('#view-stocks .av img.on').length === 25", timeout=15000)
     assert await pg.evaluate("() => activeChain") == "solana", "[stocks sol view] the fixture must boot on Solana"
     await stk_sol_rows_check(pg, "[stocks sol view]")
     st = await pg.evaluate("""() => ({lede: document.getElementById('stkLede').textContent, note: document.getElementById('stkNote').textContent,
@@ -6151,7 +6218,7 @@ async def check_stocks_sol(p, errors):
     for base, src in st["imgs"]:
         assert src == stk_sol_logo(base), "[stocks sol view] %s logo must be the image_url from tokens/multi: %r" % (base, src)
     await pg.context.close()
-    print("[stocks sol view] Solana boot on #stocks: 20 rows with AAPLx...TSLAx (incl. ANTx), GeckoTerminal prices (string price_usd), 24h change from the top pool, Chainlink reference and gap, volume, a zero price, a dead feed and rows without a feed shown as dashes, exact lede/note, market pill, own image_url logos")
+    print("[stocks sol view] Solana boot on #stocks: 25 rows with AAPLx...TSLAx (incl. ANTx), GeckoTerminal prices (string price_usd), 24h change from the top pool, Chainlink reference and gap, volume, a zero price, a dead feed and rows without a feed shown as dashes, exact lede/note, market pill, own image_url logos")
 
     # ---- [stocks sol requests] ----
     pg = await open_sol(badFeeds=[])
@@ -6160,7 +6227,7 @@ async def check_stocks_sol(p, errors):
     rq = await pg.evaluate("() => Object.assign({}, window.__STKSOL__, {batches: window.__STK__.batches})")
     sol_feeds = [f_ for _, _, f_ in ent if f_]
     assert len(sol_feeds) == 9, "[stocks sol requests] fixture: nine entries with a feed"
-    assert rq["tokensAll"] == 1 and rq["tokens"] == 1 and rq["pools"] == 1 and rq["rpc"] == 9, "[stocks sol requests] exactly one tokens/multi (all 20 mints), one pools/multi, nine single eth_call requests: %s" % {k: rq[k] for k in ("tokensAll", "tokens", "pools", "rpc")}
+    assert rq["tokensAll"] == 1 and rq["tokens"] == 1 and rq["pools"] == 1 and rq["rpc"] == 9, "[stocks sol requests] exactly one tokens/multi (all 25 mints), one pools/multi, nine single eth_call requests: %s" % {k: rq[k] for k in ("tokensAll", "tokens", "pools", "rpc")}
     assert rq["quote"] == 0, "[stocks sol requests] loading the view must not call /sol/quote (%d calls)" % rq["quote"]
     assert rq["batches"] == 0, "[stocks sol requests] the Solana path must not use ethers/multicall (%d multicall batches)" % rq["batches"]
     assert rq["tokensUrl"].endswith("/networks/solana/tokens/multi/" + ",".join(m for _, m, _ in ent)), "[stocks sol requests] tokens/multi URL: %s" % rq["tokensUrl"]
@@ -6180,7 +6247,7 @@ async def check_stocks_sol(p, errors):
                and r["body"]["params"][0]["to"].lower() == ent[r["body"]["id"]][2].lower() for r in got), \
         "[stocks sol requests] eth_call bodies: %s" % [r["body"] for r in got]
     await pg.context.close()
-    print("[stocks sol requests] exactly one tokens/multi (20 mints, STK_SOL order, path < 1200 chars), one pools/multi (top pools), nine single eth_call requests (one per entry that has a feed, exact bodies, no batch array) all to the first Base endpoint; zero /sol/quote; zero multicall batches")
+    print("[stocks sol requests] exactly one tokens/multi (25 mints, STK_SOL order, path < 1200 chars), one pools/multi (top pools), nine single eth_call requests (one per entry that has a feed, exact bodies, no batch array) all to the first Base endpoint; zero /sol/quote; zero multicall batches")
 
     # ---- [stocks sol note gone] ----
     GONE_JS = """() => { const v = document.getElementById('view-stocks');
@@ -6204,7 +6271,7 @@ async def check_stocks_sol(p, errors):
     assert not (set(base_px.values()) & set(sol_px.values())), "fixture prices must differ between the chains"
     pg = await open_sol(sol=False)
     await stk_wait_loaded(pg)
-    assert (await pg.evaluate(STK_ROWS_JS))[-1]["b"] == "TSLAc"
+    assert (await pg.evaluate(STK_ROWS_JS))[-1]["b"] == "PAXG"   # ۵ دسامبر: ردیفِ طلا آخر
     await pg.evaluate("""() => { const S = window.__SNAP = []; let last = '';
         setInterval(() => { const rs = [...document.querySelectorAll('#view-stocks tr[data-sym]')];
           const s = JSON.stringify({n: rs.map(r => r.querySelector('.nm b').textContent), p: rs.map(r => r.querySelector('.cPx .v').textContent),
@@ -6213,7 +6280,7 @@ async def check_stocks_sol(p, errors):
     await pg.click("#srcChip")
     await pg.click('#srcPop [data-chain="solana"]')
     await stk_sol_wait(pg)
-    await pg.wait_for_function("() => document.querySelectorAll('#view-stocks .av img.on').length === 20", timeout=15000)
+    await pg.wait_for_function("() => document.querySelectorAll('#view-stocks .av img.on').length === 25", timeout=15000)
     await stk_sol_rows_check(pg, "[stocks sol switch] on Solana")
     txt = await pg.evaluate("() => [document.getElementById('stkLede').textContent, document.getElementById('stkNote').textContent]")
     assert txt == [STK_SOL_LEDE, STK_SOL_NOTE], "[stocks sol switch] Solana texts after the switch: %s" % txt
@@ -6231,7 +6298,7 @@ async def check_stocks_sol(p, errors):
     snaps = await pg.evaluate("() => window.__SNAP")
     saw_x = False
     for s in snaps:
-        xs = all(n.endswith("x") for n in s["n"]); cs = all(n.endswith("c") for n in s["n"])
+        xs = all(n.endswith("x") or n == "XAUt0" for n in s["n"]); cs = all(n.endswith("c") or n == "PAXG" for n in s["n"])
         assert xs or cs, "[stocks sol switch] mixed symbols in one snapshot: %s" % s
         saw_x = saw_x or xs
         if xs:
@@ -6291,7 +6358,7 @@ async def check_stocks_sol(p, errors):
         focus: document.activeElement && document.activeElement.id, chain: activeChain})""")
     assert st["swap"] and not st["stocks"] and st["chain"] == "solana", "[stocks sol trade] must land on the Solana swap view: %s" % st
     assert st["top"] == "USDC" and st["bot"] == "TSLAx" and st["side"] == "buy", "[stocks sol trade] pay USDC, receive TSLAx: %s" % st
-    assert st["mint"] == ent[-1][1] and st["ref"] == STK_SOL_USDC, "[stocks sol trade] the card's mints: %s" % st
+    assert st["mint"] == next(m_ for a_, m_, _ in ent if a_ == "TSLAx") and st["ref"] == STK_SOL_USDC, "[stocks sol trade] the card's mints: %s" % st
     assert st["amt"] == "" and st["out"] == "" and st["focus"] == "solAmt", "[stocks sol trade] empty amount, 'You pay' focused: %s" % st
     assert await pg.evaluate("() => window.__STKSOL__.quote") == 0, "[stocks sol trade] Trade alone must not request a quote"
     await pg.context.close()
@@ -6346,7 +6413,7 @@ async def check_stocks_sol(p, errors):
         st = await pg.evaluate(ST_JS)
         exp = STK_SOL_EXPECT if sol else [(e[0], e[1]) for e in STK_BASE_EXPECT]
         names = STK_SOL_NAMES if sol else STK_NAMES
-        n = 20 if sol else 13
+        n = 25 if sol else 39
         assert st["bodyRows"] == n and st["total"] == n, "%s: exactly %d rows, got %s" % (tag, n, st["bodyRows"])
         assert [r[0] for r in st["rows"]] == [e[0] for e in exp], "%s: row order %s" % (tag, [r[0] for r in st["rows"]])
         for r in st["rows"]:
@@ -6383,7 +6450,7 @@ async def check_stocks_sol(p, errors):
         st = await lists_check(pg, "[stocks lists] Base again #%d" % (rnd + 1), False)
         assert dict((r[0], r[3]) for r in st["rows"])["GOOGLc"] == "GOOG", "[stocks lists] GOOGLc avatar letters"
     await pg.context.close()
-    print("[stocks lists] #stkTable tbody is empty in the HTML; Base boot builds exactly 13 rows in STK order; Solana exactly 20 in STK_SOL order with no Base symbol left; three round trips never duplicate rows; avatar letters GOOG / STRC / QQQ; 'S&P 500 ETF' and \"McDonald's\" render literally; names are set as text (an HTML-looking name stays text)")
+    print("[stocks lists] #stkTable tbody is empty in the HTML; Base boot builds exactly 39 rows in STK order; Solana exactly 25 in STK_SOL order with no Base symbol left; three round trips never duplicate rows; avatar letters GOOG / STRC / QQQ; 'S&P 500 ETF' and \"McDonald's\" render literally; names are set as text (an HTML-looking name stays text)")
 
     # ---- [stocks no feed] ۱۱ اکتبر — بدون فید: مرجع «—»، فاصله خالی؛ قیمت و تغییر و حجم سر جایشان ----
     FEEDLESS_JS = """() => Object.fromEntries([...document.querySelectorAll('#stkTable tbody tr')].map(r => [r.dataset.sym, {
@@ -6402,16 +6469,16 @@ async def check_stocks_sol(p, errors):
         else:
             assert r["ref"] == e["ref"] and r["gap"] == e["gap"], "[stocks no feed] Base %s keeps its reference: %s" % (sym_, r)
     kinds = await pg.evaluate("() => window.__STK__.kinds")
-    assert len(kinds) == 1 and len(kinds[0]) == 23, "[stocks no feed] one multicall batch of 13 quotes + 10 feeds: %s" % [len(k_) for k_ in kinds]
-    assert sum(1 for k_ in kinds[0] if k_[:2] in ("q:", "m:")) == 13 and sum(1 for k_ in kinds[0] if k_.startswith("f:")) == 10, "[stocks no feed] 13 quotes (12 aerodrome-cl + 1 metaquoter) and 10 feeds: %s" % kinds[0]
-    assert not ({"f:MUc", "f:PLTRc", "f:ANTc"} & set(kinds[0])) and {"q:MUc", "q:PLTRc", "m:ANTc"} <= set(kinds[0]), "[stocks no feed] MUc/PLTRc/ANTc are quoted but never asked for a feed: %s" % kinds[0]
+    assert len(kinds) == 1 and len(kinds[0]) == 49, "[stocks no feed] one multicall batch of 39 quotes + 10 feeds: %s" % [len(k_) for k_ in kinds]
+    assert sum(1 for k_ in kinds[0] if k_[:2] in ("q:", "m:")) == 39 and sum(1 for k_ in kinds[0] if k_.startswith("f:")) == 10, "[stocks no feed] 39 quotes (all through the metaquoter) and 10 feeds: %s" % kinds[0]
+    assert not ({"f:MUc", "f:PLTRc", "f:ANTc"} & set(kinds[0])) and {"m:MUc", "m:PLTRc", "m:ANTc"} <= set(kinds[0]), "[stocks no feed] MUc/PLTRc/ANTc are quoted but never asked for a feed: %s" % kinds[0]
     await pg.context.close()
     pg = await open_sol(badFeeds=[])
     await stk_sol_wait(pg)
     await pg.wait_for_timeout(500)
     fr = await pg.evaluate(FEEDLESS_JS)
     nofeed = [e[0] for e in STK_SOL_EXPECT if e[3] is None]
-    assert len(nofeed) == 11, "[stocks no feed] fixture: eleven Solana entries without a feed"
+    assert len(nofeed) == 16, "[stocks no feed] fixture: sixteen Solana entries without a feed"
     for sym_ in nofeed:
         e = stk_sol_expect(sym_)
         r = fr[sym_]
@@ -6421,7 +6488,7 @@ async def check_stocks_sol(p, errors):
     assert rq["rpc"] == 9 and sorted(r["body"]["params"][0]["to"].lower() for r in rq["rpcReqs"]) == sorted(f_.lower() for _, _, _, f_ in STK_SOL_EXPECT if f_), \
         "[stocks no feed] Solana asks exactly the 9 feeds that exist (%d eth_call)" % rq["rpc"]
     await pg.context.close()
-    print("[stocks no feed] Base ANTc/MUc/PLTRc and Solana ANTx/COINx/CRCLx/GLDx/GMEx/HOODx/MCDx/PLTRx/QQQx/SPYx/STRCx show a dash reference with an empty gap (no error class) while price, change and volume still show; the Base batch is 13 quotes + 10 feeds and never reads a feed for ANTc/MUc/PLTRc; Solana makes exactly 9 eth_call")
+    print("[stocks no feed] Base ANTc/MUc/PLTRc and Solana ANTx/COINx/CRCLx/GLDx/GMEx/HOODx/MCDx/PLTRx/QQQx/SPYx/STRCx show a dash reference with an empty gap (no error class) while price, change and volume still show; the Base batch is 39 quotes + 10 feeds and never reads a feed for ANTc/MUc/PLTRc; Solana makes exactly 9 eth_call")
 
     await b.close()
     assert not errs, "[stocks sol] console/page errors: %s" % errs[:5]
@@ -6437,38 +6504,39 @@ async def check_stocks(p, errors):
     blk = re.search(r"const STK=\[(.*?)\n\];", src_ix, re.S)
     assert blk, "[stocks base list] STK not found in index.html"
     got_b = [(a_, n_, None if f_ == "null" else f_.strip('"'), p_) for a_, n_, f_, p_ in
-             re.findall(r'\{sym:"(\w+)",name:"([^"]*)",feed:(null|"0x[0-9a-fA-F]{40}"),pool:"(0x[0-9a-f]{40})"(?:,dex:"aerodrome-cl-3")?\}', blk.group(1))]
+             re.findall(r'\{sym:"([\w.]+)",name:"([^"]*)",feed:(null|"0x[0-9a-fA-F]{40}"),pool:"(0x[0-9a-f]{40})",dex:"aerodrome-cl-3"(?:,dec:18,kind:"gold")?\}', blk.group(1))]
     assert got_b == [(a_, n_, f_, p_) for a_, n_, _t, p_, f_ in STK_BASE_EXPECT], "[stocks base list] STK differs from the verified list: %s" % (got_b,)
-    assert len(got_b) == 13 and [e[0] for e in got_b] == sorted(e[0] for e in got_b), "[stocks base list] 13 entries, alphabetical"
+    assert len(got_b) == 39 and [e[0] for e in got_b[:-1]] == sorted(e[0] for e in got_b[:-1]) and got_b[-1][0] == "PAXG", "[stocks base list] 39 entries, the 38 stocks alphabetical, the PAXG gold row last"
     bt_block = re.search(r"const BASE_TOKENS=\[(.*?)\n\];", src_ix, re.S).group(1)
     for sym_, _n, tok_, _p, _f in STK_BASE_EXPECT:
         m_ = re.search(r'\{symbol:"%s",name:"[^"]*",address:"(0x[0-9a-fA-F]{40})",decimals:(\d+)\}' % sym_, bt_block)
-        assert m_ and m_.group(1) == tok_ and m_.group(2) == "8", "[stocks base list] BASE_TOKENS entry for %s must be %s with 8 decimals: %s" % (sym_, tok_, m_ and m_.groups())
+        assert m_ and m_.group(1) == tok_ and m_.group(2) == str(STK_DEC.get(sym_, 8)), "[stocks base list] BASE_TOKENS entry for %s must be %s with %d decimals: %s" % (sym_, tok_, STK_DEC.get(sym_, 8), m_ and m_.groups())
     for sym_, name_, addr_ in (("MUc", "Micron Technology Inc.", "0xb200000000000000000000Fd2f87532B90095211"),
                                ("PLTRc", "Palantir Technologies Inc.", "0xb2000000000000000000007d16372840dF4dAbbe")):
         assert '{symbol:"%s",name:"%s",address:"%s",decimals:8}' % (sym_, name_, addr_) in bt_block, "[stocks base list] %s missing from BASE_TOKENS" % sym_
     solblk = re.search(r"const STK_SOL=\[(.*?)\n\];", src_ix, re.S).group(1)
     assert "SNDKx" not in solblk and "Xswbpc8UqU6e1j9QZEWCjBMjyvz4twqD7PCy6j2e7jj" not in src_ix, "[stocks base list] SNDKx must be gone from STK_SOL"
-    print("[stocks base list] STK holds exactly the 13 verified (symbol, name, feed-or-null, pool) entries in order; MUc and PLTRc are in BASE_TOKENS with exactly the verified addresses and 8 decimals; no SNDKx on Solana")
+    print("[stocks base list] STK holds exactly the 39 verified (symbol, name, feed-or-null, pool) entries in order; MUc and PLTRc are in BASE_TOKENS with exactly the verified addresses and 8 decimals; no SNDKx on Solana")
 
 
     # ---- [stocks base antc] ۱۹ نوامبر — ANTc از کارخانه‌ی سومِ Slipstream: قیمت از metaquoter (آدرسِ استخر)، نه کوتر aerodrome-cl ----
     pg = await stk_open(b, 1280, 800, "light", errs)
     await stk_wait_loaded(pg)
     rows_a = {r["sym"]: r for r in await pg.evaluate(STK_ROWS_JS)}
-    assert len(rows_a) == 13 and list(rows_a)[1:3] == ["AMZNc", "ANTc"], "[stocks base antc] 13 rows with ANTc right after AMZNc: %s" % list(rows_a)
+    assert len(rows_a) == 39 and "ANTc" in rows_a and list(rows_a).index("ANTc") == list(rows_a).index("AMZNc") + 1, "[stocks base antc] 39 rows with ANTc right after AMZNc: %s" % list(rows_a)
     ra = rows_a["ANTc"]
     assert ra["name"] == "Anthropic" and ra["b"] == "ANTc" and ra["av"] == "ANT", "[stocks base antc] ANTc name cell: %s" % ra
     assert ra["px"] == "$96.70" and ra["px"] == stk_expect("ANTc")["price"], "[stocks base antc] 100 USDC -> 1.03413114 ANTc must price at $96.70: %s" % ra
     assert ra["ref"] == "—" and ra["gap"] == "" and ra["trade"] == "Trade", "[stocks base antc] no Chainlink feed -> dash reference and empty gap: %s" % ra
     st_a = await pg.evaluate("() => ({kinds: window.__STK__.kinds, meta: window.__STK__.metaArgs || []})")
     ka = st_a["kinds"]
-    assert len(ka) == 1 and ka[0].count("m:ANTc") == 1 and "q:ANTc" not in ka[0] and sum(1 for k_ in ka[0] if k_.startswith("q:")) == 12, \
+    assert len(ka) == 1 and ka[0].count("m:ANTc") == 1 and "q:ANTc" not in ka[0] and sum(1 for k_ in ka[0] if k_.startswith("q:")) == 0 and sum(1 for k_ in ka[0] if k_.startswith("m:")) == 39, \
         "[stocks base antc] ANTc is quoted once through the metaquoter and never through the aerodrome-cl quoter: %s" % ka
-    assert st_a["meta"] == [["0x599c4225fe90214795a0be228d20d7680f8ced15", "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "100000000", "0"]], \
+    assert len(st_a["meta"]) == 39 and ["0x599c4225fe90214795a0be228d20d7680f8ced15", "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "100000000", "0"] in st_a["meta"] \
+        and all(m_[1] == "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" and m_[2:] == ["100000000", "0"] for m_ in st_a["meta"]), \
         "[stocks base antc] the metaquoter call is (pool, USDC, 100 USDC, 0): %s" % st_a["meta"]
     await pg.context.close()
-    print("[stocks base antc] the Base stocks view shows 13 rows incl. ANTc right after AMZNc; its price $96.70 comes from one metaquoter call quoteExactInputSingleV3(pool 0x599c...ed15, USDC, 100 USDC, 0) (fixture 103413114), never from the aerodrome-cl quoter; reference is a dash with an empty gap")
+    print("[stocks base antc] the Base stocks view shows 39 rows incl. ANTc right after AMZNc; its price $96.70 comes from one metaquoter call quoteExactInputSingleV3(pool 0x599c...ed15, USDC, 100 USDC, 0) (fixture 103413114), never from the aerodrome-cl quoter; reference is a dash with an empty gap")
 
     # ---- [stocks nav] ----
     NAV_JS = """() => { const nav = document.getElementById('nav'); const items = [...nav.children];
@@ -6529,7 +6597,7 @@ async def check_stocks(p, errors):
             assert r["ref"] == e["ref"] and r["gap"] == e["gap"], "%s: %s reference/gap %r %r != %r %r" % (ctxn, r["sym"], r["ref"], r["gap"], e["ref"], e["gap"])
             assert r["vol"] == e["vol"], "%s: %s volume %r != %r" % (ctxn, r["sym"], r["vol"], e["vol"])
             assert r["trade"] == "Trade", "%s: the last cell must be a Trade button" % ctxn
-        t = rows[-1]
+        t = next(r_ for r_ in rows if r_["sym"] == "TSLAc")
         assert (t["px"], t["ref"], t["gap"], t["vol"], t["chg"], t["chgCls"]) == (
             "$377.04", "$375.73", "+0.35% pool gap", "$3.5M", "▼ 1.42%", "dn"), "%s: TSLAc row %s" % (ctxn, t)
         for r in rows:
@@ -6552,7 +6620,7 @@ async def check_stocks(p, errors):
         note = await pg.inner_text("#view-stocks .note")
         assert note == "Prices are live quotes from the deepest Aerodrome pool for $100. Issuer terms: not offered to US persons. Not investment advice.", "%s: note text %r" % (ctxn, note)
         await pg.context.close()
-    print("[stocks view] /app#stocks on first load (1280x800 and 390x844, light and dark): boot view shown from the first paint; 13 rows in the fixed order; TSLAc $377.04 / ref $375.73 / +0.35% pool gap / $3.5M / ▼ 1.42% (dn); every row matches an independent calculation; Reference and Volume columns hidden at 390; colours follow --pos/--neg/--on-acc")
+    print("[stocks view] /app#stocks on first load (1280x800 and 390x844, light and dark): boot view shown from the first paint; 39 rows in the fixed order; TSLAc $377.04 / ref $375.73 / +0.35% pool gap / $3.5M / ▼ 1.42% (dn); every row matches an independent calculation; Reference and Volume columns hidden at 390; colours follow --pos/--neg/--on-acc")
 
     # ---- [stocks pill] وضعیتِ بازار با ساعتِ جعلی: نیویورک در ۷ اکتبر UTC-4 است ----
     import datetime as _dt
@@ -6586,11 +6654,11 @@ async def check_stocks(p, errors):
             e = await pg.evaluate(EDGE_JS)
             for k in ("ttl", "lede", "tk"):
                 assert abs(e[k] - 20) <= 0.5, "%s: .%s starts %.2fpx from the card's left edge, not 20: %s" % (ctxn, k, e[k], e)
-            assert len(e["trades"]) == 13 and all(abs(x - 20) <= 0.5 for x in e["trades"]), \
+            assert len(e["trades"]) == 39 and all(abs(x - 20) <= 0.5 for x in e["trades"]), \
                 "%s: every Trade button must end 20px from the card's right edge: %s" % (ctxn, e["trades"])
             assert e["sw"] <= e["iw"], "%s: the page scrolls horizontally: %s" % (ctxn, e)
             await pg.context.close()
-    print("[stocks edges] 1280 and 390, light and dark: title, lede and first column start 20px from the card's left edge; all 13 Trade buttons end 20px from its right edge; no horizontal page scroll")
+    print("[stocks edges] 1280 and 390, light and dark: title, lede and first column start 20px from the card's left edge; all 39 Trade buttons end 20px from its right edge; no horizontal page scroll")
 
     # ---- [stocks fail] ----
     pg = await stk_open(b, 1280, 800, "light", errs, cfg=stk_cfg(failQuote=["NVDAc"], failGt=True))
@@ -6616,7 +6684,7 @@ async def check_stocks(p, errors):
     pg = await stk_open(b, 1280, 800, "light", errs, cfg=stk_cfg(failAll=True, failGt=True))
     await pg.wait_for_function("() => document.getElementById('stkMktTxt').textContent.includes('unavailable')", timeout=30000)
     rows = await pg.evaluate(STK_ROWS_JS)
-    assert len(rows) == 13 and all(r["px"] == "—" and r["ref"] == "—" and r["gap"] == "" and r["vol"] == "—" for r in rows), "[stocks fail] total failure rows: %s" % rows
+    assert len(rows) == 39 and all(r["px"] == "—" and r["ref"] == "—" and r["gap"] == "" and r["vol"] == "—" for r in rows), "[stocks fail] total failure rows: %s" % rows
     assert await pg.inner_text("#stkMktTxt") == "Prices unavailable — retrying", "[stocks fail] total failure pill"
     txt = await pg.inner_text("#view-stocks")
     assert "NaN" not in txt and "$0.00" not in txt, "[stocks fail] junk after total failure: %s" % txt[:300]
@@ -6628,7 +6696,7 @@ async def check_stocks(p, errors):
     assert await pg.evaluate("() => document.querySelector('#view-stocks tr[data-sym=\"TSLAc\"] .cPx .v').textContent") == "$377.04", "[stocks fail] the table must recover"
     assert (await pg.inner_text("#stkMktTxt")).startswith("US market "), "[stocks fail] pill after recovery"
     await pg.context.close()
-    print("[stocks fail] one failed quote and a failed pools/multi: that row shows a dash (no NaN, no $0.00) while its Chainlink reference and the other 12 rows stay; volume and change show dashes; total failure keeps 13 dash rows with 'Prices unavailable — retrying' and recovers on the next open")
+    print("[stocks fail] one failed quote and a failed pools/multi: that row shows a dash (no NaN, no $0.00) while its Chainlink reference and the other 38 rows stay; volume and change show dashes; total failure keeps 39 dash rows with 'Prices unavailable — retrying' and recovers on the next open")
 
     # ---- [stocks trade] ----
     pg = await stk_open(b, 1280, 800, "light", errs, init_extra=stk_sol_init(sol=False))
@@ -6669,8 +6737,8 @@ async def check_stocks(p, errors):
     await stk_wait_loaded(pg)
     n0 = await pg.evaluate("() => window.__STK__.batches")
     g0 = await pg.evaluate("() => window.__STK__.gt")
-    assert [len(k_) for k_ in await pg.evaluate("() => window.__STK__.kinds")] == [23], "[stocks timer] the single batch holds 13 quotes + 10 feed reads"
-    assert n0 == 1 and g0 == 1, "[stocks timer] opening the view must send exactly one 23-call batch and one pools/multi request: %s/%s" % (n0, g0)
+    assert [len(k_) for k_ in await pg.evaluate("() => window.__STK__.kinds")] == [49], "[stocks timer] the single batch holds 39 quotes + 10 feed reads"
+    assert n0 == 1 and g0 == 2, "[stocks timer] opening the view must send exactly one 49-call batch and two pools/multi chunk requests (39 pools, <= 25 each): %s/%s" % (n0, g0)
     await pg.clock.run_for(61000)
     await pg.wait_for_timeout(400)
     n1 = await pg.evaluate("() => window.__STK__.batches")
@@ -6751,7 +6819,7 @@ async def check_stocks(p, errors):
     # استابِ هارنس window.fetch را بعداً بازنویسی می‌کند (متای ساختگی با image_url از نوعِ data:)؛ پس هر انتسابِ بعدی هم پیچیده می‌شود.
     LOGO_INIT = """(() => { window.__LOGO__ = {multi: 0};
       const wrap = f0 => async function (url, opts) { const u = String(url);
-        if (u.includes('/tokens/multi/') && u.toLowerCase().includes('0xb2000000')) { window.__LOGO__.multi++;
+        if (u.includes('/tokens/multi/') && (u.toLowerCase().includes('0xb2000000') || u.toLowerCase().includes('0xe904aea5'))) { window.__LOGO__.multi++;
           const addrs = u.split('/tokens/multi/')[1].split('?')[0].split(',');
           const data = addrs.map(a => ({id: 'base_' + a.toLowerCase(), type: 'token', attributes: {address: a.toLowerCase(), symbol: 'X', name: 'X', decimals: 8,
             image_url: 'https://coin-images.coingecko.com/coins/images/1/large/' + a.toLowerCase() + '.png'}}));
@@ -6766,7 +6834,7 @@ async def check_stocks(p, errors):
     await pg.reload()
     await stk_wait_loaded(pg)
     try:
-        await pg.wait_for_function("() => document.querySelectorAll('#view-stocks .av img.on').length === 13", timeout=15000)
+        await pg.wait_for_function("() => document.querySelectorAll('#view-stocks .av img.on').length === 39", timeout=15000)
     except Exception:
         dbg = await pg.evaluate("async () => ({fsrc: String(window.fetch).slice(0,80), mc: JSON.stringify(metaCache['0xb2000000000000000000001e800a7f5189430cd0']||null).slice(0,120), ls: (()=>{try{return (localStorage.getItem('zaexa.logo.v1')||'').slice(0,200)}catch(e){return 'ERR'}})(), tl: await tokenLogo(BASE_TOKENS.find(x => x.symbol === 'TSLAc')).catch(e => 'ERR ' + e), done: typeof stkLogosDone !== 'undefined' ? stkLogosDone : 'undef', chain: activeChain, view: view, multi: window.__LOGO__ && window.__LOGO__.multi, imgs: document.querySelectorAll('#view-stocks .av img').length, on: document.querySelectorAll('#view-stocks .av img.on').length, srcs: [...document.querySelectorAll('#view-stocks .av img')].slice(0,2).map(i => i.src)})")
         raise AssertionError("[stocks logos] logos did not load: %s" % dbg)
@@ -6776,11 +6844,11 @@ async def check_stocks(p, errors):
         assert r["src"] and r["src"].endswith(".png") and "coin-images.coingecko.com" in r["src"], "[stocks logos] %s must show its own image_url: %s" % (r["sym"], r)
         assert r["letters"] and not r["fb"] and not r["bg"], "[stocks logos] %s keeps the card's own gradient letters underneath (no seeded fallback restyle): %s" % (r["sym"], r)
     srcs = [r["src"] for r in lg]
-    assert len(set(srcs)) == 13, "[stocks logos] thirteen different logos, one per stock: %s" % srcs
+    assert len(set(srcs)) == 39, "[stocks logos] 39 different logos, one per row: %s" % srcs
     multi = await pg.evaluate("() => window.__LOGO__.multi")
     assert multi >= 1 and multi <= 2, "[stocks logos] logos come in a batched tokens/multi request (not one per stock): %s" % multi
     await pg.context.close()
-    print("[stocks logos] each of the 13 rows shows its own token logo from the batched tokens/multi image_url over the card's gradient letters (" + str(multi) + " request)")
+    print("[stocks logos] each of the 39 rows shows its own token logo from the batched tokens/multi image_url over the card's gradient letters (" + str(multi) + " request)")
 
     await b.close()
     assert not errs, "[stocks] console/page errors: %s" % errs[:5]
@@ -10165,11 +10233,11 @@ async def check_flow_established(p, errors):
         # سوییچِ sell-route را خاموش می‌کنیم تا «مقدارِ ذخیره‌شده دست‌نخورده می‌ماند» سنجیده شود
         await pg.click(".fbTog")
         await fb_wait_rows(pg, 6)
-        exp = await pg.evaluate("""() => { const stk = new Set(STK.map(s => s.sym));
+        exp = await pg.evaluate("""() => { const stk = new Set(STK.filter(s => s.kind !== 'gold').map(s => s.sym));   // ۵ دسامبر: ردیف طلا (PAXG) سهم نیست
             return {bad: BASE_TOKENS.filter(t => t.native || t.stable || stk.has(t.symbol) || ['EURC', 'USDe'].includes(t.symbol)).map(t => t.address.toLowerCase()),
                     ok: BASE_TOKENS.filter(t => !t.native && !t.stable && !stk.has(t.symbol) && !['EURC', 'USDe'].includes(t.symbol)).map(t => t.address.toLowerCase()),
-                    weth: WETH_ADDR.toLowerCase(), stables: BASE_TOKENS.filter(t => t.stable).length, stocks: STK.length}; }""")
-        assert exp["stables"] >= 3 and exp["stocks"] == 13 and len(exp["ok"]) > 10, "[flow established] the page's lists look different from what the probe expects: %s" % exp
+                    weth: WETH_ADDR.toLowerCase(), stables: BASE_TOKENS.filter(t => t.stable).length, stocks: stk.size}; }""")
+        assert exp["stables"] >= 3 and exp["stocks"] == 38 and len(exp["ok"]) > 10, "[flow established] the page's lists look different from what the probe expects: %s" % exp
 
         # ---- Established: صفر pairs.json، tokens/multi ≤۳۰ آدرس، بدونِ استیبل/سهام ----
         log = {"tokens": [], "pools": []}
@@ -10479,6 +10547,7 @@ async def main():
         await check_api_page(p, errors)
         await check_report_picker(p, errors)
         await check_stocks(p, errors)
+        await check_stocks_expand(p, errors)
         await check_slip3(p, errors)
         await check_stocks_sol(p, errors)
         await check_wallet_watch(p, errors)
@@ -13280,7 +13349,8 @@ async def main():
         }""")
         print("[gt budget] %s tokens -> %s metadata calls; 4 identical urls -> %s call"
               % (budget["tokens"], budget["metaCalls"], budget["dupCalls"]))
-        assert budget["metaCalls"] <= 2, \
+        # ۵ دسامبر: دسته‌های ۲۵تایی (۶۶ توکن → ۳ درخواست؛ قبلاً ۴۱ توکن → ۲)
+        assert budget["metaCalls"] <= -(-budget["tokens"] // 25), \
             ("%s tokens caused %s metadata requests — they must batch, not queue one by one"
              % (budget["tokens"], budget["metaCalls"]))
         assert budget["dupCalls"] == 1, \
@@ -22798,6 +22868,98 @@ async def check_markets_pages_parity(p, errors):
         srv.shutdown()
 
 
+async def check_stocks_expand(p, errors):
+    """۵ دسامبر — فهرست‌های بزرگ‌تر (Base ۳۹ با PAXG، Solana ۲۵ با XAUt0، Robinhood ۶۶) و ردیف‌های طلا:
+    [stocks lists] / [stocks base chunks] / [stocks dec] / [stocks gold not stock]. هر کدام با یک شکستنِ عمدی آزموده شده است."""
+    b = await p.chromium.launch()
+    errs = []
+    PAXG_ADDR = "0xe904aea5e1b110c9174728fa2effc8aed19e98ef"
+    XAU_MINT = next(m_ for a_, _n, m_, _f in STK_SOL_EXPECT if a_ == "XAUt0")
+
+    # ---- [stocks lists] ----
+    pg = await stk_open(b, 1280, 800, "light", errs)
+    await stk_wait_loaded(pg)
+    L = await pg.evaluate("""() => ({
+        base: STK.map(s => ({sym: s.sym, dex: s.dex, pool: s.pool, tok: (BASE_TOKENS.find(t => t.symbol === s.sym) || {}).address || null})),
+        sol: STK_SOL.map(s => ({sym: s.sym, mint: s.mint})), rh: STK_RH.map(s => ({sym: s.sym, address: s.address.toLowerCase()})),
+        bt: BASE_TOKENS.map(t => t.address.toLowerCase())})""")
+    assert len(L["base"]) == 39 and sum(1 for r in L["base"] if r["sym"] != "PAXG") == 38, "[stocks lists] Base STK must hold 38 stocks + PAXG: %d" % len(L["base"])
+    assert all(r["dex"] == "aerodrome-cl-3" for r in L["base"]), "[stocks lists] every Base STK row uses dex aerodrome-cl-3: %s" % [r["sym"] for r in L["base"] if r["dex"] != "aerodrome-cl-3"]
+    assert all(r["tok"] for r in L["base"]), "[stocks lists] every STK row needs a BASE_TOKENS entry with the same symbol: %s" % [r["sym"] for r in L["base"] if not r["tok"]]
+    assert len(L["sol"]) == 25 and len(L["rh"]) == 66, "[stocks lists] STK_SOL 25 and STK_RH 66 rows: %d / %d" % (len(L["sol"]), len(L["rh"]))
+    for nm, rows, key in (("STK", L["base"], "sym"), ("STK pool", L["base"], "pool"), ("STK_SOL sym", L["sol"], "sym"), ("STK_SOL mint", L["sol"], "mint"),
+                          ("STK_RH sym", L["rh"], "sym"), ("STK_RH address", L["rh"], "address")):
+        vals = [r[key] for r in rows]
+        assert len(set(vals)) == len(vals), "[stocks lists] duplicate in %s: %s" % (nm, [v for v in vals if vals.count(v) > 1])
+    bt = set(L["bt"])
+    miss = [e[0] for e in STK_BASE_EXPECT if e[2].lower() not in bt]
+    assert not miss, "[stocks lists] every base.json address must be in BASE_TOKENS: %s" % miss
+    assert [r["tok"].lower() for r in L["base"]] == [e[2].lower() for e in STK_BASE_EXPECT], "[stocks lists] STK rows resolve to the measured token addresses"
+    await pg.context.close()
+    print("[stocks lists] Base STK = 38 stocks + PAXG (39), all dex aerodrome-cl-3, each with a BASE_TOKENS entry of the same symbol at the measured address; STK_SOL 25; STK_RH 66; no duplicate symbol, pool, mint or address in any list")
+
+    # ---- [stocks base chunks] ----
+    pg = await stk_open(b, 1280, 800, "light", errs)
+    await stk_wait_loaded(pg)
+    urls = await pg.evaluate("() => window.__STK__.gtUrls")
+    ids = [u.split("/pools/multi/")[1].split("?")[0].split(",") for u in urls]
+    assert len(urls) >= 2 and all(len(c) <= 25 for c in ids) and sum(len(c) for c in ids) == 39, "[stocks base chunks] 39 pools split into chunks of at most 25: %s" % [len(c) for c in ids]
+    assert all(len(urlparse(u).path) <= 1199 for u in urls), "[stocks base chunks] every pools/multi path must stay <= 1199 chars: %s" % [len(urlparse(u).path) for u in urls]
+    assert [x for c in ids for x in c] == [e[3] for e in STK_BASE_EXPECT], "[stocks base chunks] chunks cover the STK pools in order"
+    await pg.context.close()
+    bad_pool = ids[0][0]
+    pg = await stk_open(b, 1280, 800, "light", errs, cfg=stk_cfg(failGtPool=[bad_pool]))
+    await stk_wait_loaded(pg, vol=False)
+    await pg.wait_for_function("() => [...document.querySelectorAll('#view-stocks .colVol')].some(e => e.textContent !== '—')", timeout=20000)
+    await pg.wait_for_timeout(500)
+    rows = await pg.evaluate(STK_ROWS_JS)
+    first = set(STK_ORDER[:len(ids[0])])
+    for r in rows:
+        if r["sym"] in first:
+            assert r["vol"] == "—", "[stocks base chunks] the failed chunk's %s volume must be a dash, never zero: %s" % (r["sym"], r)
+        else:
+            assert r["vol"] == stk_expect(r["sym"])["vol"], "[stocks base chunks] the other chunks keep their volume: %s" % r
+        assert r["px"] == stk_expect(r["sym"])["price"], "[stocks base chunks] prices come from the chain, not GT: %s" % r
+    txt = await pg.inner_text("#view-stocks")
+    assert "NaN" not in txt and "$0.00" not in txt and "undefined" not in txt, "[stocks base chunks] junk text: %s" % txt[:200]
+    await pg.context.close()
+    print("[stocks base chunks] the 39 Base pools go to GeckoTerminal in %d pools/multi requests of at most 25 ids and path <= 1199 chars; when one chunk fails only its %d rows show a dash volume while the other rows keep numbers (never zero) and prices still come from the chain" % (len(urls), len(first)))
+
+    # ---- [stocks dec] ----
+    pg = await stk_open(b, 1280, 800, "light", errs)
+    await stk_wait_loaded(pg)
+    rows = {r["sym"]: r for r in await pg.evaluate(STK_ROWS_JS)}
+    pax = rows["PAXG"]
+    meta = await pg.evaluate("() => window.__STK__.metaArgs || []")
+    assert ["0x108c5c97155d35847c61683f1a254d9c0470a591", "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "100000000", "0"] in meta, "[stocks dec] PAXG is quoted through the metaquoter on its own pool: %s" % meta[:2]
+    assert pax["px"] == "$4,000.00" and pax["ref"] == "—" and pax["b"] == "PAXG" and pax["name"] == "Paxos Gold", "[stocks dec] 100 USDC -> 0.025 PAXG (25000000000000000 raw, 18 decimals) must show $4,000.00: %s" % pax
+    assert rows["TSLAc"]["px"] == "$377.04" and rows["ANTc"]["px"] == "$96.70", "[stocks dec] 8-decimal stock rows are unchanged: %s %s" % (rows["TSLAc"]["px"], rows["ANTc"]["px"])
+    assert pax["av"] == "PAXG", "[stocks dec] gold avatar keeps all four letters: %s" % pax["av"]
+    await pg.context.close()
+    print("[stocks dec] the PAXG quote 25000000000000000 (18 decimals) for 100 USDC shows $4,000.00 on the Base stocks view, the avatar reads PAXG, and the 8-decimal rows TSLAc $377.04 / ANTc $96.70 are unchanged")
+
+    # ---- [stocks gold not stock] ----
+    pg = await stk_open(b, 1280, 800, "light", errs)
+    await stk_wait_loaded(pg)
+    g = await pg.evaluate("""([paxg, xau]) => {
+        const tsla = BASE_TOKENS.find(t => t.symbol === 'TSLAc').address, tslax = STK_SOL.find(s => s.sym === 'TSLAx').mint;
+        const inEst = (chain, k, v) => fbEstList(chain).some(e => e[k] === v);
+        SOL_APP_TOKEN_LIST.push({mint: xau, symbol: 'XAUt0', logo: ''}); SOL_APP_TOKEN_LIST.push({mint: tslax, symbol: 'TSLAx', logo: ''});
+        const est = {solXau: inEst('solana', 'addr', xau), solTsla: inEst('solana', 'addr', tslax)};
+        SOL_APP_TOKEN_LIST.pop(); SOL_APP_TOKEN_LIST.pop();
+        return {paxg: isStockRep({address: paxg}), xau: isStockRep({solana: true, mint: xau}), tsla: isStockRep({address: tsla}), tslax: isStockRep({solana: true, mint: tslax}),
+                estPaxg: inEst('base', 'symbol', 'PAXG'), estTsla: inEst('base', 'symbol', 'TSLAc'), est: est,
+                solAv: (() => { activeChain = 'solana'; stkChainPaint(); const a = document.querySelector('#stkTable tr[data-sym="XAUt0"] .av').textContent; activeChain = 'base'; return a; })()}; }""", [PAXG_ADDR, XAU_MINT])
+    assert g["paxg"] is False and g["xau"] is False, "[stocks gold not stock] PAXG (Base) and XAUt0 (Solana) are not stock tokens: %s" % g
+    assert g["tsla"] is True and g["tslax"] is True, "[stocks gold not stock] TSLAc and TSLAx stay stock tokens: %s" % g
+    assert g["estPaxg"] is True and g["estTsla"] is False and g["est"]["solXau"] is True and g["est"]["solTsla"] is False, "[stocks gold not stock] the Established list excludes stocks only, not the gold rows: %s" % g
+    assert g["solAv"] == "XAUt", "[stocks gold not stock] XAUt0 avatar letters: %r" % g["solAv"]
+    await pg.context.close()
+    print("[stocks gold not stock] isStockRep is false for PAXG (Base) and XAUt0 (Solana) and true for TSLAc and TSLAx; the Established list drops stocks but keeps PAXG and XAUt0; the gold avatars keep four letters")
+    await b.close()
+    assert not errs, "[stocks expand] console/page errors: %s" % errs[:5]
+
+
 async def check_stocks_star(p, errors):
     """[stocks star] ۲۵ اکتبر: ستونِ اولِ جدولِ US stocks (Base و Solana) یک ستاره‌ی دیده‌بانی است، ۲۰px از لبه‌ی چپ؛ آدرسِ Base از BASE_TOKENS
     (حروف کوچک) و mintِ Solana دقیقاً همان؛ کلیک ردیف/Trade را فعال نمی‌کند، aria-pressed دارد و با رویدادِ storage هم‌گام می‌شود."""
@@ -22811,12 +22973,12 @@ async def check_stocks_star(p, errors):
                 pg = await stk_open(b, 1440, 900, "light", errs)
                 await stk_wait_loaded(pg)
                 await we_connect(pg, WE_OWNER)
-                sym, n = "TSLAc", 13
+                sym, n = "TSLAc", 39
             else:
                 pg = await stk_open(b, 1280, 800, "light", errs, init_extra=stk_sol_init(sol=True))
                 await stk_sol_wait(pg)
                 await we_connect(pg, WE_OWNER)
-                sym, n = "AAPLx", 20
+                sym, n = "AAPLx", 25
             g = await pg.evaluate("""(sym) => { const c = document.querySelector('#view-stocks .card').getBoundingClientRect(), rows = [...document.querySelectorAll('#view-stocks tr[data-sym]')];
                 const b = document.querySelector('#view-stocks tr[data-sym="' + sym + '"] td:first-child .stkStar'), tk = document.querySelector('#view-stocks tr[data-sym="' + sym + '"] .tk');
                 const r = b && b.getBoundingClientRect();
@@ -23210,11 +23372,13 @@ async def check_base_picker_onchain_sort(p, errors):
             await pg.unroute_all(behavior="wait")
             await pg.context.close()
         # ۱۹ نوامبر: تنها تفاوتِ مجازِ نسبت به aa8c727 ردیفِ تازه‌ی ANTc است (توکنِ جدید در فهرست)؛ بدونِ آن ترتیب باید بایت‌به‌بایت همان بماند.
-        antc_addr = "0xb20000000000000000000016e38fd364d271ba28"
+        # ۵ دسامبر: ۲۵ سهمِ تازه و PAXG هم به فهرست آمدند؛ همه‌ی ردیف‌های STK_BASE_EXPECT که در aa8c727 نبودند تنها تفاوتِ مجازند.
+        new_addrs = {e[2].lower() for e in STK_BASE_EXPECT} - set(json.loads(orders[0]))
         cur_order = json.loads(orders[1])
-        assert cur_order.count(antc_addr) == 1 and antc_addr not in json.loads(orders[0]), "[base picker onchain sort] ANTc is the one new picker row since aa8c727"
-        assert json.loads(orders[0]) == [a for a in cur_order if a != antc_addr], "[base picker onchain sort] GT-cached ordering must be byte-identical to aa8c727 (apart from the new ANTc row)"
-        print("[base picker onchain sort] PASS — GT cached: byte-identical ordering to aa8c727 (plus the new ANTc row) and zero quote batches; public and Worker fallback paths pass")
+        assert "0xb20000000000000000000016e38fd364d271ba28" in new_addrs and len(new_addrs) == 27, "[base picker onchain sort] the new picker rows since aa8c727: ANTc + 25 stocks + PAXG: %d" % len(new_addrs)
+        assert all(cur_order.count(a_) == 1 for a_ in new_addrs), "[base picker onchain sort] every new row appears exactly once"
+        assert json.loads(orders[0]) == [a for a in cur_order if a not in new_addrs], "[base picker onchain sort] GT-cached ordering must be byte-identical to aa8c727 (apart from the new stock rows and PAXG)"
+        print("[base picker onchain sort] PASS — GT cached: byte-identical ordering to aa8c727 (plus the new stock rows and PAXG) and zero quote batches; public and Worker fallback paths pass")
     finally:
         await b.close()
         srv.shutdown()
@@ -25662,48 +25826,72 @@ async def check_rh_na_menu(p, errors):
 
 RH_STK_NODATA = "—"
 RH_STK_EXPECT = [
-    ("NVDA", "NVIDIA", "0xd0601CE157Db5bdC3162BbaC2a2C8aF5320D9EEC"),
     ("SPY", "SPDR S&P 500 ETF Trust", "0x117cc2133c37B721F49dE2A7a74833232B3B4C0C"),
+    ("NVDA", "NVIDIA", "0xd0601CE157Db5bdC3162BbaC2a2C8aF5320D9EEC"),
     ("SPCX", "Space Exploration Technologies Corp.", "0x4a0E65A3EcceC6dBe60AE065F2e7bb85Fae35eEa"),
     ("QQQ", "Invesco QQQ", "0xD5f3879160bc7c32ebb4dC785F8a4F505888de68"),
-    ("ANT", "Anthropic, PBC", "0xbbB6c29bCc3a1028A2B54310DF73F4F7A3bcB373"),
-    ("META", "Meta Platforms", "0xc0D6457C16Cc70d6790Dd43521C899C87ce02f35"),
     ("GLD", "SPDR Gold Trust", "0xC9a981FEE1F9DEc688bb123ccDeCc63D0deBFC4e"),
+    ("META", "Meta Platforms", "0xc0D6457C16Cc70d6790Dd43521C899C87ce02f35"),
     ("GOOGL", "Alphabet Class A", "0x2e0847E8910a9732eB3fb1bb4b70a580ADAD4FE3"),
-    ("TSLA", "Tesla", "0x322F0929c4625eD5bAd873c95208D54E1c003b2d"),
-    ("GME", "GameStop", "0x1b0E319c6A659F002271B69dB8A7df2F911c153E"),
     ("USO", "United States Oil Fund", "0xa30FA36Db767ad9eD3f7a60fC79526fB4d56D344"),
+    ("GME", "GameStop", "0x1b0E319c6A659F002271B69dB8A7df2F911c153E"),
+    ("TSLA", "Tesla", "0x322F0929c4625eD5bAd873c95208D54E1c003b2d"),
+    ("MU", "Micron Technology", "0xfF080c8ce2E5feadaCa0Da81314Ae59D232d4afD"),
     ("MSTR", "Strategy Inc.", "0xec262a75e413fAfD0dF80480274532C79D42da09"),
     ("AAPL", "Apple", "0xaF3D76f1834A1d425780943C99Ea8A608f8a93f9"),
     ("AMC", "AMC Entertainment", "0x05a3d1Cd21d0C88145E82600E62e7E496e0F222B"),
-    ("COIN", "Coinbase", "0x6330D8C3178a418788dF01a47479c0ce7CCF450b"),
     ("AMZN", "Amazon", "0x12f190a9F9d7D37a250758b26824B97CE941bF54"),
-    ("MU", "Micron Technology", "0xfF080c8ce2E5feadaCa0Da81314Ae59D232d4afD"),
+    ("AMD", "AMD", "0x86923f96303D656E4aa86D9d42D1e57ad2023fdC"),
     ("PLTR", "Palantir Technologies", "0x894E1EC2D74FFE5AEF8Dc8A9e84686acCB964F2A"),
+    ("COIN", "Coinbase", "0x6330D8C3178a418788dF01a47479c0ce7CCF450b"),
+    ("DJT", "Trump Media & Technology Group", "0x1D11f0496982706C5e14A514D4E79F2e6BdE4516"),
+    ("RDDT", "Reddit", "0x05b37Fb53A299a1b874A619e1c4C404D52C36F4C"),
     ("MSFT", "Microsoft", "0xe93237C50D904957Cf27E7B1133b510C669c2e74"),
     ("HIMS", "Hims & Hers Health", "0xCceE82fE024c36fA15E1005edE3E9e4787e23D09"),
+    ("ANT", "Anthropic, PBC", "0xbbB6c29bCc3a1028A2B54310DF73F4F7A3bcB373"),
     ("TTWO", "Take-Two Interactive Software", "0x5e81213613b6B86EaB4c6c50d718d34359459786"),
-    ("DJT", "Trump Media & Technology Group", "0x1D11f0496982706C5e14A514D4E79F2e6BdE4516"),
-    ("AMD", "AMD", "0x86923f96303D656E4aa86D9d42D1e57ad2023fdC"),
-    ("INTC", "Intel", "0xc72b96e0E48ecd4DC75E1e45396e26300BC39681"),
-    ("RDDT", "Reddit", "0x05b37Fb53A299a1b874A619e1c4C404D52C36F4C"),
-    ("SGOV", "iShares 0-3 Month Treasury Bond ETF", "0x92FD66527192E3e61d4DDd13322Aa222DE86F9B5"),
-    ("TSM", "Taiwan Semiconductor Manufacturing", "0x58FfE4a942d3885bAa22D7520691F611EF09e7AA"),
     ("CRCL", "Circle Internet Group", "0xdF0992E440dD0be65BD8439b609d6D4366bf1CB5"),
-    ("RBLX", "Roblox", "0xF0C4BF4C582cb3836e98394b1d4e7B7281101bE8"),
+    ("INTC", "Intel", "0xc72b96e0E48ecd4DC75E1e45396e26300BC39681"),
+    ("SGOV", "iShares 0-3 Month Treasury Bond ETF", "0x92FD66527192E3e61d4DDd13322Aa222DE86F9B5"),
     ("SLV", "iShares Silver Trust", "0x411eFb0E7f985935DAec3D4C3ebaEa0d0AD7D89f"),
-    ("MRNA", "Moderna", "0x43B07D15cE533bEc5476d70C22a78a1B2B662155"),
+    ("TSM", "Taiwan Semiconductor Manufacturing", "0x58FfE4a942d3885bAa22D7520691F611EF09e7AA"),
+    ("RBLX", "Roblox", "0xF0C4BF4C582cb3836e98394b1d4e7B7281101bE8"),
+    ("SNDK", "Sandisk Corporation", "0xB90A19fF0Af67f7779afF50A882A9CfF42446400"),
+    ("DELL", "Dell", "0x941ae714ec6d8130c7b75d67160ca08f1e7d11dd"),
     ("LLY", "Eli Lilly", "0x8005d266423c7ea827372c9c864491e5786600ea"),
     ("COST", "Costco", "0x4EA005168D7F09a7A0Ba9D1DEf21a479950E44C2"),
-    ("TTEQ", "T. Rowe Price Technology ETF", "0x80E10255A83B257F5A8674D363F547842aa53b8e"),
+    ("MRNA", "Moderna", "0x43B07D15cE533bEc5476d70C22a78a1B2B662155"),
     ("LULU", "Lululemon", "0x4e62068525Ab11FE768e29dfD00ef909B9803016"),
+    ("SNAP", "Snap", "0xF6589F11Bc40b669e584073F428B05562F568733"),
+    ("BE", "Bloom Energy", "0x822cc93ffd030293e9842c30bbd678f530701867"),
+    ("SKHY", "SK hynix ADS", "0x84CAb63bc87912E71ad199ff14A0bA45de68FeF8"),
     ("AVGO", "Broadcom", "0x156E175DD063a8cE274C50654eF40e0032b3fbcF"),
     ("NFLX", "Netflix", "0xE0444EF8BF4eD74f74FD73686e2ddF4C1c5591E8"),
-    ("SNAP", "Snap", "0xF6589F11Bc40b669e584073F428B05562F568733"),
-    ("SNDK", "Sandisk Corporation", "0xB90A19fF0Af67f7779afF50A882A9CfF42446400"),
     ("IBM", "IBM", "0x980dcf6766FA79f5Cf0c4AAdb3ab477ff15a9619"),
+    ("CRWV", "CoreWeave", "0x5f10a1c971b69e47e059e1dc91901b59b3fb49c3"),
     ("BABA", "Alibaba", "0xad25Ac6C84D497db898fa1E8387bf6Af3532a1c4"),
-    ("SKHY", "SK hynix ADS", "0x84CAb63bc87912E71ad199ff14A0bA45de68FeF8"),
+    ("BMNR", "Bitmine Immersion Technologies", "0x9a7842eded60b0fe1e03eec342c82a397c821ed0"),
+    ("PFE", "Pfizer", "0x7066a64c24e4206cd62e83bf198c1e7eb361f51e"),
+    ("NBIS", "Nebius Group", "0x9d9c6684f596f66a64c030b93a886d51fd4d7931"),
+    ("JNJ", "Johnson & Johnson", "0x03dfbbe0ac4e7bcdafd08ed41a400326b77d8c80"),
+    ("BB", "BlackBerry", "0x48e39e56acdba37b09020c0b734a613c9a2f100a"),
+    ("UPS", "UPS", "0xf23250dac154d05bb671cb0d0ebef3c635c79ce2"),
+    ("FIG", "Figma", "0x41f4267525a8aff329540ef24fd83d9044758b33"),
+    ("WYFI", "WhiteFiber", "0x9e7abd3c9139d14e4c86dce0e455aab7a0c2fb3e"),
+    ("QUBT", "Quantum Computing", "0x59818904ab4ce163b3ce4ffb64f2d6ca02c434b4"),
+    ("F", "Ford Motor", "0x25c288e6d899b9bc30160965ad9644c67e73be0c"),
+    ("NET", "Cloudflare", "0x116f00968269b7bfbad4109ce591d6e74c0601d4"),
+    ("RIVN", "Rivian Automotive", "0xb1bf26c1d20ff267a4f93550d1e0d06ac40a114b"),
+    ("TTEQ", "T. Rowe Price Technology ETF", "0x80E10255A83B257F5A8674D363F547842aa53b8e"),
+    ("USAR", "USA Rare Earth", "0xd917b029c761d264c6a312bbbcda868658ef86a6"),
+    ("BULL", "Webull", "0xcef9027c7d6985b85f0ba431125073529a947a68"),
+    ("LMT", "Lockheed Martin", "0x329fcaceb9ad6f9580dd5f643fed0646900d043c"),
+    ("NU", "Nu Holdings", "0x408c14038a04f7bd235329e26d2bf569ee20e250"),
+    ("PENG", "Penguin Solutions", "0x9b23573b156b52565012f5ce02cdf60afbaa70be"),
+    ("BA", "Boeing", "0x4d21483a44bf67a86b77e3da301411880797d452"),
+    ("GLXY", "Galaxy Digital", "0x2d427692e928fa156ec22acfabafa0447c5805b7"),
+    ("SHOP", "Shopify", "0xf53f66751b1eff985311b693531e3290f600c410"),
+    ("ASML", "ASML Holding", "0x47f93d52cbec7c6d2cfc080e154002370a60daea"),
 ]
 
 
@@ -25799,7 +25987,7 @@ async def rh_stk_open(env, reqs, vw=1280, vh=900, init=None):
 
 async def check_rh_stocks(p, errors):
     """[rh stocks view] / [rh stocks trade] / [rh stocks isolation] — ۲۵ نوامبر: سهامِ Robinhood (۴۲ ردیف) از GeckoTerminal، بدونِ multicall و Chainlink."""
-    assert len(RH_STK_EXPECT) == 42 and len({s for s, _n, _a in RH_STK_EXPECT}) == 42
+    assert len(RH_STK_EXPECT) == 66 and len({s for s, _n, _a in RH_STK_EXPECT}) == 66
     srv, origin = rh_srv()
     b = await p.chromium.launch()
     errs = []
@@ -25808,7 +25996,11 @@ async def check_rh_stocks(p, errors):
         env.gt = rh_stk_gt()
         reqs = []
         pg = await rh_stk_open(env, reqs)
-        await pg.wait_for_function("() => document.querySelectorAll('#view-stocks .av img.on').length === 42 && [...document.querySelectorAll('#view-stocks .colVol')].every(e => e.textContent !== '—')", timeout=30000)
+        # ۵ دسامبر: لوگوها loading=lazy هستند؛ با ۶۶ ردیف، ردیف‌های پایین تا اسکرول نمی‌آیند
+        await pg.locator("#view-stocks tr[data-sym]").last.scroll_into_view_if_needed()
+        await pg.wait_for_timeout(1500)
+        await pg.evaluate("() => window.scrollTo(0, 0)")
+        await pg.wait_for_function("() => document.querySelectorAll('#view-stocks .av img.on').length === 66 && [...document.querySelectorAll('#view-stocks .colVol')].every(e => e.textContent !== '—')", timeout=30000)
         await pg.wait_for_function("() => [...document.querySelectorAll('#view-stocks .cPx small')].every(e => e.textContent !== '')", timeout=30000)
         rows = await pg.evaluate(RH_STK_VIEW_JS)
         # ---- [rh stocks view] ----
@@ -25834,19 +26026,19 @@ async def check_rh_stocks(p, errors):
         assert st["th"] == "none" and st["thVol"] != "none", "[rh stocks view] the Reference column header is hidden: %s" % st
         assert st["lede"] == RH_STK_LEDE and st["note"] == RH_STK_NOTE, "[rh stocks view] exact lede/note: %r / %r" % (st["lede"], st["note"])
         assert st["notice"] == 0 and st["card"] != "none" and st["slot"] and st["chip"] == "Robinhood Chain", "[rh stocks view] the normal stocks card with the picker in #stocksNetworkSlot, no notice: %s" % st
-        assert all(src == rh_stk_logo(RH_STK_EXPECT[i][0]) for i, src in enumerate(st["imgs"])) and len(st["imgs"]) == 42, "[rh stocks view] logos are the image_url of tokens/multi: %s" % st["imgs"][:3]
+        assert all(src == rh_stk_logo(RH_STK_EXPECT[i][0]) for i, src in enumerate(st["imgs"])) and len(st["imgs"]) == 66, "[rh stocks view] logos are the image_url of tokens/multi: %s" % st["imgs"][:3]
         assert re.match(r"^US market (open|closed)$", st["pill"]), "[rh stocks view] no reference age on Robinhood: %r" % st["pill"]
         assert "NaN" not in st["txt"] and "undefined" not in st["txt"] and "$0.00" not in st["txt"], "[rh stocks view] junk text"
-        # درخواست‌ها: دقیقاً ۲ tokens/multi (۲۵ + ۱۷)، pools/multi به تعدادِ محاسبه‌شده، همه زیر ۱۲۰۰ نویسه، بدونِ RPC و multicall
+        # درخواست‌ها: دقیقاً ۳ tokens/multi (۲۵ + ۲۵ + ۱۶)، pools/multi به تعدادِ محاسبه‌شده، همه زیر ۱۲۰۰ نویسه، بدونِ RPC و multicall
         addrs = [a.lower() for _s, _n, a in RH_STK_EXPECT]
         tq = [u for u in reqs if "/networks/robinhood/tokens/multi/" in u and any(a in u for a in addrs)]
         pq = [u for u in reqs if "/networks/robinhood/pools/multi/" in u]
         want_t = rh_stk_chunks(addrs, "/networks/robinhood/tokens/multi/")
-        pools = [rh_stk_pool(i) for i in range(42)]
+        pools = [rh_stk_pool(i) for i in range(66)]
         want_p = rh_stk_chunks(pools, "/networks/robinhood/pools/multi/")
-        assert len(want_t) == 2 and [len(c) for c in want_t] == [25, 17], "[rh stocks view] fixture sanity: tokens 25 + 17: %s" % [len(c) for c in want_t]
-        assert len(want_p) == 3 and sum(len(c) for c in want_p) == 42, "[rh stocks view] fixture sanity: 21 v3 (42-char) + 21 v4 (66-char) ids do not fit one or two paths under 1200 chars, 3 calls: %s" % [len(c) for c in want_p]
-        assert len(tq) == 2 and len(pq) == len(want_p), "[rh stocks view] exactly 2 tokens/multi and %d pools/multi calls per refresh: %d / %d" % (len(want_p), len(tq), len(pq))
+        assert len(want_t) == 3 and [len(c) for c in want_t] == [25, 25, 16], "[rh stocks view] fixture sanity: tokens 25 + 25 + 16: %s" % [len(c) for c in want_t]
+        assert len(want_p) >= 3 and sum(len(c) for c in want_p) == 66 and all(len(c) <= 25 for c in want_p), "[rh stocks view] fixture sanity: 33 v3 (42-char) + 33 v4 (66-char) ids, chunks of at most 25 keys under 1200 chars: %s" % [len(c) for c in want_p]
+        assert len(tq) == 3 and len(pq) == len(want_p), "[rh stocks view] exactly 3 tokens/multi and %d pools/multi calls per refresh: %d / %d" % (len(want_p), len(tq), len(pq))
         for u, c in zip(tq, want_t):
             assert u.endswith("/networks/robinhood/tokens/multi/" + ",".join(c)), "[rh stocks view] tokens/multi chunk: %s" % u[-120:]
         assert [u.rsplit("/", 1)[1] for u in pq] == [",".join(c) for c in want_p], "[rh stocks view] pools/multi chunks (computed from the 42/66-char ids): %s" % [u[-90:] for u in pq]
@@ -25869,7 +26061,7 @@ async def check_rh_stocks(p, errors):
         back = await pg.evaluate("() => { setView('stocks'); return [stkActive, stkTimer !== undefined]; }")
         assert back[0] is True, "[rh stocks view] returning restarts it: %s" % back
         await pg.context.close()
-        print("[rh stocks view] Robinhood #stocks: the normal stocks card (picker in its slot, no notice) with 42 rows in the file's order, string price_usd / h24 volume / top-pool 24h change painted, own image_url logos, avatar letters = the symbol (NVDA not NVD), Reference column and header hidden, exact RH lede and note; exactly 2 tokens/multi (25+17) and %d pools/multi calls (42 mixed v3/v4 ids), every path < 1200 chars, lower-case keys; no Base RPC, Chainlink/multicall, Base/Solana GT or /vd request; the network menu is fully visible; the timer stops on leaving" % len(want_p))
+        print("[rh stocks view] Robinhood #stocks: the normal stocks card (picker in its slot, no notice) with 66 rows in the file's order, string price_usd / h24 volume / top-pool 24h change painted, own image_url logos, avatar letters = the symbol (NVDA not NVD), Reference column and header hidden, exact RH lede and note; exactly 2 tokens/multi (25+17) and %d pools/multi calls (42 mixed v3/v4 ids), every path < 1200 chars, lower-case keys; no Base RPC, Chainlink/multicall, Base/Solana GT or /vd request; the network menu is fully visible; the timer stops on leaving" % len(want_p))
         # ---- یک دسته‌ی tokens/multi شکست می‌خورد ----
         env.gt = rh_stk_gt(fail_first_tokens=True)
         reqs2 = []
@@ -25889,7 +26081,7 @@ async def check_rh_stocks(p, errors):
         assert [u.rsplit("/", 1)[1] for u in pq2] == [",".join(c) for c in sub], "[rh stocks view] only the pools of the rows that did load are asked: %s" % [u[-60:] for u in pq2]
         assert not await pg.evaluate("() => document.getElementById('stkMktTxt').textContent.includes('unavailable')"), "[rh stocks view] the pill must not claim all prices failed when one chunk loaded"
         await pg.context.close()
-        print("[rh stocks view] a failed tokens/multi chunk (HTTP 400) leaves exactly its 25 rows at dashes (price, volume, change) - never $0 - while the other 17 rows load and only their pools are asked")
+        print("[rh stocks view] a failed tokens/multi chunk (HTTP 400) leaves exactly its 25 rows at dashes (price, volume, change) - never $0 - while the other 41 rows load and only their pools are asked")
         # ---- [rh stocks trade] ----
         env.gt = rh_stk_gt()
         for usdg_zero in (False, True):
@@ -25914,14 +26106,14 @@ async def check_rh_stocks(p, errors):
         print("[rh stocks trade] Trade on TSLA opens the Robinhood swap card paying USDG (native ETH when the connected wallet holds zero USDG) and receiving TSLA (0x322F0929..., 18 decimals), a typed amount cleared, 'You pay' focused; the stock tokens are selectable on Robinhood only")
         # ---- [rh stocks isolation] ----
         pg = await env.open(hash_="#stocks", board=False)
-        await pg.wait_for_function("() => typeof activeChain !== 'undefined' && activeChain === 'base' && document.querySelectorAll('#view-stocks tr[data-sym]').length === 13", timeout=25000)
+        await pg.wait_for_function("() => typeof activeChain !== 'undefined' && activeChain === 'base' && document.querySelectorAll('#view-stocks tr[data-sym]').length === 39", timeout=25000)
         iso = await pg.evaluate("""() => ({rh: STK_RH.length, base: STK.length, sol: STK_SOL.length, list: stkList() === STK, tokensRh: BASE_TOKENS.some(t => STK_RH.some(s => s.address.toLowerCase() === t.address.toLowerCase())),
             ref: getComputedStyle(document.querySelector('#stkTable th.colRef')).display,
             av: document.querySelector('#view-stocks tr[data-sym="GOOGLc"] .av').textContent, lede: document.getElementById('stkLede').textContent.slice(0, 40)})""")
-        assert iso["rh"] == 42 and iso["base"] == 13 and iso["sol"] == 20 and iso["list"] and not iso["tokensRh"], "[rh stocks isolation] Base keeps its own list and token list: %s" % iso
+        assert iso["rh"] == 66 and iso["base"] == 39 and iso["sol"] == 25 and iso["list"] and not iso["tokensRh"], "[rh stocks isolation] Base keeps its own list and token list: %s" % iso
         assert iso["ref"] != "none" and iso["av"] == "GOOG" and iso["lede"].startswith("Tokenized stocks issued by Coinbase"), "[rh stocks isolation] Base keeps the Reference column, the c-suffix trimming and its lede: %s" % iso
         await pg.context.close()
-        print("[rh stocks isolation] on Base the stocks view still has its 13 c-symbols, the Reference column, 'GOOG' avatar trimming and the Coinbase lede, and the Base token list holds none of the 42 Robinhood tokens (the existing Base and Solana stocks probes run untouched)")
+        print("[rh stocks isolation] on Base the stocks view still has its 38 c-symbols plus the PAXG gold row, the Reference column, 'GOOG' avatar trimming and the Coinbase lede, and the Base token list holds none of the 66 Robinhood tokens (the existing Base and Solana stocks probes run untouched)")
     finally:
         await b.close()
         srv.shutdown()
@@ -26467,8 +26659,8 @@ async def check_rh_config(p, errors):
         assert got == want, "[rh config] venue addresses: %s" % got
         assert [t[0] for t in cr["tok"]][:3] == ["ETH", "WETH", "USDG"] and cr["tok"][1][1].lower() == "0x0bd7d308f8e1639fab988df18a8011f41eacad73" \
             and cr["tok"][2][1].lower() == RH_USDG_T and cr["weth"].lower() == cr["tok"][1][1].lower() and cr["ref"] == "USDG", "[rh config] Robinhood tokens: %s" % cr["tok"]
-        # ۲۵ نوامبر: بعد از سه ردیفِ پایه، ۴۲ توکنِ سهام (۱۸ اعشار) به همان ترتیبِ فایل — فقط روی Robinhood
-        assert [[t[0], t[1], t[2]] for t in cr["tok"][3:]] == [[sy, ad, 18] for sy, _n, ad in RH_STK_EXPECT], "[rh config] the 42 stock tokens follow the three base rows: %s" % cr["tok"][3:6]
+        # ۲۵ نوامبر: بعد از سه ردیفِ پایه، ۶۶ توکنِ سهام (۵ دسامبر؛ قبلاً ۴۲) (۱۸ اعشار) به همان ترتیبِ فایل — فقط روی Robinhood
+        assert [[t[0], t[1], t[2]] for t in cr["tok"][3:]] == [[sy, ad, 18] for sy, _n, ad in RH_STK_EXPECT], "[rh config] the 66 stock tokens follow the three base rows: %s" % cr["tok"][3:6]
         assert cr["pair"] == "zaexa.pair.rh", "[rh config] the saved pair must not share a key with Base: %s" % cr["pair"]
         gm = await pg.evaluate("""() => ({m: gtDexMap(), base: gtDexMap() === GT_DEX_TO_DEX, usdgDec: BASE_TOKENS.find(t => t.symbol === 'USDG').decimals})""")
         assert gm["m"] == {"uniswap-v3-robinhood": "uniswap-v3", "aero-slipstream-robinhood": "aerodrome-cl-3", "uniswap-v4-robinhood": "uniswap-v4"} and not gm["base"] \
@@ -27035,9 +27227,9 @@ def check_badges_static():
         assert not BDG_BAN.search(m.group(1)), "[badges static] banned word in the %s block: %s" % (tag, BDG_BAN.search(m.group(1)).group(0))
     assert not BDG_BAN.search(wk), "[badges static] banned word in worker/badges.js: %s" % BDG_BAN.search(wk).group(0)
     # ۱) فهرستِ سهام: Worker و اپ یکی‌اند
-    app = sorted(a.lower() for a in re.findall(r'\{symbol:"[A-Z]+c",name:"[^"]*",address:"(0x[0-9a-fA-F]{40})",decimals:8\}', src))
-    wkl = sorted(re.findall(r'"(0xb2[0-9a-f]{38})", // [A-Z]+c', wk))
-    assert len(app) == 13 and app == wkl, "[badges static] the 13 B20 stock addresses must be identical in web/index.html and worker/badges.js: %s vs %s" % (len(app), len(wkl))
+    app = sorted(a.lower() for a in re.findall(r'\{symbol:"[A-Z.]+c",name:"[^"]*",address:"(0x[0-9a-fA-F]{40})",decimals:8\}', src))
+    wkl = sorted(re.findall(r'"(0xb2[0-9a-f]{38})", // [A-Z.]+c', wk))
+    assert len(app) == 38 and app == wkl, "[badges static] the 38 B20 stock addresses must be identical in web/index.html and worker/badges.js: %s vs %s" % (len(app), len(wkl))
     assert "0xb20000000000000000000016e38fd364d271ba28" in wkl, "[badges static] ANTc must be in the list"
     # ۲) عنوان‌ها، متنِ قاعده و how-to دقیقاً مطابقِ مالک
     titles = re.findall(r'\{id:"(\w+)",title:"([^"]+)",how:"([^"]+)",got:"([^"]+)"\}', reg["js"])
@@ -27076,7 +27268,7 @@ def check_badges_static():
     assert inv and re.search(r'<!-- BADGES:HTML:BEGIN.*?id="inviteCard".*?<!-- BADGES:HTML:END -->', src, re.S), "[badges forbidden words] the invite card must sit inside the BADGES:HTML block"
     assert not BDG_BAN.search(inv.group(0)), "[badges forbidden words] banned word in the invite card: %s" % BDG_BAN.search(inv.group(0)).group(0)
     print("[badges forbidden words] none of points, reward(s), eligible, airdrop, season, earn/earned in the BADGES JS, HTML (incl. the invite card) and MODAL blocks")
-    print("[badges static] app and worker agree on the 13 B20 stock addresses, ids/titles/how-to/rule texts are exactly the owner's, none of the banned words in the badge JS/CSS/HTML/modal or worker/badges.js, no localStorage/ev/glow, locked style, CSP allows same-origin art, /badges not in sitemap or robots, both crons")
+    print("[badges static] app and worker agree on the 38 B20 stock addresses, ids/titles/how-to/rule texts are exactly the owner's, none of the banned words in the badge JS/CSS/HTML/modal or worker/badges.js, no localStorage/ev/glow, locked style, CSP allows same-origin art, /badges not in sitemap or robots, both crons")
 
 
 check_badges_static()
@@ -27975,7 +28167,7 @@ async def check_watch_robinhood(p, errors):
         env.calls.clear()
         env.gt = rh_stk_gt()
         pg = await rhw_open(env, "#stocks", vw=1280, vh=900)
-        await pg.wait_for_function("() => document.querySelectorAll('#view-stocks tr[data-sym]').length === 42", timeout=25000)
+        await pg.wait_for_function("() => document.querySelectorAll('#view-stocks tr[data-sym]').length === 66", timeout=25000)
         sel = '#view-stocks tr[data-sym="NVDA"] .stkStar'
         st = await pg.evaluate("(s) => [document.querySelector(s).disabled, document.querySelector(s).title, document.querySelector(s).getAttribute('aria-pressed')]", sel)
         assert st == [False, "Watch NVDA", "false"], "[watch robinhood] the stocks star is enabled and no longer says 'not available': %s" % st

@@ -2750,7 +2750,7 @@ try{(function(){
       <span class="mkt" id="stkMkt"><i></i><span id="stkMktTxt"></span></span>
     </header>
     <p class="lede" id="stkMsg" role="status" hidden></p>
-    <p class="lede" id="stkLede">Tokenized stocks issued by Coinbase Onchain SPV Ltd (ADGM) as certificates representing a beneficial interest in the underlying share. The listed companies do not issue these tokens. Trade them on-chain any time against USDC; where shown, the reference price comes from Chainlink and moves only while the US market is open.</p>
+    <p class="lede" id="stkLede">Tokenized stocks issued by Coinbase Onchain SPV Ltd (ADGM) as certificates representing a beneficial interest in the underlying share. The listed companies do not issue these tokens. Trade them on-chain any time against USDC; where shown, the reference price comes from Chainlink and moves only while the US market is open. Gold row: Paxos Gold (PAXG), issued by Paxos Trust Company and backed by allocated gold bars.</p>
     <table id="stkTable">
       <thead><tr><th class="stkStarTh"></th><th>Stock</th><th>Price</th><th class="colRef">Reference</th><th class="colVol">Volume 24h</th><th></th></tr></thead>
       <tbody></tbody>
@@ -3592,19 +3592,45 @@ const BASE_TOKENS=[
      Coinbase روی Base (B20). نماد، نام و اعشار هر کدام ۷ اکتبر ۲۰۲۶ از خود
      قراردادها خوانده شد؛ همه ۸ اعشار و ERC-20 ساده بدون کارمزد انتقال‌اند و
      در استخرهای Aerodrome Slipstream با tickSpacing ۱۰ معامله می‌شوند. */
+  {symbol:"AAOIc",name:"Applied Optoelectronics",address:"0xb200000000000000000000cf36D05963A3E2205c",decimals:8},
   {symbol:"AAPLc",name:"Apple Inc.",address:"0xb200000000000000000000C2e324d24d7eEcd1fb",decimals:8},
+  {symbol:"ADBEc",name:"Adobe",address:"0xB20000000000000000000034533Ed3961f222Cd4",decimals:8},
+  {symbol:"AMDc",name:"AMD",address:"0xB2000000000000000000000d8Ce462E99ee7A47B",decimals:8},
   {symbol:"AMZNc",name:"Amazon.com Inc.",address:"0xb200000000000000000000d9192b6B456483C2E8",decimals:8},
   {symbol:"ANTc",name:"Anthropic, PBC",address:"0xb20000000000000000000016e38FD364d271Ba28",decimals:8},
+  {symbol:"AVGOc",name:"Broadcom",address:"0xB200000000000000000000Fc737aeA6196aB5a4c",decimals:8},
+  {symbol:"BEc",name:"Bloom Energy",address:"0xb20000000000000000000016f9dfe862feBA122b",decimals:8},
+  {symbol:"BRK.Bc",name:"Berkshire Hathaway B",address:"0xb20000000000000000000024170488e788CBbCb4",decimals:8},
+  {symbol:"CRCLc",name:"Circle",address:"0xB20000000000000000000019f6E7C675b73C2e4D",decimals:8},
+  {symbol:"CRWVc",name:"CoreWeave",address:"0xB200000000000000000000F111184A74720787E6",decimals:8},
+  {symbol:"GMEc",name:"GameStop",address:"0xb2000000000000000000007790ed6E48e06eD935",decimals:8},
   {symbol:"GOOGLc",name:"Alphabet Inc.",address:"0xb2000000000000000000002D0BA3164cc74f58B7",decimals:8},
+  {symbol:"HIMSc",name:"Hims & Hers Health",address:"0xB20000000000000000000043a599976181Bcf336",decimals:8},
+  {symbol:"HOODc",name:"Robinhood",address:"0xb2000000000000000000006F944897540579D3f2",decimals:8},
+  {symbol:"INTCc",name:"Intel",address:"0xB2000000000000000000004AFF16039bA04bdFBc",decimals:8},
+  {symbol:"LITEc",name:"Lumentum",address:"0xB200000000000000000000eDA6C2c6F11E0F838f",decimals:8},
+  {symbol:"LLYc",name:"Eli Lilly",address:"0xB200000000000000000000f1a0F91e34892E4718",decimals:8},
+  {symbol:"MCDc",name:"McDonald's",address:"0xb200000000000000000000d2f4cf2f7DEBB244BB",decimals:8},
   {symbol:"METAc",name:"Meta Platforms Inc.",address:"0xb2000000000000000000008bC8786B856E61707C",decimals:8},
+  {symbol:"MRNAc",name:"Moderna",address:"0xB200000000000000000000e215e9B76ecBA02468",decimals:8},
+  {symbol:"MRVLc",name:"Marvell Technology",address:"0xB200000000000000000000eC3c4c7395Cc609813",decimals:8},
   {symbol:"MSFTc",name:"Microsoft Corporation",address:"0xB200000000000000000000Ab99cFa739E253872B",decimals:8},
   {symbol:"MSTRc",name:"Strategy Inc.",address:"0xb2000000000000000000004884b426556b92883d",decimals:8},
 {symbol:"MUc",name:"Micron Technology Inc.",address:"0xb200000000000000000000Fd2f87532B90095211",decimals:8},
+  {symbol:"NFLXc",name:"Netflix",address:"0xb20000000000000000000058B8c947e44011dFE6",decimals:8},
+  {symbol:"NOWc",name:"ServiceNow",address:"0xB20000000000000000000082Cd2C7801305808Df",decimals:8},
   {symbol:"NVDAc",name:"NVIDIA Corporation",address:"0xb20000000000000000000078ee7ce2fE4908108C",decimals:8},
+  {symbol:"ORCLc",name:"Oracle",address:"0xb200000000000000000000347AFbA223D7B6b63C",decimals:8},
   {symbol:"PLTRc",name:"Palantir Technologies Inc.",address:"0xb2000000000000000000007d16372840dF4dAbbe",decimals:8},
+  {symbol:"SKHYc",name:"SK hynix",address:"0xb200000000000000000000187f7071D6E321a7d2",decimals:8},
   {symbol:"SNDKc",name:"Sandisk Corporation",address:"0xb200000000000000000000397293Cb8cda9a10c5",decimals:8},
+  {symbol:"SNOWc",name:"Snowflake",address:"0xB2000000000000000000004AcDC9A922FCfBCc7f",decimals:8},
   {symbol:"SPCXc",name:"Space Exploration Technologies Corp.",address:"0xb2000000000000000000007b9fcbd005511aCBd5",decimals:8},
   {symbol:"TSLAc",name:"Tesla Inc.",address:"0xb2000000000000000000001e800a7f5189430cD0",decimals:8},
+  {symbol:"TTWOc",name:"Take-Two Interactive",address:"0xB200000000000000000000f720C26062Bc3067Da",decimals:8},
+  {symbol:"UBERc",name:"Uber",address:"0xb200000000000000000000cAE20cb1446462e24c",decimals:8},
+  {symbol:"WDCc",name:"Western Digital",address:"0xb2000000000000000000008fde21a1F5c69FeC0b",decimals:8},
+  {symbol:"PAXG",name:"Paxos Gold",address:"0xe904aea5e1b110c9174728fa2effc8aed19e98ef",decimals:18},
 ];
 /* Robinhood: ردیف‌های ETH بومی، WETH و USDG (مرجع). اعشارِ USDG ۶ — ۲۳ نوامبر روی زنجیره سنجیده شد (decimals()=6، symbol()=USDG). */
 const RH_TOKENS=[
@@ -6105,10 +6131,10 @@ const STOCK_NOTE="The issuer can freeze accounts and recover tokens. This is exp
 function isStockRep(rep){
   try{
     if(!rep)return false;
-    if(rep.solana)return typeof rep.mint==="string"&&STK_SOL.some(s=>s.mint===rep.mint);
+    if(rep.solana)return typeof rep.mint==="string"&&STK_SOL.some(s=>s.kind!=="gold"&&s.mint===rep.mint);
     if(rep.native||typeof rep.address!=="string")return false;
     const a=rep.address.toLowerCase();
-    return STK.some(s=>BASE_TOKENS.some(t=>t.symbol===s.sym&&t.address.toLowerCase()===a));
+    return STK.some(s=>s.kind!=="gold"&&BASE_TOKENS.some(t=>t.symbol===s.sym&&t.address.toLowerCase()===a));
   }catch{return false;}
 }
 const stockHead=(unknown,cls)=>`<div class="${cls}"><div><span class="issChip">${esc(STOCK_VERDICT.txt)}</span>
@@ -10300,11 +10326,11 @@ async function fbRender(refresh){
 const FB_EST_STABLE_SYM=new Set(["EURC","USDe","USDC","USDT","PYUSD","USDG","USD1","USDS"]);
 function fbEstList(chain){
   if(chain==="solana"){
-    const stk=new Set(STK_SOL.map(s=>s.mint)),stab=new Set([SOL_APP_TOKENS.USDC,SOL_APP_TOKENS.USDT]);
+    const stk=new Set(STK_SOL.filter(s=>s.kind!=="gold").map(s=>s.mint)),stab=new Set([SOL_APP_TOKENS.USDC,SOL_APP_TOKENS.USDT]);
     return SOL_APP_TOKEN_LIST.filter(t=>!stk.has(t.mint)&&!stab.has(t.mint)&&!FB_EST_STABLE_SYM.has(t.symbol)&&SOL_MINT_RE.test(t.mint))
       .map(t=>({addr:t.mint,symbol:t.symbol,logo:t.logo}));
   }
-  const stk=new Set(STK.map(s=>s.sym));
+  const stk=new Set(STK.filter(s=>s.kind!=="gold").map(s=>s.sym));
   return BASE_TOKENS.filter(t=>!t.native&&!t.stable&&!stk.has(t.symbol)&&!FB_EST_STABLE_SYM.has(t.symbol)&&/^0x[0-9a-fA-F]{40}$/.test(t.address))
     .map(t=>({addr:t.address,symbol:t.symbol,logo:t.logo}));
 }
@@ -14793,21 +14819,49 @@ function leaveTokenPage(v){
 // ۱۹ نوامبر ۲۰۲۶: ANTc (سهام توکنیزه‌ی Anthropic، Nasdaq: ANT — فهرست‌شده ۱۹ نوامبر) اضافه شد. استخرِ اصلی‌اش USDC/ANTc با tickSpacing ۱۰ روی کارخانه‌ی *سومِ* Slipstream است
 // (0x9CB2…7a76، ذخیره ≈ ۶۹۸ هزار دلار؛ از قاعده‌ی ۲۵۰ هزار می‌گذرد). برای همین ردیف dex:"aerodrome-cl-3" دارد و قیمتش با metaquoter
 // (quoteExactInputSingleV3، آدرسِ استخر) خوانده می‌شود، نه کوتر aerodrome-cl. فیدِ Chainlink شناخته‌شده‌ای نیست → feed:null (مرجع «—»).
-// فهرستِ Base: رسمیِ Coinbase ∩ نقدینگی ≥ ۲۵۰ هزار دلار (۱۲ از ۱۲۷ در ۱۱ اکتبر، ۱۳ با ANTc)؛ پیشوندِ 0xb2… به‌تنهایی چیزی را ثابت نمی‌کند (استانداردِ B20 باز است، تقلبی هم هست).
+// فهرستِ Base (۵ دسامبر ۲۰۲۶): فهرستِ رسمیِ Coinbase (api.coinbase.com/v1/tokenized-stocks، ۴۷۸ توکن در ۵ دسامبر ۲۰۲۶) ∩ ذخیره‌ی استخرِ برتر ≥ ۴۰ هزار دلار در GeckoTerminal
+// (KOc کنار گذاشته شد: استخرِ برتر فقط ۶ هزار دلار). هر ۳۸ استخر به کارخانه‌ی جدیدِ Slipstream (0x9CB2…7a76، tickSpacing ۱۰) رفته‌اند، پس همه dex:"aerodrome-cl-3" (metaquoter) دارند.
+// فقط ۱۰ سهمِ قدیمی فیدِ Chainlink دارند؛ بقیه feed:null. PAXG = Paxos Gold (۱۸ اعشار، kind:"gold": سهم نیست)، از ۶ نوامبر ۲۰۲۶ روی Base. پیشوندِ 0xb2… به‌تنهایی چیزی را ثابت نمی‌کند (استانداردِ B20 باز است، تقلبی هم هست).
 const STK=[
-  {sym:"AAPLc",name:"Apple",feed:"0x787f13dEa48Db0897CbCDD985de77809D837F988",pool:"0xa3b1e3f9747065e2073722ff4c9027d3ea4994f0"},
-  {sym:"AMZNc",name:"Amazon",feed:"0x06A8E4b3aBB3B7543d8396FB2B763d22820cB295",pool:"0xd03bc8c7f2faedce2aac81bf0444aea08ea06e9b"},
+  {sym:"AAOIc",name:"Applied",feed:null,pool:"0xfb35d41801893197b5a4d477d0bf6737d2ad6106",dex:"aerodrome-cl-3"},
+  {sym:"AAPLc",name:"Apple",feed:"0x787f13dEa48Db0897CbCDD985de77809D837F988",pool:"0xf5fcb9cdafce67d50afef298f88e709d2b946ba6",dex:"aerodrome-cl-3"},
+  {sym:"ADBEc",name:"Adobe",feed:null,pool:"0x80997e422e1d03f8d41fe831a306df674128050d",dex:"aerodrome-cl-3"},
+  {sym:"AMDc",name:"AMD",feed:null,pool:"0x138cb591c4a7d854d796e1906af8228d84cb7642",dex:"aerodrome-cl-3"},
+  {sym:"AMZNc",name:"Amazon",feed:"0x06A8E4b3aBB3B7543d8396FB2B763d22820cB295",pool:"0x532e0f46d1e528507fc9454d5847c231f23bddf6",dex:"aerodrome-cl-3"},
   {sym:"ANTc",name:"Anthropic",feed:null,pool:"0x599c4225fe90214795a0be228d20d7680f8ced15",dex:"aerodrome-cl-3"},
-  {sym:"GOOGLc",name:"Alphabet",feed:"0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2",pool:"0xb1987cad1682841b4b641d50e520777ec5ab5542"},
-  {sym:"METAc",name:"Meta",feed:"0x6526aE6797A76123638b863AeE4dD27Ba4E4b27D",pool:"0xeaf57753bc382e0324a1d43f72e7027705a2273e"},
-  {sym:"MSFTc",name:"Microsoft",feed:"0xeB10A6c9aa7E537aEd766C08c35Dae35B321b18c",pool:"0x7103eb3c9590d1281f7dc03b2a9ee27c39df5d54"},
-  {sym:"MSTRc",name:"Strategy",feed:"0xB3cE282CD188b35DA0E38D8Bc7d58e33173D202a",pool:"0x8b27f626ab668197000bc722a1012022caed10e2"},
-  {sym:"MUc",name:"Micron",feed:null,pool:"0x17e1beb2cd65493da73ed4bbbc7becaaa0f91c73"},
-  {sym:"NVDAc",name:"NVIDIA",feed:"0x04689a41629776563E6822F76f2e57D148d28513",pool:"0x853f5f1b92b16714fe6cda67caad0856b83c7ab9"},
-  {sym:"PLTRc",name:"Palantir",feed:null,pool:"0x650cc267aa248191978013d5ae421e5dc2a6e242"},
-  {sym:"SNDKc",name:"Sandisk",feed:"0x388b0dC46C0Fb05A74BeE0994fa5b02c6Fcca2eA",pool:"0x5a8236f575471e7bfca2c8462a200c28f737246e"},
-  {sym:"SPCXc",name:"SpaceX",feed:"0x6A634B235903C4ad6376892180d6fF8612e3Fa68",pool:"0x0bf58fe0fac935ac69595c19b12ba0d75e3f8c0e"},
-  {sym:"TSLAc",name:"Tesla",feed:"0xFaf869185383a24F8cb00e27BdA6b63B9905DCb4",pool:"0x469337fdcc5e8f38e2e4b670b04f57865d13a7bb"},
+  {sym:"AVGOc",name:"Broadcom",feed:null,pool:"0x086a1447d0851f0aea9d09d6c547fec8e97be413",dex:"aerodrome-cl-3"},
+  {sym:"BEc",name:"Bloom",feed:null,pool:"0xde2bfe5409ad9e825cdb3562a06edafb9d753dfc",dex:"aerodrome-cl-3"},
+  {sym:"BRK.Bc",name:"Berkshire",feed:null,pool:"0xbc5682de77d729397739982a577b7963ef2f6556",dex:"aerodrome-cl-3"},
+  {sym:"CRCLc",name:"Circle",feed:null,pool:"0x294666ad6a415e8c33af801225c04079bb4f1133",dex:"aerodrome-cl-3"},
+  {sym:"CRWVc",name:"CoreWeave",feed:null,pool:"0x4d942b4239e0894e5a80ca2b3944e3467f4ee464",dex:"aerodrome-cl-3"},
+  {sym:"GMEc",name:"GameStop",feed:null,pool:"0xe1199a8b3cc490e2538adbd24c4853f78cbcaa07",dex:"aerodrome-cl-3"},
+  {sym:"GOOGLc",name:"Alphabet",feed:"0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2",pool:"0x16c70f04c3080a127486cdf5a4c33c066bbf47c3",dex:"aerodrome-cl-3"},
+  {sym:"HIMSc",name:"Hims",feed:null,pool:"0x41d7793faa4ca181b6f021423ff3f9015c00b2ff",dex:"aerodrome-cl-3"},
+  {sym:"HOODc",name:"Robinhood",feed:null,pool:"0x25b45ff27bd03dafa0c0bf458762ffd0911fa9de",dex:"aerodrome-cl-3"},
+  {sym:"INTCc",name:"Intel",feed:null,pool:"0x3d384288fa79b51de882b06b617ab7989ccad4f3",dex:"aerodrome-cl-3"},
+  {sym:"LITEc",name:"Lumentum",feed:null,pool:"0x16b8228cd097865d8f5a534b95e42e17d84551b0",dex:"aerodrome-cl-3"},
+  {sym:"LLYc",name:"Eli Lilly",feed:null,pool:"0x2b7ee4623ec6afbc1e587b2668c0ed8f3ff44949",dex:"aerodrome-cl-3"},
+  {sym:"MCDc",name:"McDonald",feed:null,pool:"0x743f16ee460ab7401321e7f35c3fd187eff7d711",dex:"aerodrome-cl-3"},
+  {sym:"METAc",name:"Meta",feed:"0x6526aE6797A76123638b863AeE4dD27Ba4E4b27D",pool:"0xd072410fa13d242e1d53721bcf7af02e3455dc96",dex:"aerodrome-cl-3"},
+  {sym:"MRNAc",name:"Moderna",feed:null,pool:"0x4ae3780242f43ef63c471fb8c2e9d30ec5fd5821",dex:"aerodrome-cl-3"},
+  {sym:"MRVLc",name:"Marvell",feed:null,pool:"0x611ab290422d534d9595b01e648911fefa963137",dex:"aerodrome-cl-3"},
+  {sym:"MSFTc",name:"Microsoft",feed:"0xeB10A6c9aa7E537aEd766C08c35Dae35B321b18c",pool:"0x2740c0faab738f6e346e545fde02aef9b1a01ee7",dex:"aerodrome-cl-3"},
+  {sym:"MSTRc",name:"Strategy",feed:"0xB3cE282CD188b35DA0E38D8Bc7d58e33173D202a",pool:"0x66dcd42e6314b287110922ae36cb2a8bdeecc153",dex:"aerodrome-cl-3"},
+  {sym:"MUc",name:"Micron",feed:null,pool:"0x41e21950362b1014bc629252ecfff8fca5f1646c",dex:"aerodrome-cl-3"},
+  {sym:"NFLXc",name:"Netflix",feed:null,pool:"0x67ba8dbedc6d7f93f0f5967aa2420715f1edc756",dex:"aerodrome-cl-3"},
+  {sym:"NOWc",name:"ServNow",feed:null,pool:"0xe2935cd42271a31afdedaeebc1e491214202e6b0",dex:"aerodrome-cl-3"},
+  {sym:"NVDAc",name:"NVIDIA",feed:"0x04689a41629776563E6822F76f2e57D148d28513",pool:"0xf668e21993f0acd7ab00bb1cfbaed0df28a3c8ec",dex:"aerodrome-cl-3"},
+  {sym:"ORCLc",name:"Oracle",feed:null,pool:"0x62b5452e80e50b047dcf6dd3fb6a1d266c678eb5",dex:"aerodrome-cl-3"},
+  {sym:"PLTRc",name:"Palantir",feed:null,pool:"0xa0473ced0cd1bfb857e3e04b5fa4b6af18c5e44d",dex:"aerodrome-cl-3"},
+  {sym:"SKHYc",name:"SK hynix",feed:null,pool:"0xebc746a47ebb274de1dbdc9a465e6c5c2301c5da",dex:"aerodrome-cl-3"},
+  {sym:"SNDKc",name:"Sandisk",feed:"0x388b0dC46C0Fb05A74BeE0994fa5b02c6Fcca2eA",pool:"0x2836e062a3fe75943a7f4a552e2365b98e414e75",dex:"aerodrome-cl-3"},
+  {sym:"SNOWc",name:"Snowflake",feed:null,pool:"0x20812d6c78d972eea8df85319ec721db1e67b31f",dex:"aerodrome-cl-3"},
+  {sym:"SPCXc",name:"SpaceX",feed:"0x6A634B235903C4ad6376892180d6fF8612e3Fa68",pool:"0x880db7dda4407d99508574e680d067d1164b3cfe",dex:"aerodrome-cl-3"},
+  {sym:"TSLAc",name:"Tesla",feed:"0xFaf869185383a24F8cb00e27BdA6b63B9905DCb4",pool:"0x7a33000372f3f028f074182ccb9d16cbeefbf920",dex:"aerodrome-cl-3"},
+  {sym:"TTWOc",name:"Take-Two",feed:null,pool:"0x18907cae5a9c7b45f85c5d2e1f7508c27c134f83",dex:"aerodrome-cl-3"},
+  {sym:"UBERc",name:"Uber",feed:null,pool:"0x10658504d00d3d65610c0fd72a81b6926109117a",dex:"aerodrome-cl-3"},
+  {sym:"WDCc",name:"W. Digital",feed:null,pool:"0x8468bfd8a3c5bb04c44dabf3329d7902f340b12b",dex:"aerodrome-cl-3"},
+  {sym:"PAXG",name:"Paxos Gold",feed:null,pool:"0x108c5c97155d35847c61683f1a254d9c0470a591",dex:"aerodrome-cl-3",dec:18,kind:"gold"},
 ];
 // فهرستِ سولانا: هر ۱۹ تا ۱۱ اکتبر تأیید شد — mint از DefiLlama + تطابقِ دقیقِ نام/نماد در GeckoTerminal + برچسبِ verified/xstocks در Jupiter + mint authority و freeze authority یکسان در هر ۱۹ تا (بررسیِ صادرکننده که فهرستِ خودکارِ بعدی هم می‌کند)؛ مشمول = نقدینگی ≥ ۲۵۰ هزار دلار؛ SNDKx حذف شد (نقدینگی در سولانا ندارد).
 // feed = فیدِ Chainlink همان سهم روی Base یا null.
@@ -14818,12 +14872,16 @@ const STK_SOL=[
      transferHook authority دقیقاً همانِ TSLAx، متادیتا روی xstocks-metadata.backed.fi، Token-2022 با ۸ رقم. صفحه‌ی رسمیِ Backed آدرس را در متن نشان نمی‌دهد.
      نقدینگی روزِ اول ~۶۷ هزار دلار (زیرِ قاعده‌ی ۲۵۰ هزار) — استثنا با تصمیمِ حسام. فیدِ Chainlink ندارد. */
   {sym:"ANTx",name:"Anthropic",mint:"XsYzw7XHj8K2WHeoeNQVyevMmzjzXfcJ8tQ4FmdN1DL",feed:null},
+  {sym:"AVGOx",name:"Broadcom",mint:"XsgSaSvNSqLTtFuyWPBhK9196Xb9Bbdyjj4fH3cPJGo",feed:null},
+  {sym:"BRK.Bx",name:"Berkshire Hathaway",mint:"Xs6B6zawENwAbWVi7w92rjazLuAr5Az59qgWKcNb45x",feed:null},
   {sym:"COINx",name:"Coinbase",mint:"Xs7ZdzSHLU9ftNJsii5fCeJhoRWSC32SQGzGQtePxNu",feed:null},
   {sym:"CRCLx",name:"Circle",mint:"XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1",feed:null},
   {sym:"GLDx",name:"Gold ETF",mint:"Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re",feed:null},
   {sym:"GMEx",name:"GameStop",mint:"Xsf9mBktVB9BSU5kf4nHxPq5hCBJ2j2ui3ecFGxPRGc",feed:null},
   {sym:"GOOGLx",name:"Alphabet",mint:"XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN",feed:"0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2"},
   {sym:"HOODx",name:"Robinhood",mint:"XsvNBAYkrDRNhA7wPHQfX3ZUXZyZLdnCQDfHZ56bzpg",feed:null},
+  {sym:"INTCx",name:"Intel",mint:"XshPgPdXFRWB8tP1j82rebb2Q9rPgGX37RuqzohmArM",feed:null},
+  {sym:"KOx",name:"Coca-Cola",mint:"XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ",feed:null},
   {sym:"MCDx",name:"McDonald's",mint:"XsqE9cRRpzxcGKDXj1BJ7Xmg4GRhZoyY1KpmGSxAWT2",feed:null},
   {sym:"METAx",name:"Meta",mint:"Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu",feed:"0x6526aE6797A76123638b863AeE4dD27Ba4E4b27D"},
   {sym:"MSFTx",name:"Microsoft",mint:"XspzcW1PRtgf6Wj92HCiZdjzKCyFekVD8P5Ueh3dRMX",feed:"0xeB10A6c9aa7E537aEd766C08c35Dae35B321b18c"},
@@ -14835,53 +14893,79 @@ const STK_SOL=[
   {sym:"SPYx",name:"S&P 500 ETF",mint:"XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",feed:null},
   {sym:"STRCx",name:"Strategy Preferred",mint:"Xs78JED6PFZxWc2wCEPspZW9kL3Se5J7L5TChKgsidH",feed:null},
   {sym:"TSLAx",name:"Tesla",mint:"XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",feed:"0xFaf869185383a24F8cb00e27BdA6b63B9905DCb4"},
+  {sym:"XAUt0",name:"Tether Gold",mint:"AymATz4TCL9sWNEEV9Kvyz45CHVhDZ6kUgjTJPzLpU9P",feed:null,kind:"gold"},
 ];
 /* فهرستِ Robinhood Chain (۲۵ نوامبر ۲۰۲۶): منبع = docs.robinhood.com/chain/contracts ∩ GeckoTerminal با ذخیره ≥ ۱۰۰ هزار دلار؛
-   از ۲۰۵ توکنِ رسمی ۴۲ تا فهرست شد، به ترتیبِ نقدینگی. اعشارِ همه ۱۸. مرجعِ Chainlink وصل نیست (ستونِ Reference روی Robinhood پنهان است).
+   از ۲۰۵ توکنِ رسمی ۴۲ تا فهرست شد، به ترتیبِ نقدینگی.
+   ۵ دسامبر ۲۰۲۶: رسمیِ ۲۰۵ ∩ مجموعِ ذخیره‌ی GeckoTerminal ≥ ۴۰ هزار دلار → ۶۶ تا (۴۲ ردیفِ قدیمی بی‌تغییر). اعشارِ همه ۱۸. مرجعِ Chainlink وصل نیست (ستونِ Reference روی Robinhood پنهان است).
    توکن‌ها به فهرستِ سواپِ Robinhood هم اضافه می‌شوند (فقط BOOT_RH؛ فهرستِ Base دست‌نخورده). */
 const STK_RH=[
-  {sym:"NVDA",name:"NVIDIA",address:"0xd0601CE157Db5bdC3162BbaC2a2C8aF5320D9EEC"},
   {sym:"SPY",name:"SPDR S&P 500 ETF Trust",address:"0x117cc2133c37B721F49dE2A7a74833232B3B4C0C"},
+  {sym:"NVDA",name:"NVIDIA",address:"0xd0601CE157Db5bdC3162BbaC2a2C8aF5320D9EEC"},
   {sym:"SPCX",name:"Space Exploration Technologies Corp.",address:"0x4a0E65A3EcceC6dBe60AE065F2e7bb85Fae35eEa"},
   {sym:"QQQ",name:"Invesco QQQ",address:"0xD5f3879160bc7c32ebb4dC785F8a4F505888de68"},
-  {sym:"ANT",name:"Anthropic, PBC",address:"0xbbB6c29bCc3a1028A2B54310DF73F4F7A3bcB373"},
-  {sym:"META",name:"Meta Platforms",address:"0xc0D6457C16Cc70d6790Dd43521C899C87ce02f35"},
   {sym:"GLD",name:"SPDR Gold Trust",address:"0xC9a981FEE1F9DEc688bb123ccDeCc63D0deBFC4e"},
+  {sym:"META",name:"Meta Platforms",address:"0xc0D6457C16Cc70d6790Dd43521C899C87ce02f35"},
   {sym:"GOOGL",name:"Alphabet Class A",address:"0x2e0847E8910a9732eB3fb1bb4b70a580ADAD4FE3"},
-  {sym:"TSLA",name:"Tesla",address:"0x322F0929c4625eD5bAd873c95208D54E1c003b2d"},
-  {sym:"GME",name:"GameStop",address:"0x1b0E319c6A659F002271B69dB8A7df2F911c153E"},
   {sym:"USO",name:"United States Oil Fund",address:"0xa30FA36Db767ad9eD3f7a60fC79526fB4d56D344"},
+  {sym:"GME",name:"GameStop",address:"0x1b0E319c6A659F002271B69dB8A7df2F911c153E"},
+  {sym:"TSLA",name:"Tesla",address:"0x322F0929c4625eD5bAd873c95208D54E1c003b2d"},
+  {sym:"MU",name:"Micron Technology",address:"0xfF080c8ce2E5feadaCa0Da81314Ae59D232d4afD"},
   {sym:"MSTR",name:"Strategy Inc.",address:"0xec262a75e413fAfD0dF80480274532C79D42da09"},
   {sym:"AAPL",name:"Apple",address:"0xaF3D76f1834A1d425780943C99Ea8A608f8a93f9"},
   {sym:"AMC",name:"AMC Entertainment",address:"0x05a3d1Cd21d0C88145E82600E62e7E496e0F222B"},
-  {sym:"COIN",name:"Coinbase",address:"0x6330D8C3178a418788dF01a47479c0ce7CCF450b"},
   {sym:"AMZN",name:"Amazon",address:"0x12f190a9F9d7D37a250758b26824B97CE941bF54"},
-  {sym:"MU",name:"Micron Technology",address:"0xfF080c8ce2E5feadaCa0Da81314Ae59D232d4afD"},
+  {sym:"AMD",name:"AMD",address:"0x86923f96303D656E4aa86D9d42D1e57ad2023fdC"},
   {sym:"PLTR",name:"Palantir Technologies",address:"0x894E1EC2D74FFE5AEF8Dc8A9e84686acCB964F2A"},
+  {sym:"COIN",name:"Coinbase",address:"0x6330D8C3178a418788dF01a47479c0ce7CCF450b"},
+  {sym:"DJT",name:"Trump Media & Technology Group",address:"0x1D11f0496982706C5e14A514D4E79F2e6BdE4516"},
+  {sym:"RDDT",name:"Reddit",address:"0x05b37Fb53A299a1b874A619e1c4C404D52C36F4C"},
   {sym:"MSFT",name:"Microsoft",address:"0xe93237C50D904957Cf27E7B1133b510C669c2e74"},
   {sym:"HIMS",name:"Hims & Hers Health",address:"0xCceE82fE024c36fA15E1005edE3E9e4787e23D09"},
+  {sym:"ANT",name:"Anthropic, PBC",address:"0xbbB6c29bCc3a1028A2B54310DF73F4F7A3bcB373"},
   {sym:"TTWO",name:"Take-Two Interactive Software",address:"0x5e81213613b6B86EaB4c6c50d718d34359459786"},
-  {sym:"DJT",name:"Trump Media & Technology Group",address:"0x1D11f0496982706C5e14A514D4E79F2e6BdE4516"},
-  {sym:"AMD",name:"AMD",address:"0x86923f96303D656E4aa86D9d42D1e57ad2023fdC"},
-  {sym:"INTC",name:"Intel",address:"0xc72b96e0E48ecd4DC75E1e45396e26300BC39681"},
-  {sym:"RDDT",name:"Reddit",address:"0x05b37Fb53A299a1b874A619e1c4C404D52C36F4C"},
-  {sym:"SGOV",name:"iShares 0-3 Month Treasury Bond ETF",address:"0x92FD66527192E3e61d4DDd13322Aa222DE86F9B5"},
-  {sym:"TSM",name:"Taiwan Semiconductor Manufacturing",address:"0x58FfE4a942d3885bAa22D7520691F611EF09e7AA"},
   {sym:"CRCL",name:"Circle Internet Group",address:"0xdF0992E440dD0be65BD8439b609d6D4366bf1CB5"},
-  {sym:"RBLX",name:"Roblox",address:"0xF0C4BF4C582cb3836e98394b1d4e7B7281101bE8"},
+  {sym:"INTC",name:"Intel",address:"0xc72b96e0E48ecd4DC75E1e45396e26300BC39681"},
+  {sym:"SGOV",name:"iShares 0-3 Month Treasury Bond ETF",address:"0x92FD66527192E3e61d4DDd13322Aa222DE86F9B5"},
   {sym:"SLV",name:"iShares Silver Trust",address:"0x411eFb0E7f985935DAec3D4C3ebaEa0d0AD7D89f"},
-  {sym:"MRNA",name:"Moderna",address:"0x43B07D15cE533bEc5476d70C22a78a1B2B662155"},
+  {sym:"TSM",name:"Taiwan Semiconductor Manufacturing",address:"0x58FfE4a942d3885bAa22D7520691F611EF09e7AA"},
+  {sym:"RBLX",name:"Roblox",address:"0xF0C4BF4C582cb3836e98394b1d4e7B7281101bE8"},
+  {sym:"SNDK",name:"Sandisk Corporation",address:"0xB90A19fF0Af67f7779afF50A882A9CfF42446400"},
+  {sym:"DELL",name:"Dell",address:"0x941ae714ec6d8130c7b75d67160ca08f1e7d11dd"},
   {sym:"LLY",name:"Eli Lilly",address:"0x8005d266423c7ea827372c9c864491e5786600ea"},
   {sym:"COST",name:"Costco",address:"0x4EA005168D7F09a7A0Ba9D1DEf21a479950E44C2"},
-  {sym:"TTEQ",name:"T. Rowe Price Technology ETF",address:"0x80E10255A83B257F5A8674D363F547842aa53b8e"},
+  {sym:"MRNA",name:"Moderna",address:"0x43B07D15cE533bEc5476d70C22a78a1B2B662155"},
   {sym:"LULU",name:"Lululemon",address:"0x4e62068525Ab11FE768e29dfD00ef909B9803016"},
+  {sym:"SNAP",name:"Snap",address:"0xF6589F11Bc40b669e584073F428B05562F568733"},
+  {sym:"BE",name:"Bloom Energy",address:"0x822cc93ffd030293e9842c30bbd678f530701867"},
+  {sym:"SKHY",name:"SK hynix ADS",address:"0x84CAb63bc87912E71ad199ff14A0bA45de68FeF8"},
   {sym:"AVGO",name:"Broadcom",address:"0x156E175DD063a8cE274C50654eF40e0032b3fbcF"},
   {sym:"NFLX",name:"Netflix",address:"0xE0444EF8BF4eD74f74FD73686e2ddF4C1c5591E8"},
-  {sym:"SNAP",name:"Snap",address:"0xF6589F11Bc40b669e584073F428B05562F568733"},
-  {sym:"SNDK",name:"Sandisk Corporation",address:"0xB90A19fF0Af67f7779afF50A882A9CfF42446400"},
   {sym:"IBM",name:"IBM",address:"0x980dcf6766FA79f5Cf0c4AAdb3ab477ff15a9619"},
+  {sym:"CRWV",name:"CoreWeave",address:"0x5f10a1c971b69e47e059e1dc91901b59b3fb49c3"},
   {sym:"BABA",name:"Alibaba",address:"0xad25Ac6C84D497db898fa1E8387bf6Af3532a1c4"},
-  {sym:"SKHY",name:"SK hynix ADS",address:"0x84CAb63bc87912E71ad199ff14A0bA45de68FeF8"},
+  {sym:"BMNR",name:"Bitmine Immersion Technologies",address:"0x9a7842eded60b0fe1e03eec342c82a397c821ed0"},
+  {sym:"PFE",name:"Pfizer",address:"0x7066a64c24e4206cd62e83bf198c1e7eb361f51e"},
+  {sym:"NBIS",name:"Nebius Group",address:"0x9d9c6684f596f66a64c030b93a886d51fd4d7931"},
+  {sym:"JNJ",name:"Johnson & Johnson",address:"0x03dfbbe0ac4e7bcdafd08ed41a400326b77d8c80"},
+  {sym:"BB",name:"BlackBerry",address:"0x48e39e56acdba37b09020c0b734a613c9a2f100a"},
+  {sym:"UPS",name:"UPS",address:"0xf23250dac154d05bb671cb0d0ebef3c635c79ce2"},
+  {sym:"FIG",name:"Figma",address:"0x41f4267525a8aff329540ef24fd83d9044758b33"},
+  {sym:"WYFI",name:"WhiteFiber",address:"0x9e7abd3c9139d14e4c86dce0e455aab7a0c2fb3e"},
+  {sym:"QUBT",name:"Quantum Computing",address:"0x59818904ab4ce163b3ce4ffb64f2d6ca02c434b4"},
+  {sym:"F",name:"Ford Motor",address:"0x25c288e6d899b9bc30160965ad9644c67e73be0c"},
+  {sym:"NET",name:"Cloudflare",address:"0x116f00968269b7bfbad4109ce591d6e74c0601d4"},
+  {sym:"RIVN",name:"Rivian Automotive",address:"0xb1bf26c1d20ff267a4f93550d1e0d06ac40a114b"},
+  {sym:"TTEQ",name:"T. Rowe Price Technology ETF",address:"0x80E10255A83B257F5A8674D363F547842aa53b8e"},
+  {sym:"USAR",name:"USA Rare Earth",address:"0xd917b029c761d264c6a312bbbcda868658ef86a6"},
+  {sym:"BULL",name:"Webull",address:"0xcef9027c7d6985b85f0ba431125073529a947a68"},
+  {sym:"LMT",name:"Lockheed Martin",address:"0x329fcaceb9ad6f9580dd5f643fed0646900d043c"},
+  {sym:"NU",name:"Nu Holdings",address:"0x408c14038a04f7bd235329e26d2bf569ee20e250"},
+  {sym:"PENG",name:"Penguin Solutions",address:"0x9b23573b156b52565012f5ce02cdf60afbaa70be"},
+  {sym:"BA",name:"Boeing",address:"0x4d21483a44bf67a86b77e3da301411880797d452"},
+  {sym:"GLXY",name:"Galaxy Digital",address:"0x2d427692e928fa156ec22acfabafa0447c5805b7"},
+  {sym:"SHOP",name:"Shopify",address:"0xf53f66751b1eff985311b693531e3290f600c410"},
+  {sym:"ASML",name:"ASML Holding",address:"0x47f93d52cbec7c6d2cfc080e154002370a60daea"},
 ];
 if(BOOT_RH)BASE_TOKENS.push(...STK_RH.map(s=>({symbol:s.sym,name:s.name,address:s.address,decimals:18})));
 const STK_FEED_ABI=["function latestRoundData() view returns (uint80 roundId,int256 answer,uint256 startedAt,uint256 updatedAt,uint80 answeredInRound)"];
@@ -14988,8 +15072,9 @@ async function stocksLoad(){
       const q=res[idx[i].q],f=idx[i].f>=0?res[idx[i].f]:null;
       try{
         if(q&&q.ok&&q.data&&q.data!=="0x"){
+          // اعشارِ توکن از خودِ ردیف (پیش‌فرض ۸؛ PAXG ۱۸). BigInt اول Number می‌شود و بعد تقسیم؛ برای این بزرگی‌ها دقتِ قیمت از دست نمی‌رود.
           const out=Number(idx[i].meta?iMetaQ.decodeFunctionResult("quoteExactInputSingleV3",q.data)[0]
-                                      :iQuoterCL.decodeFunctionResult("quoteExactInputSingle",q.data)[0])/1e8;
+                                      :iQuoterCL.decodeFunctionResult("quoteExactInputSingle",q.data)[0])/10**(s.dec||8);
           const p=100/out;
           if(out>0&&isFinite(p)&&p>0)px[s.sym]=p;
         }
@@ -15006,17 +15091,22 @@ async function stocksLoad(){
     stkData.px=px;stkData.ref=ref;stkData.refAt=refAt;stkData.loaded=true;stkData.failed=!gotAny;
     stkPaint();
   }).catch(()=>{if(seq!==stkSeq)return;stkData.failed=true;stkPaint();});
-  const gtP=gtJson(`${GT}/networks/${CHAIN.gtNetwork}/pools/multi/${STK.map(s=>s.pool).join(",")}`).then(j=>{
+  // ۳۹ استخر از سقفِ ۳۰ کلیدِ GT و سقفِ ۱۱۹۹ نویسه‌ی مسیرِ پراکسی بیشتر است: چند درخواست با stkChunks. شکستِ یک تکه فقط ردیف‌های خودش را «—» می‌گذارد.
+  const gtPools=STK.map(s=>s.pool);
+  const gtChunks=stkChunks(gtPools,`/networks/${CHAIN.gtNetwork}/pools/multi/`);
+  const gtP=Promise.all(gtChunks.map(ch=>gtJson(`${GT}/networks/${CHAIN.gtNetwork}/pools/multi/${ch.join(",")}`).catch(()=>null))).then(js=>{
     if(seq!==stkSeq)return;
     const vol={},chg={};
-    for(const row of ((j&&j.data)||[])){
-      const a=row&&row.attributes||{};
-      const id=String(row&&row.id||a.address||"").replace(/^base_/,"").toLowerCase();
-      const s=STK.find(x=>x.pool===id);
-      if(!s)continue;
-      const v=Number(a.volume_usd&&a.volume_usd.h24),c=Number(a.price_change_percentage&&a.price_change_percentage.h24);
-      if(isFinite(v))vol[s.sym]=v;
-      if(isFinite(c))chg[s.sym]=c;
+    for(const j of js){
+      for(const row of ((j&&j.data)||[])){
+        const a=row&&row.attributes||{};
+        const id=String(row&&row.id||a.address||"").replace(/^base_/,"").toLowerCase();
+        const s=STK.find(x=>x.pool===id);
+        if(!s)continue;
+        const v=Number(a.volume_usd&&a.volume_usd.h24),c=Number(a.price_change_percentage&&a.price_change_percentage.h24);
+        if(isFinite(v))vol[s.sym]=v;
+        if(isFinite(c))chg[s.sym]=c;
+      }
     }
     stkData.vol=vol;stkData.chg=chg;stkData.gtOk=Object.keys(vol).length>0;
     stkPaint();
@@ -15170,9 +15260,9 @@ function stkPaintLogos(){
     tokenLogo(t).then(url=>{if(activeChain==="base")stkAddLogo(av,url,gen);});
   });
 }
-const STK_LEDE_BASE="Tokenized stocks issued by Coinbase Onchain SPV Ltd (ADGM) as certificates representing a beneficial interest in the underlying share. The listed companies do not issue these tokens. Trade them on-chain any time against USDC; where shown, the reference price comes from Chainlink and moves only while the US market is open.";
+const STK_LEDE_BASE="Tokenized stocks issued by Coinbase Onchain SPV Ltd (ADGM) as certificates representing a beneficial interest in the underlying share. The listed companies do not issue these tokens. Trade them on-chain any time against USDC; where shown, the reference price comes from Chainlink and moves only while the US market is open. Gold row: Paxos Gold (PAXG), issued by Paxos Trust Company and backed by allocated gold bars.";
 const STK_NOTE_BASE="Prices are live quotes from the deepest Aerodrome pool for $100. Issuer terms: not offered to US persons. Not investment advice.";
-const STK_LEDE_SOL="Tokenized shares and ETFs issued by Backed (xStocks), each backed 1:1 by the real asset. Trade them on-chain any time against USDC; where shown, the reference price comes from Chainlink and moves only while the US market is open.";
+const STK_LEDE_SOL="Tokenized shares and ETFs issued by Backed (xStocks), each backed 1:1 by the real asset. Trade them on-chain any time against USDC; where shown, the reference price comes from Chainlink and moves only while the US market is open. Gold row: XAUt0, the omnichain form of Tether Gold (XAUt), backed by physical gold.";
 const STK_NOTE_SOL="Prices are the latest on-chain trade prices from GeckoTerminal; your swap quote comes from Jupiter. Issuer terms: not offered to US persons. Not investment advice.";
 const STK_LEDE_RH="Robinhood Stock Tokens: tokenised debt securities issued by Robinhood Assets (Jersey) Limited, one ERC-20 per stock or ETF. They are not offered to U.S. persons and are restricted in Canada, the United Kingdom and Switzerland. Trade them on-chain any time against USDG.";
 const STK_NOTE_RH="Prices are the latest on-chain trade prices from GeckoTerminal; your swap quote comes from the pools on Robinhood Chain. Not investment advice.";
@@ -15191,7 +15281,7 @@ function stkChainPaint(){
     const td1=mk("td"),tk=mk("div","tk"),nm=mk("span","nm");
     nm.append(mk("b",null,s.sym),mk("small",null,s.name));
     // سولانا/Base: پسوندِ x/c حذف؛ نمادهای Robinhood پسوند ندارند
-    tk.append(mk("span","av",rh?s.sym.slice(0,4):s.sym.slice(0,-1).slice(0,4)),nm);td1.append(tk);
+    tk.append(mk("span","av",rh||s.kind==="gold"?s.sym.slice(0,4):s.sym.slice(0,-1).slice(0,4)),nm);td1.append(tk);
     const td2=mk("td","cPx");td2.append(mk("span","v","—"),mk("small"));
     const td3=mk("td","colRef");td3.append(mk("span","v","—"),mk("small","gap"));
     const td4=mk("td","colVol","—");

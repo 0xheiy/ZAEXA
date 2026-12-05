@@ -767,10 +767,11 @@ export async function runBadgesCases(ok, worker) {
   // ---------- برابریِ فهرستِ سهام با web/index.html ----------
   {
     const idx = read("../web/index.html");
-    const found = [...idx.matchAll(/\{symbol:"([A-Z]+c)",name:"[^"]*",address:"(0x[0-9a-fA-F]{40})",decimals:8\}/g)].map((m) => m[2].toLowerCase());
+    const found = [...idx.matchAll(/\{symbol:"([A-Z.]+c)",name:"[^"]*",address:"(0x[0-9a-fA-F]{40})",decimals:8\}/g)].map((m) => m[2].toLowerCase());
     const mine = [...BASE_STOCKS].sort(), theirs = [...found].sort();
-    ok(found.length === 13 && JSON.stringify(mine) === JSON.stringify(theirs), "[badges stocks] the worker's B20 list equals the BASE_TOKENS stock rows of web/index.html (" + found.length + " vs " + BASE_STOCKS.length + ")");
-    ok(BASE_STOCKS.includes("0xb20000000000000000000016e38fd364d271ba28") && new Set(BASE_STOCKS).size === 13, "[badges stocks] 13 distinct addresses incl. ANTc");
+    ok(found.length === 38 && JSON.stringify(mine) === JSON.stringify(theirs), "[badges stocks] the worker's B20 list equals the BASE_TOKENS stock rows of web/index.html (" + found.length + " vs " + BASE_STOCKS.length + ")");
+    ok(BASE_STOCKS.includes("0xb20000000000000000000016e38fd364d271ba28") && new Set(BASE_STOCKS).size === 38, "[badges stocks] 38 distinct addresses incl. ANTc");
+    ok(BASE_STOCKS.length === 38 && BASE_STOCKS.includes("0xb20000000000000000000058b8c947e44011dfe6") && !BASE_STOCKS.includes("0xe904aea5e1b110c9174728fa2effc8aed19e98ef"), "[badges stocks gold] 38 stock addresses incl. the new NFLXc 0xb2…dfe6; Paxos Gold (PAXG) is not a stock and is not in the list");
     const apptitles = /BADGE_DEF=\[([\s\S]*?)\];/.exec(idx);
     ok(!!apptitles && BADGE_IDS.every((id) => apptitles[1].includes('"' + BADGE_TITLES[id] + '"')), "[badges stocks] the app's badge titles equal the worker's");
   }
