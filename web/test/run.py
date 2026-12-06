@@ -10731,7 +10731,7 @@ async def main():
             return await pg.evaluate("""(m) => {
                 const saved = lastDirect;
                 lastDirect = lastDirect.map(r =>
-                    r.venue && r.venue.dex.id === "uniswap-v3"
+                    r.venue && /^uniswap-v[234]$/.test(r.venue.dex.id)
                         ? (m === "worse" && r.out ? Object.assign({}, r, {out: (r.out * 99n) / 100n})
                                                   : Object.assign({}, r, {out: null, status: "unknown"}))
                         : r);
@@ -10752,11 +10752,29 @@ async def main():
         print("[vs uniswap:uniswap-silent] %s" % r["v"])
         assert r["v"] == "unknown", \
             "with no Uniswap quote we cannot claim an edge: " + r["v"]
+        # [vs uniswap all versions] ۶ دسامبر — یک استخرِ Uniswap V4 که به‌اندازه‌ی مسیرِ ما می‌دهد باید «same» بدهد؛
+        # پیش‌تر فقط v3 شمرده می‌شد و ادعای «+۲۰٪» در حالی نشان داده می‌شد که v4ِ همان فهرست تقریباً همان را می‌داد.
+        r = await pg.evaluate("""() => {
+            const saved = lastDirect;
+            const v4 = DEXES.find(d => d.id === "uniswap-v4");
+            const v3 = lastDirect.filter(r => r.venue && r.venue.dex.id === "uniswap-v3" && r.out)
+                                 .map(r => Object.assign({}, r, {out: (r.out * 80n) / 100n}));
+            lastDirect = lastDirect.filter(r => !(r.venue && /^uniswap-v[234]$/.test(r.venue.dex.id)))
+                .concat(v3, [{venue: {dex: v4, label: "Uniswap V4 test"}, out: currentPlan.totalOut, status: "ok"}]);
+            renderVsUniswap(currentPlan);
+            const out = {v: document.getElementById("kVs").innerText, hasV4: !!v4, v3n: v3.length};
+            lastDirect = saved; renderVsUniswap(currentPlan);
+            return out;
+        }""")
+        print("[vs uniswap all versions] v3 at 80%% + v4 equal to our route → %s" % r["v"])
+        assert r["hasV4"] and r["v3n"] > 0, "[vs uniswap all versions] fixture needs a Uniswap V3 row and DEXES uniswap-v4: %s" % r
+        assert r["v"] == "same", \
+            "[vs uniswap all versions] a Uniswap V4 pool that pays as much as our route must make the claim 'same', got " + r["v"]
         rows = await pg.eval_on_selector_all(
             "#venueBody .vrow", "els => els.map(e => e.innerText.replace(/\\n+/g, ' | '))")
         for r in rows:
             print("        ", r)
-        assert any("best" in r.lower() for r in rows), "no best venue marked"
+        assert any("best direct" in r.lower() for r in rows), "no best venue marked (label must read 'best direct', it is the best single direct pool, not the route)"
         assert any("no pool" in r for r in rows), "empty pools must be shown, not hidden"
         # هر دو نسل V3 باید در جدول باشند. پنکیک نسل اول است (0x414bf389) و
         # قبلاً با kind=V3 ثبت شده بود، یعنی به تابعی صدا زده می‌شد که ندارد.

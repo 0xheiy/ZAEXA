@@ -8738,7 +8738,7 @@ function renderVenues(direct,plan){
     const bps=best&&best.out>0n?Number(((r.out-best.out)*10000n)/best.out)/100:0;
     const rel=best&&best.out>0n?Number((r.out*100n)/best.out):0;
     h+=`<div class="vrow ${isBest?"win":""}"><i class="vdot ${r.venue.dex.cls}"></i>
-      <span class="vname">${esc(venueLabel(r.venue))}${isBest?'<span class="vtag">best</span>':""}</span>
+      <span class="vname">${esc(venueLabel(r.venue))}${isBest?'<span class="vtag">best direct</span>':""}</span>
       <span class="bar"><i style="width:${Math.max(4,rel)}%"></i></span>
       <span class="vout"><span class="a mono">${fmt(r.out,tokenOut.decimals)}</span>
       <span class="d mono ${bps<0?"neg":""}">${isBest?esc(tokenOut.symbol):bps.toFixed(2)+"%"}</span></span></div>`;
@@ -8770,7 +8770,10 @@ function renderVsUniswap(plan){
   if(!el||!row)return;
   const set=(txt,color,tip)=>{el.textContent=txt;el.style.color=color||"";row.title=tip||"";};
 
-  const uniRows=lastDirect.filter(r=>r.venue&&r.venue.dex.id==="uniswap-v3");
+  /* ۶ دسامبر — «یونی‌سواپ» یعنی هر سه نسخه (v2، v3، v4). پیش‌تر فقط v3 شمرده می‌شد و روی یک سواپِ واقعیِ DEGEN
+     «+۲۰٫۹۵٪» نشان داد، در حالی که استخرِ v4ِ همان فهرست ۵۰٬۴۷۰ می‌داد (مزیتِ واقعی ≈ ۳٫۹٪). کاوشگرِ [vs uniswap all versions]. */
+  const UNI_IDS=["uniswap-v2","uniswap-v3","uniswap-v4"];
+  const uniRows=lastDirect.filter(r=>r.venue&&UNI_IDS.includes(r.venue.dex.id));
   if(!uniRows.length||!plan||plan.totalOut<=0n)return set("—","var(--tx3)","");
 
   const priced=uniRows.filter(r=>r.out&&r.out>0n);
