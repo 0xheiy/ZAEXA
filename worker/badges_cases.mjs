@@ -260,6 +260,32 @@ export async function runBadgesCases(ok, worker) {
     kv.m.delete("badges:cur:base:" + V5.addr); kv.m.delete("badges:cur:base:" + V6.addr);
     await withWorld(W, () => runBadgesPass(ENV(kv), DEPS()));
     const after = JSON.stringify([...kv.m.entries()].filter(([k]) => k.startsWith("badge:u:")));
+    {
+      // [badges weekly] ۶ دسامبر — شمارِ هفتگیِ کیف‌های یکتا: همه‌ی سواپ‌های رمزگشایی‌شده (هر مبلغی، حتی بی‌طرفِ اتر/استیبل)،
+      // بازپخش دوبار نمی‌شمارد، هیچ آدرسِ خامی در KV نیست، و خروجی فقط پشتِ RUN_KEY است.
+      const wkRaw = kv.m.get("stats:wk:2026-W48");
+      const wk = wkRaw ? JSON.parse(wkRaw) : null;
+      const expect = new Set(W.logs.map((l) => l.topics[1].toLowerCase())).size;
+      ok(wk && wk.base.length === expect && wk.rh.length === 0 && wk.sw.length === W.logs.length,
+        "[badges weekly] week 2026-W48 counts every decoded swap's wallet once (" + expect + " wallets, " + W.logs.length + " swaps) after a pass and its replay: " + wkRaw);
+      ok(!/0x[0-9a-f]{40}/i.test(wkRaw || ""), "[badges weekly] the weekly record holds short hashes only, never a raw address");
+      const route = (hdr) => badgesRoute(new Request("https://zaexa.com/badges/weekly.json", { headers: hdr || {} }), new URL("https://zaexa.com/badges/weekly.json"), ENV(kv, { RUN_KEY: "rk-test" }));
+      const r404 = await route(), rBad = await route({ "x-run-key": "nope" }), rOk = await route({ "x-run-key": "rk-test" });
+      ok(r404.status === 404 && rBad.status === 404, "[badges weekly] /badges/weekly.json without or with a wrong x-run-key is 404: " + r404.status + "/" + rBad.status);
+      const body = await rOk.text();
+      const j = JSON.parse(body);
+      const w48 = j.weeks.find((x) => x.week === "2026-W48");
+      ok(rOk.status === 200 && rOk.headers.get("x-robots-tag") === "noindex" && rOk.headers.get("cache-control") === "no-store" && j.weeks.length === 8,
+        "[badges weekly] with the run key: 200, noindex, no-store, 8 weeks: " + rOk.status + " " + j.weeks.length);
+      ok(!/0x[0-9a-f]{40}|"sw"|"base":\[/.test(body), "[badges weekly] the response carries counts only, no addresses or hashes: " + body.slice(0, 200));
+      const isNowWeek = j.weeks[0].week; // ۸ هفته از امروزِ واقعی؛ W48 فقط وقتی در بازه است چک می‌شود
+      if (w48) ok(w48.wallets.base === expect && w48.wallets.total === expect && w48.swaps === W.logs.length, "[badges weekly] counts for W48: " + JSON.stringify(w48));
+      const kvBad = { get: async () => { throw new Error("kv down"); }, put: async () => {} };
+      const rU = await badgesRoute(new Request("https://zaexa.com/badges/weekly.json", { headers: { "x-run-key": "rk-test" } }), new URL("https://zaexa.com/badges/weekly.json"), ENV(kvBad, { RUN_KEY: "rk-test" }));
+      const jU = JSON.parse(await rU.text());
+      ok(jU.weeks.every((x) => x.unknown === true && x.wallets === undefined), "[badges weekly] a KV read failure reads 'unknown', never 0: " + JSON.stringify(jU.weeks[0]) + " " + isNowWeek);
+      console.log("[badges weekly] weekly unique swapping wallets per ISO week (Base + Robinhood), replay-safe, hashes only, counts behind RUN_KEY, unknown never 0");
+    }
     ok(before === after, "[badges dedupe] re-reading the whole history (cursor lost) changes no user record");
     // کارتِ دوم: دومین گذر فقط همان یک ohlcv را از KV می‌گیرد
     const gt0 = W.gtCalls.length;

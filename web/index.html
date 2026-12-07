@@ -4548,8 +4548,14 @@ function buildParts(plan){
     h.venue.feeTier||0,!!h.venue.stable,E.getAddress(venueFactory(h.venue)),
     h.venue.tickSpacing||0]),p.amountIn]);
 }
+/* ۶ دسامبر — آمادگیِ کارمزد: هر عددی که «به کاربر می‌رسد» خالص از کارمزدِ پروتکل است. کارمزدِ v6 یا از ورودی
+   برداشته می‌شود یا در اولین گامِ هر شاخه که به توکنِ فهرست‌شده می‌رسد؛ هر دو تقریباً همان کسرِ feeBps از ارزشِ سفارش‌اند.
+   کسرِ متناسب از خروجیِ ناخالص حدِ پایینِ امن است (AMM مقعر است: خروجیِ ۹۹٪ِ ورودی ≥ ۹۹٪ِ خروجی) — پس minAmountOut
+   هرگز سخت‌تر از واقعیت نمی‌شود. با feeBps=0 همه‌چیز دقیقاً مثلِ قبل است. کاوشگرِ [fee net]. */
+function netOfFee(x){return (x*BigInt(10000-(feeBps||0)))/10000n;}
+function grossForNet(x){const f=10000-(feeBps||0);return f>0?(x*10000n+BigInt(f)-1n)/BigInt(f):x;}
 function minOutOf(plan){
-  const afterFee=(plan.totalOut*BigInt(10000-feeBps))/10000n;
+  const afterFee=netOfFee(plan.totalOut);
   return (afterFee*BigInt(10000-slippageBps))/10000n;
 }
 
@@ -8639,7 +8645,8 @@ async function runQuote(opts){
     $("venueMeta").textContent="solving…";
     const st=newStats();
     try{
-      const r=await solveForOutput(tokenIn,tokenOut,target,st,seq);
+      // هدفِ کاربر خالص است؛ حل‌کننده باید ناخالصِ متناظر را بخواهد تا بعد از کارمزد همان برسد
+      const r=await solveForOutput(tokenIn,tokenOut,grossForNet(target),st,seq);
       if(seq!==quoteSeq||r===null)return;
       if(r.fail){
         setNotice(noRouteNote(st,`Nothing on Base can deliver ${esc(tokenOut.symbol)} from ${esc(tokenIn.symbol)}.`));
@@ -8786,7 +8793,9 @@ function renderVsUniswap(plan){
 
   let best=priced[0].out;
   priced.forEach(r=>{if(r.out>best)best=r.out;});
-  const bps=Number(((plan.totalOut-best)*10000n)/best)/100;
+  // مقایسه با خالصِ ما: یونی‌سواپِ مستقیم کارمزدِ زکسا را نمی‌گیرد، پس ادعا باید بعد از کارمزد صادق بماند
+  const ours=netOfFee(plan.totalOut);
+  const bps=Number(((ours-best)*10000n)/best)/100;
   const gasNote=" Output only — our route goes through the Zaexa contract, so gas is slightly higher than a direct swap.";
 
   if(Math.abs(bps)<0.01)
@@ -8795,7 +8804,7 @@ function renderVsUniswap(plan){
     return set(bps.toFixed(2)+"%","var(--warn)",
       "Uniswap direct pays more right now. Swapping there instead would be better."+gasNote);
 
-  const extra=plan.totalOut-best;
+  const extra=ours-best;
   set("+"+bps.toFixed(2)+"%","var(--pos)",
       "+"+fmt(extra,tokenOut.decimals)+" "+tokenOut.symbol+
       " more than the best direct Uniswap pool."+gasNote);
@@ -8819,8 +8828,8 @@ const VENUE_COLOR={ "uniswap-v2":"#FF007A","uniswap-v3":"#FF007A","uniswap-v4":"
 "sushiswap":"#E86FD0","alienbase":"#9BE15D" };
 function renderPlan(plan,reverse){
   if(!reverse)
-    $("amtOut").value=fmtOutField(Number(E.formatUnits(plan.totalOut,tokenOut.decimals)));
-  const rate=Number(E.formatUnits(plan.totalOut,tokenOut.decimals))/
+    $("amtOut").value=fmtOutField(Number(E.formatUnits(netOfFee(plan.totalOut),tokenOut.decimals)));
+  const rate=Number(E.formatUnits(netOfFee(plan.totalOut),tokenOut.decimals))/
              Number(E.formatUnits(plan.totalIn,tokenIn.decimals));
   $("kRate").textContent="1 "+tokenIn.symbol+" = "+rate.toLocaleString("en-US",{maximumFractionDigits:6})+" "+tokenOut.symbol;
   const im=plan.impact,el=$("kImpact");
@@ -8831,7 +8840,7 @@ function renderPlan(plan,reverse){
   if(rv){
     rv.innerHTML=reverse
       ? `Solved for your target: pay <b>${fmt(plan.totalIn,tokenIn.decimals)} ${esc(tokenIn.symbol)}</b>
-         for about <b>${fmt(plan.totalOut,tokenOut.decimals)} ${esc(tokenOut.symbol)}</b>.
+         for about <b>${fmt(netOfFee(plan.totalOut),tokenOut.decimals)} ${esc(tokenOut.symbol)}</b>.
          AMMs price by input, so it can drift slightly.`
       : "";
     rv.title=rv.textContent.replace(/\s+/g," ").trim();

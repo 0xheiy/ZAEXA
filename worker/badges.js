@@ -375,6 +375,40 @@ const KEY_ETHUSD = (d) => "badges:ethusd:" + d;
 const KEY_ETHPOOL = "badges:ethpool";
 export const KEY_STATUS = "badges:status";
 export const KEY_USER = (a) => "badge:u:" + String(a).toLowerCase();
+/* ۶ دسامبر — شمارِ هفتگیِ کیف‌های یکتایی که سواپ زده‌اند (همه‌ی سواپ‌های اجراکننده، هر مبلغی).
+   فقط درهمِ کوتاهِ آدرس و شمار نگه داشته می‌شود؛ خروجی فقط عدد است و پشتِ RUN_KEY. هفته = هفته‌ی ISOِ
+   زمانِ *گذر* (نه زمانِ بلاک) تا هیچ RPCِ اضافه‌ای خرج نشود — ایندکس ۱۰ بلاک عقب است، پس عملاً همان هفته. */
+export const KEY_WEEK = (w) => "stats:wk:" + w;
+export const WEEKS_SHOWN = 8;
+export function isoWeek(ms) {
+  const d = new Date(ms);
+  const t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  const day = new Date(t).getUTCDay() || 7;           // دوشنبه=۱ … یکشنبه=۷
+  const thu = new Date(t + (4 - day) * 86400000);      // پنجشنبه‌ی همان هفته سالِ ISO را تعیین می‌کند
+  const y = thu.getUTCFullYear();
+  const wk = Math.floor((thu - Date.UTC(y, 0, 1)) / 86400000 / 7) + 1;
+  return y + "-W" + String(wk).padStart(2, "0");
+}
+export function emptyWeek() { return { v: 1, base: [], rh: [], sw: [] }; }
+async function shortHash(s) {
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("zx-wk:" + s));
+  return [...new Uint8Array(b).slice(0, 8)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+/* یک سواپ را در شمارِ هفته می‌نشاند؛ dedupe با درهمِ (زنجیره:تراکنش:لاگ) پس بازپخش دوبار نمی‌شمارد. */
+export async function noteWeekly(rec, chain, user, tx, logIndex) {
+  const sk = await shortHash(chain + ":" + String(tx).toLowerCase() + ":" + logIndex);
+  if (rec.sw.includes(sk)) return false;
+  rec.sw.push(sk);
+  const uk = await shortHash(String(user).toLowerCase());
+  const list = chain === "rh" ? rec.rh : rec.base;
+  if (!list.includes(uk)) list.push(uk);
+  return true;
+}
+export function weekCounts(week, rec) {
+  const r = rec || emptyWeek();
+  const all = new Set([...(r.base || []), ...(r.rh || [])]);
+  return { week, wallets: { base: (r.base || []).length, rh: (r.rh || []).length, total: all.size }, swaps: (r.sw || []).length };
+}
 
 class Unknown extends Error {}
 
@@ -682,6 +716,7 @@ async function applyLogs(ctx, cfg, exec, logs, from, to) {
         if (log.removed) throw new Unknown("removed");
         const ev = decodeSwapped(log, exec.ver);
         if (!ev) throw new Unknown("decode");
+        if (ctx.week && await noteWeekly(ctx.week.rec, cfg.id, ev.user, log.transactionHash, toNum(log.logIndex))) ctx.week.dirty = true;
         const c = classifySwap(ev, cfg);
         if (c.kind !== "skip") {
           let usd = c.kind === "usd" ? c.usd : null;
@@ -958,6 +993,13 @@ export async function runBadgesPass(env, deps) {
       rpcLeft: BADGES_RPC_MAX, chainLeft: 0, rpcUsed: 0, gtLeft: BADGES_GT_MAX,
       dead: new Set(), ts: new Map(), prices: new Map(), users: new Map(), counted: 0,
     };
+    /* شمارِ هفته: خواندنِ ناموفق = این گذر چیزی نمی‌نویسد (هرگز روی رکوردِ ناخوانده بازنویسی نمی‌کنیم). */
+    const wk = isoWeek(ctx.now());
+    try {
+      const raw = await kv.get(KEY_WEEK(wk));
+      const rec = raw ? JSON.parse(raw) : emptyWeek();
+      if (rec && Array.isArray(rec.base) && Array.isArray(rec.rh) && Array.isArray(rec.sw)) ctx.week = { key: KEY_WEEK(wk), rec, dirty: false };
+    } catch (e) { ctx.week = null; }
     let prev = null;
     try { prev = JSON.parse((await kv.get(KEY_STATUS)) || "null"); } catch (e) { prev = null; }
     const status = { base: prev && prev.base ? prev.base : null, rh: prev && prev.rh ? prev.rh : null };
@@ -969,6 +1011,8 @@ export async function runBadgesPass(env, deps) {
       catch (e) { status[id] = { ...(status[id] || {}), complete: false, stale: true, why: "unknown" }; }
     }
     try { await kv.put(KEY_STATUS, JSON.stringify(status)); } catch (e) { /* بعدی */ }
+    // حداکثر یک نوشتن در هر گذر و فقط وقتی چیزی عوض شد (سقفِ ۱۰۰۰ نوشتنِ KV در روز)
+    if (ctx.week && ctx.week.dirty) { try { await kv.put(ctx.week.key, JSON.stringify(ctx.week.rec)); } catch (e) { /* بعدی؛ dedupe بازپخش را امن می‌کند */ } }
     return { rpc: ctx.rpcUsed, counted: ctx.counted, status };
   } catch (e) {
     return { error: true };
@@ -1091,6 +1135,22 @@ export async function badgesRoute(request, url, env) {
     const st = await readStatus(kv);
     return new Response(JSON.stringify(statusDoc(st)), { status: 200, headers: {
       "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "access-control-allow-origin": "*", ...NOINDEX } });
+  }
+  if (p === "/badges/weekly.json") {
+    /* فقط با هدرِ x-run-key = env.RUN_KEY؛ نبودِ کلید و کلیدِ غلط هر دو ۴۰۴ (مثلِ /report/run). خروجی فقط عدد است. */
+    const want = (env && typeof env.RUN_KEY === "string" && env.RUN_KEY) || "";
+    if (!want || (request.headers.get("x-run-key") || "") !== want) return notFound();
+    const kv = env && env.ZX_KV;
+    const H = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...NOINDEX };
+    if (!kv) return new Response(JSON.stringify({ error: "unavailable" }), { status: 503, headers: H });
+    const now = Date.now(), weeks = [];
+    for (let i = 0; i < WEEKS_SHOWN; i++) {
+      const w = isoWeek(now - i * 7 * 86400000);
+      let rec = null, known = true;
+      try { const raw = await kv.get(KEY_WEEK(w)); rec = raw ? JSON.parse(raw) : null; } catch (e) { known = false; }
+      weeks.push(known ? weekCounts(w, rec) : { week: w, unknown: true }); // خواندنِ ناموفق هرگز صفر نیست
+    }
+    return new Response(head ? null : JSON.stringify({ chains: ["base", "rh"], note: "executor swaps on Base and Robinhood only", weeks }), { status: 200, headers: H });
   }
   const m = ADDR_PATH.exec(p);
   if (m) {

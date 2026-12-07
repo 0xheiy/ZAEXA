@@ -10770,6 +10770,35 @@ async def main():
         assert r["hasV4"] and r["v3n"] > 0, "[vs uniswap all versions] fixture needs a Uniswap V3 row and DEXES uniswap-v4: %s" % r
         assert r["v"] == "same", \
             "[vs uniswap all versions] a Uniswap V4 pool that pays as much as our route must make the claim 'same', got " + r["v"]
+
+        # [fee net] ۶ دسامبر — آمادگیِ کارمزد: با feeBps=100 هر عددِ «به کاربر می‌رسد» خالص است (You receive، نرخ، حداقل،
+        # مقایسه با یونی‌سواپ) و حل‌کننده‌ی معکوس ناخالصِ متناظر را می‌خواهد. با feeBps=0 همه‌چیز همان قبلی است.
+        r = await pg.evaluate("""() => {
+            const plan = currentPlan, saved = feeBps, savedDirect = lastDirect;
+            const read = () => ({out: document.getElementById("amtOut").value, min: document.getElementById("kMin").textContent,
+                                 vs: document.getElementById("kVs").innerText, fee: document.getElementById("kFee").textContent});
+            renderPlan(plan, false); const zero = read();
+            const v4 = DEXES.find(d => d.id === "uniswap-v4");
+            lastDirect = savedDirect.filter(x => !(x.venue && /^uniswap-v[234]$/.test(x.venue.dex.id)))
+                .concat([{venue: {dex: v4, label: "Uniswap V4 test"}, out: plan.totalOut, status: "ok"}]);
+            feeBps = 100; renderPlan(plan, false); const one = read();
+            const expOut = fmtOutField(Number(E.formatUnits((plan.totalOut * 9900n) / 10000n, tokenOut.decimals)));
+            const t = 123456789n, g = grossForNet(t);
+            const rev = {g: g.toString(), back: netOfFee(g) >= t, tight: netOfFee(g - 1n) < t};
+            feeBps = saved; lastDirect = savedDirect; renderPlan(plan, false); const after = read();
+            const gross0 = fmtOutField(Number(E.formatUnits(plan.totalOut, tokenOut.decimals)));
+            return {zero, one, after, expOut, gross0, rev};
+        }""")
+        print("[fee net] fee 0: out=%s min=%s | fee 1%%: out=%s min=%s vs=%s fee=%s | reverse gross=%s"
+              % (r["zero"]["out"], r["zero"]["min"], r["one"]["out"], r["one"]["min"], r["one"]["vs"], r["one"]["fee"], r["rev"]["g"]))
+        assert r["zero"]["out"] == r["gross0"] and r["after"] == r["zero"], \
+            "[fee net] with feeBps=0 the shown output must be the plain quote and rendering must be unchanged: %s" % r
+        assert r["one"]["out"] == r["expOut"] and r["one"]["out"] != r["zero"]["out"], \
+            "[fee net] with a 1%% fee 'You receive' must show the quote net of fee: %s" % r
+        assert r["one"]["min"] != r["zero"]["min"] and r["one"]["fee"] == "1.00%", "[fee net] minimum and fee row follow feeBps: %s" % r
+        assert r["one"]["vs"] == "-1.00%", \
+            "[fee net] a Uniswap pool paying our gross quote must beat us by the fee once the fee is on, got " + r["one"]["vs"]
+        assert r["rev"]["back"] and r["rev"]["tight"], "[fee net] reverse mode must ask the solver for the smallest gross that nets the target: %s" % r["rev"]
         rows = await pg.eval_on_selector_all(
             "#venueBody .vrow", "els => els.map(e => e.innerText.replace(/\\n+/g, ' | '))")
         for r in rows:
