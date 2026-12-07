@@ -5279,7 +5279,10 @@ let devNotice="";
     }
     if(!had)return;
     if(/^0x[0-9a-fA-F]{40}$/.test(val||"")&&!/^0x0{40}$/.test(val)){
-      try{if(!localStorage.getItem(REF_KEY))localStorage.setItem(REF_KEY,val.toLowerCase());}catch(e){}
+      /* ۷ دسامبر — آخرین لینکِ معتبر برنده است (پیش‌تر اولین لمس). روی سنجشِ واقعیِ حسام، دعوتِ قدیمیِ ذخیره‌شده در همان
+         مرورگر جای لینکِ تازه را گرفت و نشان به کیفِ دیگری رسید. تقلب بیشتر نمی‌شود: باز فقط اولین سواپِ ≥۵$ِ هر کیف
+         معرف را تعیین می‌کند (worker/badges.js). ref نامعتبر/صفر به دعوتِ ذخیره‌شده دست نمی‌زند. کاوشگرِ [ref capture]. */
+      try{localStorage.setItem(REF_KEY,val.toLowerCase());}catch(e){}
     }
     history.replaceState(history.state,"",location.pathname+(keep.length?"?"+keep.join("&"):"")+location.hash);
   }catch(e){}

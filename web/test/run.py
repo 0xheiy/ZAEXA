@@ -27602,7 +27602,7 @@ def bdg_extra_factory(state=None):
 
 
 async def check_ref_capture(p, errors):
-    """[ref capture] ?ref در بوت: ذخیره‌ی حروفِ کوچک، اولین لمس برنده، حذفِ فقط همان پارامتر، نامعتبر/صفر نادیده، ذخیره‌سازِ خراب = بی‌خطا."""
+    """[ref capture] ?ref در بوت: ذخیره‌ی حروفِ کوچک، آخرین لینکِ معتبر برنده (از ۷ دسامبر)، حذفِ فقط همان پارامتر، نامعتبر/صفر نادیده و به دعوتِ قبلی دست نمی‌زند، ذخیره‌سازِ خراب = بی‌خطا."""
     srv, origin = fb_serve()
     b = await p.chromium.launch()
     errs = []
@@ -27620,7 +27620,13 @@ async def check_ref_capture(p, errors):
         await pg.goto(origin + "/app?ref=%s#folio" % REF_B)
         await ready(pg)
         s2 = await pg.evaluate(SNAP)
-        assert s2["ref"] == REF_A.lower() and "ref" not in s2["search"], "[ref capture] a second visit with a different ref never overwrites (first touch wins): %s" % s2
+        assert s2["ref"] == REF_B.lower() and "ref" not in s2["search"], "[ref capture] a later visit with a different valid ref replaces the stored one (last link wins): %s" % s2
+        # نامعتبر/صفر هرگز دعوتِ ذخیره‌شده را پاک یا عوض نمی‌کند
+        for bad in ("0x123", "0x" + "0" * 40, "0x" + "g" * 40):
+            await pg.goto(origin + "/app?ref=%s#folio" % bad)
+            await ready(pg)
+            sb = await pg.evaluate(SNAP)
+            assert sb["ref"] == REF_B.lower() and "ref=" not in sb["search"], "[ref capture] an invalid / zero ref (%r) must leave the stored invite untouched: %s" % (bad, sb)
         await pg.context.close()
         for q in ("0x123", "0x" + "0" * 40, "0x" + "g" * 40, "", "0x" + "ab" * 20 + "00", "reference"):
             pg = await env.open(path="/app?ref=%s" % q + ("&reference=keep" if q == "reference" else ""), hash_="#folio", init=[bdg_seen_js(BDG_IDS)])
@@ -27637,7 +27643,7 @@ async def check_ref_capture(p, errors):
         assert not [e for e in errs[before:] if "PAGEERROR" in e], "[ref capture] a throwing localStorage must not raise a page error: %s" % errs[before:]
         await pg.context.close()
         assert not [e for e in errs if "PAGEERROR" in e], "[ref capture] page errors: %s" % errs
-        print("[ref capture] valid ?ref stored lower-case under zx.ref and removed from the URL alone (other params + hash kept); a later different ref never overwrites; short/zero/non-hex/too long ignored (a param named reference survives); throwing localStorage = feature off, no page error")
+        print("[ref capture] valid ?ref stored lower-case under zx.ref and removed from the URL alone (other params + hash kept); a later different valid ref replaces it (last link wins) while invalid/zero never touch it; short/zero/non-hex/too long ignored (a param named reference survives); throwing localStorage = feature off, no page error")
     finally:
         await b.close()
         srv.shutdown()
