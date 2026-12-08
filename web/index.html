@@ -2100,10 +2100,13 @@ html[data-rh] .mktSwitch a[data-mkt="pairs"]{pointer-events:none;opacity:.55}
 /* دکمه‌های اتصالِ کیف‌پول و دکمه‌ی اصلی — ۴ اکتبر، به خواستِ مالک: تخت (همان گرادیان)، و فقط وقتی
    فشرده می‌شوند به داخل فرو می‌روند — همان زبانِ نوارِ تب‌ها و دکمه‌ی تنظیمات. هیچ جابه‌جایی‌ای ندارند.
    ۴ اکتبر عصر: دکمه‌ی Trade صفحه‌ی توکن هم به همین گروه آمد (قبلاً سه‌بعدی و برجسته بود). */
-.cta:not(:disabled),.cta,#connectBtn.solid,#solConnectBtn.solid,.chip.solid[data-act="connect"],.tkTrade{background:var(--grad);border:0;border-radius:999px;box-shadow:0 2px 6px -2px var(--soft-lo);transform:none;transition:filter .16s,box-shadow .12s}
+/* ۷ دسامبر، به خواستِ مالک: دکمه‌ی Connect walletِ دیده‌بان و دکمه‌ی Checkِ Exit value هم به همین گروهِ تخت آمدند (قبلاً برجسته بودند و با بقیه نمی‌خواندند). */
+.cta:not(:disabled),.cta,#connectBtn.solid,#solConnectBtn.solid,.chip.solid[data-act="connect"],.wlConnect.solid,#exitGo.solid,.tkTrade{background:var(--grad);border:0;border-radius:999px;box-shadow:0 2px 6px -2px var(--soft-lo);transform:none;transition:filter .16s,box-shadow .12s}
 .cta:disabled{background:var(--raise);color:var(--tx3);box-shadow:none}
-.cta:hover:not(:disabled),#connectBtn.solid:hover,#solConnectBtn.solid:hover,.chip.solid[data-act="connect"]:hover,.tkTrade:hover{transform:none;filter:brightness(1.05);box-shadow:0 2px 6px -2px var(--soft-lo)}
-.cta:active:not(:disabled),#connectBtn.solid:active,#solConnectBtn.solid:active,.chip.solid[data-act="connect"]:active,.tkTrade:active{transform:none;filter:none;box-shadow:inset 2px 2px 5px var(--soft-lo),inset -2px -2px 5px var(--soft-hi)}
+.cta:hover:not(:disabled),#connectBtn.solid:hover,#solConnectBtn.solid:hover,.chip.solid[data-act="connect"]:hover,.wlConnect.solid:hover,#exitGo.solid:hover,.tkTrade:hover{transform:none;filter:brightness(1.05);box-shadow:0 2px 6px -2px var(--soft-lo)}
+.cta:active:not(:disabled),#connectBtn.solid:active,#solConnectBtn.solid:active,.chip.solid[data-act="connect"]:active,.wlConnect.solid:active,#exitGo.solid:active,.tkTrade:active{transform:none;filter:none;box-shadow:inset 2px 2px 5px var(--soft-lo),inset -2px -2px 5px var(--soft-hi)}
+/* ۷ دسامبر، به خواستِ مالک: وقتی کیف‌پول وصل است، چیپِ آدرس یک فلشِ کوچک مثلِ فلشِ انتخابِ شبکه دارد تا معلوم باشد زیرمنو دارد. فقط CSS — متنِ دکمه را JS بارها با textContent بازنویسی می‌کند. وقتی وصل نیست (کلاسِ solid) فلشی نیست. */
+#connectBtn.chip:not(.solid)::after{content:"";flex:none;width:5px;height:5px;margin:0 1px 3px 1px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);color:var(--tx3)}
 /* دکمه‌های بلوکِ نتیجه: هر دو قرص کامل؛ همان زبانِ گرادیانِ تخت و فرورفتگیِ هنگام فشار */
 .swapDone .acts .cta,.swapDone .acts .exitShare{border-radius:999px;padding:13px 14px;font-size:14px;font-weight:660;letter-spacing:-.1px;min-height:46px;box-sizing:border-box}
 .swapDone .acts .cta{background:var(--grad);border:0;box-shadow:0 2px 6px -2px var(--soft-lo);transform:none;transition:filter .16s,box-shadow .12s}

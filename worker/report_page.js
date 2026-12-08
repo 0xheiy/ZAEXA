@@ -1404,6 +1404,8 @@ a.walletAction{text-decoration:none}
 #connectBtn.solid{background:var(--grad);border:0;border-radius:999px;box-shadow:0 2px 6px -2px var(--soft-lo);transform:none;transition:filter .16s,box-shadow .12s}
 #connectBtn.solid:hover{transform:none;filter:brightness(1.05);box-shadow:0 2px 6px -2px var(--soft-lo)}
 #connectBtn.solid:active{transform:none;filter:none;box-shadow:inset 2px 2px 5px var(--soft-lo),inset -2px -2px 5px var(--soft-hi)}
+/* ۷ دسامبر، به خواستِ مالک: وقتی کیف‌پول وصل است، چیپِ آدرس یک فلشِ کوچک مثلِ فلشِ انتخابِ شبکه دارد تا معلوم باشد زیرمنو دارد. فقط CSS — متنِ دکمه را JS بارها با textContent بازنویسی می‌کند. وقتی وصل نیست (کلاسِ solid) فلشی نیست. */
+#connectBtn.chip:not(.solid)::after{content:"";flex:none;width:5px;height:5px;margin:0 1px 3px 1px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);color:var(--tx3)}
 #setBtn{display:inline-grid;place-items:center;padding:0;line-height:0}
 #setBtn .gearIcon{display:block;width:18px;height:18px}
 #setBtn{background:var(--bg);border:1px solid var(--line)}

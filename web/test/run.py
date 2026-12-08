@@ -5342,6 +5342,8 @@ async def check_report_page(p, errors):
     await pg.wait_for_timeout(200)
     txt = await pg.inner_text("#connectBtn")
     assert txt == SHORT, "[report wallet] after choosing the wallet the chip must show %s, got %r" % (SHORT, txt)
+    chev = await pg.evaluate("() => { const s = getComputedStyle(document.getElementById('connectBtn'), '::after'); return [s.content, parseFloat(s.width), s.borderRightStyle]; }")
+    assert chev[0] != "none" and chev[1] > 0 and chev[2] == "solid", "[wallet chevron] the connected chip must show the menu chevron: %s" % (chev,)
     await pg.click("#connectBtn")
     mn = await pg.evaluate("() => ({ on: document.getElementById('walletPop').classList.contains('on'), addr: document.getElementById('walletAddr').textContent, exp: document.getElementById('connectBtn').getAttribute('aria-expanded'), folio: document.getElementById('folioMenuBtn').getAttribute('href') })")
     assert mn == {"on": True, "addr": SHORT, "exp": "true", "folio": "/app#folio"}, "[report wallet] the connected chip must open #walletPop with the address: %s" % mn
@@ -5349,6 +5351,8 @@ async def check_report_page(p, errors):
     await pg.wait_for_timeout(200)
     after = await pg.evaluate("() => ({ chip: document.getElementById('connectBtn').textContent, cls: document.getElementById('connectBtn').className, note: !document.getElementById('walletDisconnectNote').hidden, ls: localStorage.getItem('zaexa.disconnected'), m: window.__m })")
     assert after["chip"] == "Connect wallet" and after["cls"] == "chip solid" and after["note"] and after["ls"] == "1", "[report wallet] Disconnect must reset the chip and set the flag: %s" % after
+    chev = await pg.evaluate("() => getComputedStyle(document.getElementById('connectBtn'), '::after').content")
+    assert chev == "none", "[wallet chevron] Connect wallet (not connected) must have no chevron: %r" % chev
     assert not (set(after["m"]) & BAD) and set(after["m"]) <= {"eth_accounts", "eth_requestAccounts", "wallet_revokePermissions"}, "[report wallet] only account requests may reach the wallet, never a chain switch or a transaction: %s" % after["m"]
     await pg.close()
     # a wallet that already authorised the site: silent restore with eth_accounts only
@@ -19863,6 +19867,8 @@ async def main():
         w1, werrs1, cerrs1 = await open_wallet_page()
         chip1_text = await w1.eval_on_selector("#connectBtn", "e => e.textContent.trim()")
         chip1_class = await w1.eval_on_selector("#connectBtn", "e => e.className")
+        chev1 = await w1.evaluate("() => getComputedStyle(document.getElementById('connectBtn'), '::after').content")
+        assert chev1 == "none", "[pairs wallet chevron] the disconnected chip must have no chevron: %r" % chev1
         await w1.close()
         print("[pairs wallet] no provider/no keys: text=%r class=%r errors=%s consoleErrs=%s"
               % (chip1_text, chip1_class, werrs1, cerrs1))
@@ -19879,6 +19885,8 @@ async def main():
         w2, werrs2, cerrs2 = await open_wallet_page(init_script=STORED_FAKE + fake_provider_script(FAKE_ADDR))
         chip2_text = await w2.eval_on_selector("#connectBtn", "e => e.textContent.trim()")
         chip2_class = await w2.eval_on_selector("#connectBtn", "e => e.className")
+        chev2 = await w2.evaluate("() => { const s = getComputedStyle(document.getElementById('connectBtn'), '::after'); return [s.content, parseFloat(s.width)]; }")
+        assert chev2[0] != "none" and chev2[1] > 0, "[pairs wallet chevron] the connected chip must show the menu chevron: %s" % (chev2,)
         await w2.click("#connectBtn")
         await w2.wait_for_timeout(100)
         pop2_addr = await w2.eval_on_selector("#walletAddr", "e => e.textContent.trim()")
@@ -28529,6 +28537,8 @@ async def check_watch_wallet(p, errors):
         assert cnt == 1, "[watch wallet] no wallet: the sentence appears exactly once in the panel (not repeated under the button): %s" % cnt
         assert await ls(pg, KA) == rows[2:3] and await ls(pg, "zaexa.watchlist.v1") == v1, "[watch wallet] no wallet: nothing is written to any list"
         await pg.screenshot(path=os.path.join(ART2, "rhfix-watch-no-wallet.png"))
+        flat = await pg.evaluate("() => ['#connectBtn', '#watchRail .wlConnect', '#exitGo'].map(q => { const e = document.querySelector(q); if (!e) return null; const s = getComputedStyle(e); return [s.boxShadow, s.backgroundImage, s.borderRadius]; })")
+        assert all(flat) and flat[1] == flat[0] and flat[2] == flat[0], "[flat buttons] watchlist Connect wallet and Exit value Check must match the header Connect wallet: %s" % (flat,)
         await pg.click("#watchRail .wlConnect")
         await pg.wait_for_selector("#walList", state="attached", timeout=8000)
         await pg.evaluate("() => { try { closeWalletPicker && closeWalletPicker(); } catch (e) {} }")
