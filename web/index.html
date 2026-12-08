@@ -1234,7 +1234,17 @@ section.card.isDone #actBtn,section.card.isDone #solStatusSlot,section.card.isDo
   .fbTbl th:nth-child(4){width:13%}
   .fbTbl th:nth-child(5){width:24%}
   .fbTbl th:nth-child(6){width:11%}
+  /* ستونِ «24h» بعد از Token می‌نشیند و شماره‌ی ستون‌ها یکی جلو می‌رود؛ فقط جدولِ New (کلاس fbHasSp) */
+  .fbTbl.fbHasSp th:nth-child(2){width:20%}
+  .fbTbl.fbHasSp th:nth-child(3){width:72px}
+  .fbTbl.fbHasSp th:nth-child(4){width:9%}
+  .fbTbl.fbHasSp th:nth-child(5){width:13%}
+  .fbTbl.fbHasSp th:nth-child(6){width:21%}
+  .fbTbl.fbHasSp th:nth-child(7){width:10%}
 }
+/* ستونِ ۲۴ساعته: svg ۶۴ در ستونِ ۷۲px؛ ارتفاعِ ردیف همان ۵۲ می‌ماند */
+.fbTbl th.fbSpk,.fbTbl td.fbSpk{padding-left:4px;padding-right:4px}
+.fbTbl td.fbSpk svg{display:block;width:64px;height:20px}
 .ebCard{border-top:1px solid var(--line)}
 .ebIn{padding:14px 20px 6px}
 .ebTtl{font-size:14px;font-weight:660}
@@ -1262,7 +1272,7 @@ section.card.isDone #actBtn,section.card.isDone #solStatusSlot,section.card.isDo
 .issChip{display:inline-block;padding:4px 11px;border-radius:999px;font-size:13px;font-weight:640;color:var(--acc);background:color-mix(in srgb,var(--acc) 14%,transparent)}
 .issNote{margin-top:6px;line-height:1.5;max-width:60ch}
 @media(max-width:480px){
-  .fbTbl .fbBS,.fbTbl .fbVol{display:none}
+  .fbTbl .fbBS,.fbTbl .fbVol,.fbTbl .fbSpk{display:none}
   .fbChip .fbOpt{display:none}
   .fbHead{padding:16px 14px 6px}
   .fbTbl th,.fbTbl td{padding-left:5px;padding-right:5px}
@@ -1277,6 +1287,10 @@ section.card.isDone #actBtn,section.card.isDone #solStatusSlot,section.card.isDo
   .fbTbl th:nth-child(3){width:54px}
   .fbTbl th:nth-child(5){width:72px}
   .fbTbl th:nth-child(7){width:84px}
+  /* ستونِ ۲۴ساعته پنهان است ولی در DOM می‌ماند؛ عرضِ ستون‌های دیگر دقیقاً مثلِ قبل */
+  .fbTbl.fbHasSp th:nth-child(4){width:54px}
+  .fbTbl.fbHasSp th:nth-child(6){width:72px}
+  .fbTbl.fbHasSp th:nth-child(8){width:84px}
   .fbTok{gap:8px}
   .fbChip{white-space:normal;text-align:center;line-height:1.25;font-size:11px;padding:3px 7px;border-radius:10px;max-width:100%}
   .fbBar{width:28px;margin-right:6px}
@@ -10193,6 +10207,7 @@ async function fbLoad(chain){
         const a=it.pool?byPool.get(it.pool):null;
         if(!a)continue;
         it.act={};
+        it.px=a.price_change_percentage&&typeof a.price_change_percentage==='object'?a.price_change_percentage:null;   // از همان پاسخِ pools/multi؛ درخواستِ تازه نیست
         for(const w of ["h1","h6"]){
           const tx=a.transactions&&a.transactions[w];
           it.act[w]={buyers:fbCnt(tx&&tx.buyers),sellers:fbCnt(tx&&tx.sellers),buys:fbCnt(tx&&tx.buys),sells:fbCnt(tx&&tx.sells),
@@ -10202,6 +10217,26 @@ async function fbLoad(chain){
     }catch{out.gtOk=false;}
   }
   return out;
+}
+/* اسپارک‌لاینِ ۲۴ساعته فقط از price_change_percentage (m5,h1,h6,h24) همان ردیف؛ هیچ درخواستی ندارد.
+   قیمتِ X پیش = 1/(1+pct/100)، «اکنون» = 1. محورِ x زمان‌متناسبِ لگاریتم‌مانند با جای ثابت در جعبه‌ی ۶۴ تایی.
+   نقطه‌ی غایب/نامحدود/≤−100 کنار می‌رود؛ کمتر از ۳ نقطه (با «اکنون») = بدون اسپارک‌لاین. */
+const FB_SPK=[["h24",0],["h6",22],["h1",40],["m5",54]];
+function fbSpark(px){
+  if(!px||typeof px!=="object")return "";
+  const pts=[];
+  for(const [k,x] of FB_SPK){
+    const p=fbNum(px[k]);
+    if(p===null||p<=-100)continue;
+    const v=1/(1+p/100);
+    if(Number.isFinite(v))pts.push([x,v]);
+  }
+  pts.push([64,1]);
+  if(pts.length<3)return "";
+  const ys=pts.map(q=>q[1]),lo=Math.min(...ys),hi=Math.max(...ys);
+  const Y=v=>hi===lo?10:2+(hi-v)/(hi-lo)*16;
+  const up=pts[pts.length-1][1]>=pts[0][1];
+  return `<svg width="64" height="20" viewBox="0 0 64 20" aria-hidden="true" focusable="false"><title>24h trend from price-change data</title><polyline points="${pts.map(q=>q[0]+","+Y(q[1]).toFixed(2)).join(" ")}" fill="none" style="stroke:var(${up?"--pos":"--neg"})" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
 }
 function fbRows(d,w){
   let list=d.items.map(it=>{
@@ -10275,7 +10310,7 @@ function fbPaint(){
       h+=`<div class="fbMsg">No new pair has a quoted sell route in this list right now.<br><button type="button" class="chip" data-fbshowall>Show all</button></div>`;
     }else{
       fbShown=rows;
-      h+=`<table class="fbTbl"><thead><tr><th class="fbStarTh"></th><th>Token</th><th class="fbNet">Net buyers</th><th class="fbBS">Buyers / Sellers</th><th>Buy share</th><th class="fbVol">Volume ${w==="h1"?"1h":"6h"}</th><th>Exit</th></tr></thead><tbody>`;
+      h+=`<table class="fbTbl${est?"":" fbHasSp"}"><thead><tr><th class="fbStarTh"></th><th>Token</th>${est?"":'<th class="fbSpk">24h</th>'}<th class="fbNet">Net buyers</th><th class="fbBS">Buyers / Sellers</th><th>Buy share</th><th class="fbVol">Volume ${w==="h1"?"1h":"6h"}</th><th>Exit</th></tr></thead><tbody>`;
       rows.forEach((r,i)=>{
         const a=r.a,it=r.it;
         const net=r.net===null?`<span style="color:var(--tx2)">—</span>`
@@ -10297,6 +10332,7 @@ function fbPaint(){
         h+=`<tr class="fbRow" tabindex="0" role="link" data-i="${i}" data-addr="${esc(it.addr)}">
           ${rh?'<td class="fbStarTd"></td>':''}${rh?'':`<td class="fbStarTd"><button type="button" class="iconBtn fbStar savedToggle" data-fbstar="${i}"${savedWatchOwner?"":" disabled"} aria-pressed="${sw?"true":"false"}" aria-label="${savedWatchOwner?(sw?"Stop watching ":"Watch ")+esc(it.symbol):SAVED_WATCH_LOCKED}" title="${savedWatchOwner?(sw?"Stop watching ":"Watch ")+esc(it.symbol):SAVED_WATCH_LOCKED}">${sw?"★":"☆"}</button></td>`}
           <td><div class="fbTok"><span class="av fbAv" data-i="${i}"></span><span class="fbTkTx"><b>${esc(it.symbol)}</b>${est?"":`<span class="fbAge">${esc(fbAge(it.created,now))}</span>`}</span></div></td>
+          ${est?"":`<td class="fbSpk">${fbSpark(it.px)}</td>`}
           <td class="mono fbNet" style="font-weight:620">${net}</td>
           <td class="fbBS mono" style="color:var(--tx2)">${bs}</td>
           <td class="fbSh">${share}</td>
@@ -10970,6 +11006,7 @@ async function fbLoadRh(){
         const a=it.pool?byPool.get(it.pool):null;
         if(!a)continue;
         it.act={};
+        it.px=a.price_change_percentage&&typeof a.price_change_percentage==="object"?a.price_change_percentage:null;   // از همان پاسخِ pools/multi؛ درخواستِ تازه نیست
         for(const w of ["h1","h6"]){
           const tx=a.transactions&&a.transactions[w];
           it.act[w]={buyers:fbCnt(tx&&tx.buyers),sellers:fbCnt(tx&&tx.sellers),buys:fbCnt(tx&&tx.buys),sells:fbCnt(tx&&tx.sells),

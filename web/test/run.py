@@ -8874,13 +8874,16 @@ def fb_tok(addr, sym, pool, net="base", img=None):
             "relationships": {"top_pools": {"data": [{"id": "%s_%s" % (net, pool), "type": "pool"}]}}}
 
 
-def fb_pool(pool, h1, h6, net="base"):
+def fb_pool(pool, h1, h6, net="base", px=None):
     def w(t):
         return {"buys": t[2], "sells": t[3], "buyers": t[0], "sellers": t[1]}
-    return {"id": "%s_%s" % (net, pool), "type": "pool", "attributes": {
+    o = {"id": "%s_%s" % (net, pool), "type": "pool", "attributes": {
         "address": pool, "reserve_in_usd": "250000.5",
         "volume_usd": {"h1": h1[4], "h6": h6[4]},
         "transactions": {"h1": w(h1), "h6": w(h6)}}}
+    if px is not None:
+        o["attributes"]["price_change_percentage"] = px
+    return o
 
 
 # (buyers, sellers, buys, sells, volume-string)
@@ -8929,10 +8932,10 @@ FB_TBL_JS = """() => [...document.querySelectorAll('#flowBody .fbRow')].map(r =>
     // ستون ۰ = ستاره
     const c = r.children, cs = x => getComputedStyle(x).color;
     return {sym: r.querySelector('.fbTkTx b').textContent, age: r.querySelector('.fbAge').textContent,
-            net: c[2].textContent.trim(), netColor: cs(c[2].firstElementChild || c[2]),
-            bs: c[3].textContent.trim(), share: c[4].textContent.trim(), bar: !!c[4].querySelector('.fbBar'),
-            vol: c[5].textContent.trim(), chip: c[6].textContent.trim(), title: c[6].firstElementChild.title,
-            chipCls: c[6].firstElementChild.className, img: !!r.querySelector('.fbAv img')};
+            net: c[3].textContent.trim(), netColor: cs(c[3].firstElementChild || c[3]),
+            bs: c[4].textContent.trim(), share: c[5].textContent.trim(), bar: !!c[5].querySelector('.fbBar'),
+            vol: c[6].textContent.trim(), chip: c[7].textContent.trim(), title: c[7].firstElementChild.title,
+            chipCls: c[7].firstElementChild.className, img: !!r.querySelector('.fbAv img')};
 })"""
 
 
@@ -9244,7 +9247,7 @@ async def check_flow_board_parity(p, errors):
             const th = [...document.querySelectorAll('.fbTbl thead th')], ths = th.map(x => [x.textContent.trim(), cs(x).textAlign]);
             const td = [...row.children].map(x => cs(x).textAlign);
             const probe = document.createElement('i'); probe.style.cssText = 'color:var(--tx3);position:absolute'; document.body.appendChild(probe); const tx3 = cs(probe).color; probe.remove();
-            const volTd = row.children[5], exitTd = row.children[6], ch = exitTd.firstElementChild;
+            const volTd = row.children[6], exitTd = row.children[7], ch = exitTd.firstElementChild;
             const bar = row.querySelector('.fbBar'), star = row.querySelector('.fbStar');
             return {hdShown: hd.getClientRects().length > 0, eyebrow: visText, headTop: r(head).top, ttlTop: r(ttl).top, inHead: head.contains(menu) && head.contains(tfs) && head.contains(tog) && net.contains(menu),
                     rowOf: [r(menu).top, r(tfs).top, r(tog).top].map(x => Math.round(x)), ctlTop: r(q('.fbCtl')).top, subBottom: r(q('.fbSub')).bottom,
@@ -9266,7 +9269,7 @@ async def check_flow_board_parity(p, errors):
         assert m["ageColor"] == m["tx3"] and m["fnoteColor"] == m["tx3"], "[flow board preview parity] the age and the footer note use --tx3: %s %s" % (m["ageColor"], m["fnoteColor"])
         al = dict(m["ths"][1:])
         assert al["Token"] == "left" and al["Net buyers"] == "right" and al["Buyers / Sellers"] == "left" and al["Buy share"] == "left" and al["Volume 1h"] == "right" and al["Exit"] == "left", "[flow board preview parity] header alignment: %s" % m["ths"]
-        assert m["td"][1] == "left" and m["td"][2] == "right" and m["td"][3] == "left" and m["td"][4] == "left" and m["td"][5] == "right" and m["td"][6] == "left", "[flow board preview parity] cell alignment: %s" % m["td"]
+        assert m["td"][1] == "left" and m["td"][2] == "left" and m["td"][3] == "right" and m["td"][4] == "left" and m["td"][5] == "left" and m["td"][6] == "right" and m["td"][7] == "left", "[flow board preview parity] cell alignment: %s" % m["td"]
         assert abs(m["barW"] - 140) <= 0.5, "[flow board preview parity] the buy-share bar is 140px: %s" % m["barW"]
         assert 0 <= m["chipLeft"] - m["volRight"] <= m["volPadR"] + 14, "[flow board preview parity] the exit chip sits right after the volume: %s" % {k: m[k] for k in ("chipLeft", "volRight", "volPadR")}
         assert m["starTd"] and m["firstTh"] == "" and m["starW"] == [28, 28] and m["thW"] <= 50, "[flow board preview parity] the star is a narrow first column with no header text: %s" % {k: m[k] for k in ("starTd", "firstTh", "starW", "thW")}
@@ -9303,6 +9306,104 @@ async def check_flow_board_parity(p, errors):
         await pg.context.close()
         assert not errs, "[flow board preview parity] console errors: %s" % errs
         print("[flow board preview parity] 1440 dark: no 'Money flow' eyebrow row; network selector, 1h|6h and the role=switch toggle (28x16 track, --acc when on) share the title row and the segmented control's height; rows 52px with 28px avatars and --tx3 ages; Token/Buyers-Sellers/Buy share/Exit left, Net buyers/Volume right; 140px bar; exit chip right after Volume; 28px star column without a header; footer note; the per-token flow gets its header back; 390 has no sideways scroll")
+    finally:
+        await b.close()
+        srv.shutdown()
+
+
+FB_SPK_PX = {"ALPHA": {"m5": "0.5", "h1": "2", "h6": "-1.5", "h24": 12.3},     # ۵ نقطه، بالا
+             "BETA": {"h24": "5"},                                            # فقط h24 → بدون اسپارک‌لاین
+             "GAMMA": {"m5": "-0.4", "h1": "-3", "h6": "-9", "h24": "-20"}}   # ۵ نقطه، پایین
+
+
+def fb_spk_fixture(net="base"):
+    prow, toks, pls, mk, pools = fb_fixture(net=net)
+    for i, (sym, v, ago, h1, h6) in enumerate(FB_ROWS):
+        if h1 and sym in FB_SPK_PX:
+            for q in pls:
+                if q["attributes"]["address"] == pools(i):
+                    q["attributes"]["price_change_percentage"] = FB_SPK_PX[sym]
+    return prow, toks, pls, mk, pools
+
+
+FB_SPK_ROW_JS = """() => [...document.querySelectorAll('#flowBody .fbRow')].map(r => {
+    const td = r.querySelector('td.fbSpk'), sv = td && td.querySelector('svg'), pl = sv && sv.querySelector('polyline');
+    return {sym: r.querySelector('.fbTkTx b').textContent, svgs: td ? td.querySelectorAll('svg').length : -1, empty: td ? td.textContent.trim() === '' && !sv : null,
+            pts: pl ? pl.getAttribute('points').split(' ').map(x => x.split(',').map(Number)) : null,
+            stroke: pl ? getComputedStyle(pl).stroke : null, sw: pl ? pl.getAttribute('stroke-width') : null, ve: pl ? pl.getAttribute('vector-effect') : null, fill: pl ? pl.getAttribute('fill') : null,
+            attrs: sv ? [sv.getAttribute('aria-hidden'), sv.getAttribute('focusable'), sv.getAttribute('width'), sv.getAttribute('height'), sv.querySelector('title').textContent] : null,
+            box: sv ? [sv.getBoundingClientRect().width, sv.getBoundingClientRect().height] : null,
+            cellH: r.getBoundingClientRect().height};
+})"""
+# [flow row height unchanged]: مقدارهای ۳۹۰ از اندازه‌گیریِ کدِ پیش از ستونِ ۲۴h آمده‌اند
+FB_BASE_390 = {"widths": [34, 91, 54, 72, 84], "rowH": [52, 52, 52, 52]}
+
+
+async def check_flow_sparkline(p, errors):
+    srv, origin = fb_serve()
+    b = await p.chromium.launch()
+    errs = []
+    try:
+        env = FbEnv(b, origin, errs)
+        for net in ("base", "solana"):
+            prow, toks, pls, mk, pools = fb_spk_fixture(net)
+            env.pairs["body"] = {"store": True, "rows": prow}
+            env.gt = fb_gt_for(toks, pls, net)
+            env.calls.clear()
+            env.pairs_calls.clear()
+            pg = await env.open("#flow" + ("?chain=solana" if net == "solana" else ""), vw=1440, vh=900, scheme="dark", board=True)
+            await fb_wait_rows(pg)
+            await pg.wait_for_timeout(400)
+            pos, neg = await fb_color(pg, "--pos"), await fb_color(pg, "--neg")
+            rows = {r["sym"]: r for r in await pg.evaluate(FB_SPK_ROW_JS)}
+            a, g, bt = rows["ALPHA"], rows["GAMMA"], rows["BETA"]
+            assert a["svgs"] == 1 and a["pts"] and len(a["pts"]) == 5, "[flow sparkline] %s: ALPHA (m5/h1/h6/h24) must render one polyline with 5 points: %s" % (net, a)
+            assert [q[0] for q in a["pts"]] == [0, 22, 40, 54, 64], "[flow sparkline] %s: fixed x positions: %s" % (net, a["pts"])
+            assert all(2 - 1e-6 <= q[1] <= 18 + 1e-6 for q in a["pts"]) and min(q[1] for q in a["pts"]) == 2 and max(q[1] for q in a["pts"]) == 18, "[flow sparkline] %s: y spans 2..18 of the 20px box: %s" % (net, a["pts"])
+            assert a["stroke"] == pos, "[flow sparkline] %s: positive h24 must stroke var(--pos): %s vs %s" % (net, a["stroke"], pos)
+            assert g["pts"] and len(g["pts"]) == 5 and g["stroke"] == neg, "[flow sparkline] %s: negative h24 must stroke var(--neg): %s vs %s" % (net, g["stroke"], neg)
+            assert a["attrs"] == ["true", "false", "64", "20", "24h trend from price-change data"] and a["sw"] == "1.5" and a["ve"] == "non-scaling-stroke" and a["fill"] == "none" and a["box"] == [64, 20], "[flow sparkline] %s: svg attributes: %s" % (net, a)
+            assert bt["svgs"] == 0 and bt["empty"] is True, "[flow sparkline] %s: a card with only h24 (fewer than 3 points) must have no sparkline and an empty cell: %s" % (net, bt)
+            assert all(r["svgs"] == 0 for k, r in rows.items() if k not in ("ALPHA", "GAMMA")), "[flow sparkline] %s: rows without price-change data get no sparkline: %s" % (net, rows)
+            # هیچ درخواستِ اضافه: همان یک pairs.json، یک tokens/multi و یک pools/multi
+            tms = [c for c in env.calls if "/tokens/multi/" in c and c.endswith("?include=top_pools")]
+            pms = [c for c in env.calls if "/pools/multi/" in c]
+            assert len(tms) == 1 and len(pms) == 1 and (net == "solana" or len(env.pairs_calls) == 1), "[flow sparkline] %s: the board makes one pairs.json (Base), one tokens/multi and one pools/multi: %s %s" % (net, env.calls, env.pairs_calls)
+            assert not [c for c in env.calls if re.search(r"ohlcv|trades|candles|chart", c)], "[flow sparkline] %s: rendering the sparkline must add no request (no ohlcv/trades): %s" % (net, env.calls)
+            await pg.context.close()
+        # ---- [flow row height unchanged] ----
+        prow, toks, pls, mk, pools = fb_spk_fixture("base")
+        env.pairs["body"] = {"store": True, "rows": prow}
+        env.gt = fb_gt_for(toks, pls)
+        pg = await env.open("#flow", vw=1440, vh=900, scheme="dark", board=True)
+        await fb_wait_rows(pg)
+        await pg.wait_for_timeout(400)
+        d = await pg.evaluate("""() => ({rowH: [...document.querySelectorAll('.fbRow')].map(r => r.getBoundingClientRect().height),
+            spk: [...document.querySelectorAll('.fbTbl th.fbSpk')].map(e => [e.textContent.trim(), Math.round(e.getBoundingClientRect().width)]),
+            sw: document.documentElement.scrollWidth, iw: innerWidth})""")
+        assert d["rowH"] and all(abs(h - 52) <= .5 for h in d["rowH"]) and d["spk"] == [["24h", 72]] and d["sw"] <= d["iw"], "[flow row height unchanged] 1440: rows stay 52px, the 24h column is 72px: %s" % d
+        await pg.context.close()
+        pg = await env.open("#flow", vw=390, vh=844, scheme="dark", board=True)
+        await fb_wait_rows(pg)
+        await pg.wait_for_timeout(400)
+        m = await pg.evaluate("""() => { const th = [...document.querySelectorAll('.fbTbl thead th')], vis = e => getComputedStyle(e).display !== 'none';
+            return {rowH: [...document.querySelectorAll('.fbRow')].map(r => r.getBoundingClientRect().height),
+                    spkTh: th.filter(e => e.classList.contains('fbSpk')).map(e => getComputedStyle(e).display),
+                    spkTd: [...document.querySelectorAll('.fbRow td.fbSpk')].map(e => getComputedStyle(e).display),
+                    widths: th.filter(vis).map(e => Math.round(e.getBoundingClientRect().width * 10) / 10), sw: document.documentElement.scrollWidth}; }""")
+        assert m["spkTh"] == ["none"] and m["spkTd"] and all(x == "none" for x in m["spkTd"]), "[flow row height unchanged] 390: the 24h column (th and td) must be display:none: %s" % m
+        assert m["sw"] <= 390, "[flow row height unchanged] 390: no horizontal scroll: %s" % m
+        assert m["widths"] == FB_BASE_390["widths"] and m["rowH"] == FB_BASE_390["rowH"], "[flow row height unchanged] 390: column widths and row heights must equal the pre-change layout: %s vs %s" % (m, FB_BASE_390)
+        await pg.context.close()
+        # Established: ستون ندارد
+        pg = await env.open("#flow", vw=1440, vh=900, scheme="dark", board=True)
+        await fb_wait_rows(pg)
+        await pg.evaluate("() => fbSwitchSet('est')")
+        await pg.wait_for_function("() => document.querySelector('.fbTbl') && !document.querySelector('.fbTbl').classList.contains('fbHasSp')", timeout=15000)
+        assert await pg.evaluate("() => document.querySelectorAll('.fbSpk').length") == 0, "[flow sparkline] Established must not get the 24h column"
+        await pg.context.close()
+        assert not errs, "[flow sparkline] console errors: %s" % errs
+        print("[flow sparkline] New tokens rows (Base and Solana) draw a 64x20 polyline with 5 time-proportional points (x 0/22/40/54/64) from price_change_percentage, --pos when up and --neg when down; h24-only or missing data gives an empty cell; no request is added; rows stay 52px at 1440 and the column is hidden at 390; Established unchanged")
     finally:
         await b.close()
         srv.shutdown()
@@ -10564,6 +10665,7 @@ async def main():
         await check_flow_board_mobile(p, errors)
         await check_flow_board_width(p, errors)
         await check_flow_board_parity(p, errors)
+        await check_flow_sparkline(p, errors)
         await check_rh_picker(p, errors)
         await check_net_pop_mobile(p, errors)
         await check_flow_head_mobile(p, errors)
@@ -25635,7 +25737,7 @@ async def check_rh_flow(p, errors):
         sub = await pg.inner_text(".fbSub")
         assert sub == "New Robinhood Chain pairs · last hour · by unique wallets", "[rh flow] subtitle: %r" % sub
         heads = await pg.eval_on_selector_all(".fbTbl thead th", "els => els.map(e => e.textContent.trim())")
-        assert heads == ["", "Token", "Net buyers", "Buyers / Sellers", "Buy share", "Volume 1h", "Exit"], "[rh flow] columns: %s" % heads
+        assert heads == ["", "Token", "24h", "Net buyers", "Buyers / Sellers", "Buy share", "Volume 1h", "Exit"], "[rh flow] columns: %s" % heads
         # Established و کلیدِ مسیرِ فروش: Not checked، نه حکم
         st = await pg.evaluate("""() => { const e = document.querySelector('[data-fbset=est]'), t = document.querySelector('.fbTog');
           return {estDis: e.getAttribute('aria-disabled'), estTitle: e.title, newOn: document.querySelector('[data-fbset=new]').classList.contains('on'),
