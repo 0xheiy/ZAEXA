@@ -824,6 +824,14 @@ main:has(>#view-flow.on.fbOn){max-width:1360px}
 .tfs{margin-left:auto;display:flex;gap:4px;background:var(--card2);padding:4px;border-radius:999px}
 .tfs button{padding:6px 13px;border-radius:999px;font-size:12.5px;color:var(--tx2);transition:.16s}
 .tfs button.on{background:var(--card);color:var(--tx);font-weight:620;box-shadow:var(--shs)}
+/* ۸ دسامبر — کلید «خط | شمع» و زیرنویسِ نمودار؛ همان ظاهرِ .tfs */
+.tfs.zxMode+.tfs{margin-left:0}
+/* ۸ دسامبر — موبایل: «خط | شمع» و بازه‌ها در یک ردیف زیرِ قیمت (قبلاً دو ردیفِ جدا با ترازِ ناهمسان). در عرضِ خیلی کم باز هم می‌پیچد، بی‌سرریز. */
+@media (max-width:760px){.chartTop:has(>.zxMode)>div:first-child{flex-basis:100%}.chartTop>.tfs.zxMode{margin-left:0}.chartTop>.tfs.zxMode+.tfs{margin-left:auto}.chartTop>.tfs button{padding:6px 9px}}
+.tfs button:disabled{opacity:.5;cursor:default}
+.chartNote{padding:0 22px 8px;font-size:11.5px;color:var(--tx3)}
+.chartNote[hidden]{display:none}
+.tipbox .tl{display:block}
 .swapChartCard{display:flex;flex-direction:column}
 .plot{position:relative;flex:1;min-height:236px;padding:0 6px 8px}
 /* در چیدمان دوستونه ارتفاع نمودار *ثابت* است، نه مشتق از ردیف.
@@ -5534,7 +5542,7 @@ function gtBackoffError(msg){
 function rateLimited(e){return !!(e&&e.gtBackoff);}
 /* یک «تلاش» روی سیم، با ترتیبِ مسیر (توضیحِ بالای GT_PROXY_ENABLED).
    → {r:Response, via:"direct"|"proxy"}؛ فقط وقتی هر دو مسیر پرتاب کنند پرتاب می‌کند. */
-async function gtFetch(url){
+async function gtFetch(url,noProxy){
   /* Robinhood: درخواستِ GT که پیش از سوییچ در صف مانده (شبکه‌ی base/solana) هرگز روی سیم نمی‌رود.
      این شمارنده‌ی rhBlocked را بالا نمی‌برد: کدِ Base اجرا نشده، فقط یک درخواستِ کهنه بوده. */
   if(activeChain==="robinhood"&&/\/networks\//.test(url)&&!/\/networks\/robinhood\//.test(url)){const e=new Error("gt: stale non-Robinhood request dropped");e.gtPermanent=true;throw e;}
@@ -5542,7 +5550,7 @@ async function gtFetch(url){
   const direct=()=>withTimeout(fetch(url,init),9000);
   const proxy=()=>withTimeout(fetch(gtWire(url),init),9000);
   const bad=r=>r.status===429||r.status>=500;
-  if(!gtProxy)return {r:await direct(),via:"direct"};
+  if(noProxy||!gtProxy)return {r:await direct(),via:"direct"};   // noProxy: نه پراکسی، نه پرچمِ مسیر
   if(gtRouteProxyFirst()){
     let pr=null,perr=null;
     try{pr=await proxy();}catch(e){perr=e;}
@@ -5563,14 +5571,18 @@ async function gtFetch(url){
   if(dr)return {r:dr,via:"direct"};
   throw derr||perr;
 }
-function gtJson(url){
+/* ۸ دسامبر — درخواست‌های تازه‌ی نمودار (معامله‌ها) هرگز به پراکسیِ ورکر نمی‌روند؛ سقف که خوردند، نمودار فقط بی‌آن بخش می‌ماند.
+   opts.noProxy: فقط مستقیم؛ پرچمِ مسیر و gtProxy دست نمی‌خورد. کلیدِ درپروازِ جدا دارد تا با همان آدرسِ مسیرِ پراکسی‌دار یک وعده را شریک نشود. */
+function gtJson(url,opts){
+  const np=!!(opts&&opts.noProxy);
   const hit=gtCache.get(url);
   if(hit&&Date.now()-hit.t<gtTtl(url))return Promise.resolve(hit.v);
   const kept=gtcGet(url);     // رفرشِ نزدیک: از انبارِ ماندگار، با همان TTL
   if(kept){gtCacheSet(url,{t:kept.t,v:kept.v});return Promise.resolve(kept.v);}
   if(Date.now()<gtCoolUntil)
     return Promise.reject(gtBackoffError("gt: backing off after repeated failures"));
-  const flying=gtInflight.get(url);
+  const fkey=np?url+"\u0001np":url;
+  const flying=gtInflight.get(fkey);
   if(flying)return flying;
   const run=async()=>{
     for(let i=0;i<GT_TRIES;i++){
@@ -5578,7 +5590,7 @@ function gtJson(url){
       if(wait)await new Promise(r=>setTimeout(r,wait));
       gtLast=Date.now();
       try{
-        let {r,via}=await gtFetch(url);
+        let {r,via}=await gtFetch(url,np);
         /* ۴۰۴ *بدون* نشان پراکسی یعنی مسیر /gt روی این استقرار وجود ندارد
            (پاسخِ خود GeckoTerminal همیشه با نشان می‌آید، چون از پراکسی رد
            شده). همان‌جا یک بار مستقیم می‌پرسیم و از این به بعد سراغ پراکسی
@@ -5613,9 +5625,9 @@ function gtJson(url){
     throw new Error("gt: exhausted retries");
   };
   const next=gtChain.then(run,run).then(
-    v=>{gtFails=0;const ent={t:Date.now(),v};gtCacheSet(url,ent);gtcPut(url,ent);gtInflight.delete(url);return v;},
+    v=>{gtFails=0;const ent={t:Date.now(),v};gtCacheSet(url,ent);gtcPut(url,ent);gtInflight.delete(fkey);return v;},
     e=>{
-      gtInflight.delete(url);
+      gtInflight.delete(fkey);
       /* شکست انتقالی — یعنی اصلاً پاسخ HTTP نگرفتیم — هیچ‌وقت مربوط به یک
          آدرس خاص نیست. ۴۲۹ هم دقیقاً همین شکل را دارد، چون پاسخش هدر CORS
          ندارد و مرورگر آن را به TypeError تبدیل می‌کند. پس همان اولین بار
@@ -5632,7 +5644,7 @@ function gtJson(url){
       }
       throw e;
     });
-  gtInflight.set(url,next);
+  gtInflight.set(fkey,next);
   gtChain=next.catch(()=>{});
   return next;
 }
@@ -5644,6 +5656,7 @@ async function topPoolFor(token){
   const j=await gtJson(`${GT}/networks/${CHAIN.gtNetwork}/tokens/${token.address}/pools?page=1`);
   const list=(j&&j.data)||[];
   const id=list.length?String(list[0].id||"").split("_").pop():null;
+  if(id){const pc=Date.parse(list[0].attributes&&list[0].attributes.pool_created_at);if(isFinite(pc))poolMeta.set(id,pc);}   // ۸ دسامبر: برای نشانگرِ «Pool created»
   /* فقط نتیجه‌ی مثبت کش می‌شود. قبلاً null هم کش می‌شد، پس یک پاسخ خالیِ
      گذرا برای همیشه یعنی «این توکن نمودار ندارد» — همان «نمی‌دانم = نه». */
   if(id){poolCache[k]=id;if(okPool(id))lsSet(LS_POOL,k,id);}
@@ -5672,7 +5685,62 @@ async function cmcSeries(chain,address,cfg){
   if(!out.length)throw new Error("empty");
   return out;
 }
-async function usdSeries(token,cfg){
+/* ۸ دسامبر — شمع/حجم/معامله‌ها. نقطه‌ی سری: {t,c} (قدیمی) یا {t,o,h,l,c,v} (v حجمِ دلاری).
+   روی خودِ آرایه‌ی سری گاهی این‌ها می‌نشینند: meta={net,pool,addr,lower} برای نشانگرها،
+   trades (فهرستِ نرمال‌شده)، fromTrades (ساخته‌شده از معامله‌ها). */
+function ohlcvPts(raw){
+  return raw.map(r=>({t:Number(r[0]),o:Number(r[1]),h:Number(r[2]),l:Number(r[3]),c:Number(r[4]),v:Number(r[5])}))
+            .filter(p=>isFinite(p.t)&&isFinite(p.c)&&p.c>0).sort((a,b)=>a.t-b.t);
+}
+const TR_BUCKET={"1H":60,"1D":300,"1W":900,"1M":900};
+const poolMeta=new Map();   // شناسه‌ی استخر → زمانِ ساختش (ms)، فقط از پاسخی که topPoolFor همین نشست گرفته؛ درخواستِ اضافه نمی‌زنیم
+async function poolTrades(net,pool){
+  try{
+    const j=await gtJson(`${GT}/networks/${net}/pools/${pool}/trades`,{noProxy:true});
+    return Array.isArray(j&&j.data)?j.data:[];
+  }catch{return null;}   // هر شکستی: جریانِ پیامِ همیشگی، هرگز پراکسی
+}
+// معامله‌های GT → [{ts(ثانیه),px,usd,buy,sell,who}]؛ طرف از آدرسِ توکن (مثل lgAnalyze)، Base/EVM بی‌حساس به حروف، Solana عیناً
+function tradesNorm(list,addr,lower){
+  const nm=x=>typeof x==="string"?(lower?x.toLowerCase():x):null,tok=nm(addr),out=[];
+  for(let i=0;i<list.length;i++){
+    const a=list[i]&&list[i].attributes;if(!a)continue;
+    const ts=Date.parse(a.block_timestamp)/1000,usd=Number(a.volume_in_usd);
+    const to=nm(a.to_token_address),from=nm(a.from_token_address);
+    let px=NaN,buy=false,sell=false;
+    if(to===tok&&from!==tok){px=Number(a.price_to_in_usd);buy=true;}
+    else if(from===tok&&to!==tok){px=Number(a.price_from_in_usd);sell=true;}
+    else continue;
+    if(!isFinite(ts))continue;
+    out.push({ts,px,usd:isFinite(usd)?usd:0,buy,sell,who:nm(a.tx_from_address),i});
+  }
+  return out;
+}
+function tradesCandles(norm,key){
+  const size=TR_BUCKET[key]||300,m=new Map();
+  const rows=norm.filter(x=>isFinite(x.px)&&x.px>0).sort((a,b)=>a.ts-b.ts||b.i-a.i);   // GT: تازه‌ترین اول
+  for(const x of rows){
+    const t=Math.floor(x.ts/size)*size,b=m.get(t);
+    if(!b)m.set(t,{t,o:x.px,h:x.px,l:x.px,c:x.px,v:x.usd});
+    else{b.c=x.px;if(x.px>b.h)b.h=x.px;if(x.px<b.l)b.l=x.px;b.v+=x.usd;}
+  }
+  return [...m.values()].sort((a,b)=>a.t-b.t);
+}
+/* m={net,pool,addr,lower,key,trades:بولین}. raw خالی/کمتر از دو نقطه و فقط آن‌وقت (و فقط اگر m.trades): معامله‌های استخر، بی‌پراکسی. */
+async function chartPoints(raw,m){
+  const pts=ohlcvPts(raw);
+  pts.meta={net:m.net,pool:m.pool,addr:m.addr,lower:m.lower};
+  if(pts.length>=2||!m.trades)return pts;
+  const list=await poolTrades(m.net,m.pool);
+  if(list){
+    const norm=tradesNorm(list,m.addr,m.lower),c=tradesCandles(norm,m.key);
+    if(c.length>=2){c.meta=pts.meta;c.trades=norm;c.fromTrades=true;return c;}
+  }
+  return pts;
+}
+const carryMeta=(dst,src)=>{if(src.meta)dst.meta=src.meta;if(src.trades)dst.trades=src.trades;if(src.fromTrades)dst.fromTrades=true;return dst;};
+const invPx=x=>x>0?1/x:NaN;
+async function usdSeries(token,cfg,allowTrades){
   token=priceToken(token);
   if(token.stable)return null;                       // استیبل ≈ ۱ دلار
   try{
@@ -5685,19 +5753,23 @@ async function usdSeries(token,cfg){
     const j=await gtJson(`${GT}/networks/${CHAIN.gtNetwork}/pools/${pool}/ohlcv/${cfg.tf}`+
       `?aggregate=${cfg.agg}&limit=${cfg.limit}&currency=usd${side}`);
     const raw=(((j||{}).data||{}).attributes||{}).ohlcv_list||[];
-    if(!raw.length)throw new Error("empty");
-    return raw.map(r=>({t:Number(r[0]),c:Number(r[4])}))
-              .filter(p=>isFinite(p.c)&&p.c>0).sort((a,b)=>a.t-b.t);
+    const pts=await chartPoints(raw,{net:CHAIN.gtNetwork,pool,addr:String(token.address),lower:true,key:cfg.key,trades:!!allowTrades});
+    if(!raw.length&&!pts.fromTrades)throw new Error("empty");
+    return pts;
   }catch(e){
     try{return await cmcSeries("base",token.address,cfg);}catch{throw e;}   // پیامِ خطای اصلیِ GT می‌ماند
   }
 }
 /** سری نرخ جفت‌ارز: قیمت دلاری خروجی تقسیم بر قیمت دلاری ورودی. */
 async function pairSeries(tIn,tOut,cfg){
-  const [sIn,sOut]=await Promise.all([usdSeries(tIn,cfg),usdSeries(tOut,cfg)]);
+  // جایگزینِ معامله‌ها فقط وقتی یکی از دو سو استیبل است (نسبتِ دو مجموعه‌شمع، شمع نیست)
+  const oneStable=!!(priceToken(tIn).stable)!==!!(priceToken(tOut).stable);
+  const [sIn,sOut]=await Promise.all([usdSeries(tIn,cfg,oneStable),usdSeries(tOut,cfg,oneStable)]);
   if(!sOut&&!sIn)return null;
-  if(!sIn)return sOut.map(p=>({t:p.t,c:p.c}));                 // ورودی استیبل
-  if(!sOut)return sIn.map(p=>({t:p.t,c:1/p.c}));               // خروجی استیبل
+  if(!sIn)return carryMeta(sOut.map(p=>Object.assign({},p)),sOut);   // ورودی استیبل
+  if(!sOut)return carryMeta(sIn.map(p=>{const q={t:p.t,c:1/p.c};   // خروجی استیبل: شمع وارون، h/l جابه‌جا
+    if(isFinite(p.o)&&isFinite(p.h)&&isFinite(p.l)){q.o=invPx(p.o);q.h=invPx(p.l);q.l=invPx(p.h);}
+    if(isFinite(p.v))q.v=p.v;return q;}),sIn);
   const m=new Map(sIn.map(p=>[p.t,p.c]));
   return sOut.map(p=>{const a=m.get(p.t);return a?{t:p.t,c:p.c/a}:null;}).filter(Boolean);
 }
@@ -5709,6 +5781,8 @@ function chartMsg(t,opts){
   const msgEl=o.msgEl||panel("chartMsg"),plotEl=o.plotEl||panel("plot");
   msgEl.style.display="grid";msgEl.textContent=t;
   const s=plotEl.querySelector("svg");if(s)s.remove();
+  const n=plotEl.parentNode&&plotEl.parentNode.querySelector(":scope>.chartNote");if(n)n.hidden=true;
+  plotEl._zx=null;
 }
 
 let chartTries=0,chartRetry=null,chartKey="";
@@ -5730,7 +5804,7 @@ async function loadChart(){
     if(!data||data.length<2){chartMsg("Not enough price history for this pair yet.");return;}
     chartData=data;
     panel("chartMsg").style.display="none";
-    drawChart(data);
+    drawChart(data);chartMarks(data,panel("plot"));
     const first=data[0].c,last=data[data.length-1].c;
     panel("pxNow").textContent=fmtPx(last)+" "+tokenIn.symbol;
     const ch=((last-first)/first)*100;
@@ -5761,24 +5835,59 @@ function fmtPx(n){
   if(n>=0.0001)return n.toFixed(6);
   return n.toExponential(3);
 }
+/* ۸ دسامبر — حالتِ نمودار: «خط | شمع»؛ انتخاب در localStorage (zx.chartMode)، هر خواندن/نوشتن در try */
+function chartModePref(){try{return localStorage.getItem("zx.chartMode")==="candles"?"candles":"line";}catch{return "line";}}
+function chartModeSet(m){try{localStorage.setItem("zx.chartMode",m);}catch{}}
+const hasOhlc=data=>data.some(p=>isFinite(p.o)&&isFinite(p.h)&&isFinite(p.l));
+function chartModeUi(host,has,mode){
+  const card=host.closest(".card"),top=card&&card.querySelector(".chartTop");
+  if(!top)return;
+  let g=top.querySelector(":scope>.zxMode");
+  if(!g){
+    g=document.createElement("div");g.className="tfs zxMode";g.setAttribute("role","group");g.setAttribute("aria-label","Chart type");
+    g.innerHTML='<button type="button" data-cm="line">Line</button><button type="button" data-cm="candles">Candles</button>';
+    top.insertBefore(g,top.querySelector(":scope>.tfs:not(.zxMode)"));
+    g.addEventListener("click",ev=>{
+      const b=ev.target.closest("button[data-cm]");
+      if(!b||b.disabled)return;
+      chartModeSet(b.dataset.cm);
+      const z=host._zx;if(z)drawChart(z.data,z.opts);
+    });
+  }
+  g.querySelectorAll("button[data-cm]").forEach(b=>{
+    const on=b.dataset.cm===mode;
+    b.classList.toggle("on",on);b.setAttribute("aria-pressed",String(on));
+    if(b.dataset.cm==="candles"){b.disabled=!has;b.title=has?"":"No open/high/low data for this range";}
+  });
+}
 function drawChart(data,opts){
   const o=opts||{};
   const host=o.plotEl||panel("plot");
   const tf=o.tf||timeframe;
   const unitSymbol=o.unitSymbol!==undefined?o.unitSymbol:(tokenIn&&tokenIn.symbol);
+  host._zx={data,opts};
   const old=host.querySelector("svg");if(old)old.remove();
+  const has=hasOhlc(data),candles=chartModePref()==="candles"&&has;
+  chartModeUi(host,has,candles?"candles":"line");
+  let note=host.parentNode.querySelector(":scope>.chartNote");
+  if(!note){note=document.createElement("div");note.className="chartNote";note.hidden=true;host.after(note);}
+  note.textContent="Built from the latest trades (last 24h).";note.hidden=!data.fromTrades;
   const W=host.clientWidth||620,H=host.clientHeight||236;
   const PL=8,PR=56,PT=14,PB=22;
   const xs=W-PL-PR,ys=H-PT-PB;
-  const lo=Math.min(...data.map(d=>d.c)),hi=Math.max(...data.map(d=>d.c));
+  const hiOf=d=>candles&&isFinite(d.h)?d.h:d.c,loOf=d=>candles&&isFinite(d.l)?d.l:d.c;
+  const lo=Math.min(...data.map(loOf)),hi=Math.max(...data.map(hiOf));
   const pad=(hi-lo)*.12||hi*.02;
   const y0=lo-pad,y1=hi+pad;
   const X=i=>PL+(i/(data.length-1))*xs;
   const Y=v=>PT+ys-((v-y0)/(y1-y0))*ys;
+  const slotW=xs/(data.length-1),bw=Math.max(1,0.6*slotW);
 
   const NS="http://www.w3.org/2000/svg";
+  const mk=(tag,attrs)=>{const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);return e;};
   const svg=document.createElementNS(NS,"svg");
   svg.setAttribute("viewBox",`0 0 ${W} ${H}`);
+  svg.style.touchAction="pan-y";
   const up=data[data.length-1].c>=data[0].c;
   const col=up?"var(--pos)":"var(--neg)";
 
@@ -5814,22 +5923,84 @@ function drawChart(data,opts){
     svg.appendChild(tx);
   });
 
-  const d=data.map((p,i)=>`${i?"L":"M"}${X(i).toFixed(1)},${Y(p.c).toFixed(1)}`).join(" ");
-  const area=document.createElementNS(NS,"path");
-  area.setAttribute("d",`${d} L${X(data.length-1)},${PT+ys} L${X(0)},${PT+ys} Z`);
-  area.setAttribute("fill","url(#gfill)");
-  svg.appendChild(area);
+  // حجم: ۱۸٪ پایینِ ناحیه‌ی نمودار، پشتِ لایه‌ی قیمت، در هر دو حالت
+  const vmax=Math.max(0,...data.map(d=>isFinite(d.v)&&d.v>0?d.v:0));
+  if(vmax>0){
+    const vh=ys*0.18;
+    data.forEach((d,i)=>{
+      if(!(isFinite(d.v)&&d.v>0))return;
+      const h=Math.max(.5,d.v/vmax*vh);
+      svg.appendChild(mk("rect",{class:"zxVol",x:X(i)-bw/2,y:PT+ys-h,width:bw,height:h,fill:"var(--tx3)","fill-opacity":".35"}));
+    });
+  }
 
-  const line=document.createElementNS(NS,"path");
-  line.setAttribute("d",d);line.setAttribute("fill","none");
-  line.setAttribute("stroke",col);line.setAttribute("stroke-width","2.2");
-  line.setAttribute("stroke-linecap","round");line.setAttribute("stroke-linejoin","round");
-  svg.appendChild(line);
+  if(candles){
+    data.forEach((d,i)=>{
+      const o_=isFinite(d.o)?d.o:d.c,h_=isFinite(d.h)?d.h:d.c,l_=isFinite(d.l)?d.l:d.c;
+      const cc=d.c>=o_?"var(--pos)":"var(--neg)",x=X(i);
+      svg.appendChild(mk("line",{class:"zxWick",x1:x,x2:x,y1:Y(h_),y2:Y(l_),stroke:cc,"stroke-width":"1"}));
+      const yt=Math.min(Y(o_),Y(d.c));
+      svg.appendChild(mk("rect",{class:"zxCandle",x:x-bw/2,y:yt,width:bw,height:Math.max(1,Math.abs(Y(o_)-Y(d.c))),fill:cc}));
+    });
+  }else{
+    const d=data.map((p,i)=>`${i?"L":"M"}${X(i).toFixed(1)},${Y(p.c).toFixed(1)}`).join(" ");
+    const area=document.createElementNS(NS,"path");
+    area.setAttribute("d",`${d} L${X(data.length-1)},${PT+ys} L${X(0)},${PT+ys} Z`);
+    area.setAttribute("fill","url(#gfill)");
+    svg.appendChild(area);
 
-  // کراس‌هر
-  const cross=document.createElementNS(NS,"line");
-  cross.setAttribute("stroke","var(--tx3)");cross.setAttribute("stroke-width","1");
-  cross.setAttribute("stroke-dasharray","3 3");cross.setAttribute("opacity","0");
+    const line=document.createElementNS(NS,"path");
+    line.setAttribute("d",d);line.setAttribute("fill","none");
+    line.setAttribute("stroke",col);line.setAttribute("stroke-width","2.2");
+    line.setAttribute("stroke-linecap","round");line.setAttribute("stroke-linejoin","round");
+    svg.appendChild(line);
+  }
+
+  /* نشانگرها (فقط ۱H و ۱D): معاملهٔ بزرگ = مثلث، معاملهٔ خودِ کیف = دایرهٔ توخالی، «Pool created» = خطِ چین.
+     قیمت و درصدِ سرصفحه را هرگز عوض نمی‌کنند. حداکثر ۴۰ نشانگر؛ بیشتر شد، بزرگ‌ترین‌ها می‌مانند. */
+  const slotMarks=[];
+  if((tf==="1H"||tf==="1D")&&data.length>1){
+    const t0=data[0].t,tN=data[data.length-1].t,dt=(tN-t0)/(data.length-1);
+    const slotOf=ts=>{if(!(ts>=t0&&ts<tN+dt))return -1;let i=0;while(i+1<data.length&&data[i+1].t<=ts)i++;return i;};
+    const m=data.meta;
+    if(data.trades&&data.trades.length){
+      let me="";
+      try{me=m&&m.lower?(typeof account==="string"?account.toLowerCase():""):(solAccount&&solAccount.address||"");}catch{}
+      const cand=[];
+      for(const t of data.trades){
+        const i=slotOf(t.ts);if(i<0)continue;
+        if(t.usd>=LG_MIN)cand.push({i,kind:"lg",buy:t.buy,usd:t.usd});
+        if(me&&t.who&&t.who===me)cand.push({i,kind:"own",buy:t.buy,usd:t.usd});
+      }
+      cand.sort((a,b)=>b.usd-a.usd);
+      for(const k of cand.slice(0,40)){
+        const d=data[k.i],x=X(k.i),line=(slotMarks[k.i]=slotMarks[k.i]||[]);
+        if(k.kind==="lg"){
+          const ref=k.buy?Y(hiOf(d)):Y(loOf(d)),y=k.buy?ref-9:ref+9;
+          const pts=k.buy?`${x},${y-4} ${x-4},${y+3} ${x+4},${y+3}`:`${x},${y+4} ${x-4},${y-3} ${x+4},${y-3}`;
+          svg.appendChild(mk("polygon",{class:"zxMk zxMkLg",points:pts,fill:k.buy?"var(--pos)":"var(--neg)"}));
+          line.push((k.buy?"Large buy ":"Large sell ")+fmtBig(k.usd));
+        }else{
+          svg.appendChild(mk("circle",{class:"zxMk zxMkOwn",cx:x,cy:Y(d.c),r:"5.5",fill:"none",stroke:"var(--tx)","stroke-width":"1.5"}));
+          line.push(k.buy?"Your buy":"Your sell");
+        }
+      }
+    }
+    const pc=m&&poolMeta.get(m.pool);
+    if(pc&&isFinite(pc)){
+      const ts=pc/1000;
+      if(ts>=t0&&ts<tN+dt){
+        const x=Math.min(PL+xs,PL+((ts-t0)/((tN-t0)||1))*xs);
+        svg.appendChild(mk("line",{class:"zxPoolMk",x1:x,x2:x,y1:PT,y2:PT+ys,stroke:"var(--tx3)","stroke-width":"1","stroke-dasharray":"3 3"}));
+        const lx=x>PL+xs-70?x-4:x+4;
+        const lt=mk("text",{class:"zxPoolMk",x:lx,y:PT+9,"font-size":"9.5",fill:"var(--tx3)","text-anchor":x>PL+xs-70?"end":"start"});
+        lt.textContent="Pool created";svg.appendChild(lt);
+      }
+    }
+  }
+
+  // کراس‌هر (پوینتر: ماوس و لمس)
+  const cross=mk("line",{stroke:"var(--tx3)","stroke-width":"1","stroke-dasharray":"2 2",opacity:"0"});
   svg.appendChild(cross);
   const dot=document.createElementNS(NS,"circle");
   dot.setAttribute("r","4.5");dot.setAttribute("fill",col);
@@ -5838,12 +6009,13 @@ function drawChart(data,opts){
   svg.appendChild(dot);
 
   const tip=o.tipEl||panel("tip");
-  svg.addEventListener("mousemove",ev=>{
+  const unit=unitSymbol?" "+esc(unitSymbol):"";
+  const show=ev=>{
     const r=svg.getBoundingClientRect();
     const px=(ev.clientX-r.left)*(W/r.width);
     let i=Math.round(((px-PL)/xs)*(data.length-1));
     i=Math.max(0,Math.min(data.length-1,i));
-    const x=X(i),y=Y(data[i].c);
+    const d=data[i],x=X(i),y=Y(d.c);
     cross.setAttribute("x1",x);cross.setAttribute("x2",x);
     cross.setAttribute("y1",PT);cross.setAttribute("y2",PT+ys);
     cross.setAttribute("opacity","1");
@@ -5851,12 +6023,32 @@ function drawChart(data,opts){
     tip.style.opacity="1";
     tip.style.left=(x/W*r.width)+"px";
     tip.style.top=(y/H*r.height)+"px";
-    tip.innerHTML=`<b class="mono">${fmtPx(data[i].c)}${unitSymbol?" "+esc(unitSymbol):""}</b>
-      <span>${new Date(data[i].t*1000).toLocaleString()}</span>`;
-  });
-  svg.addEventListener("mouseleave",()=>{
-    cross.setAttribute("opacity","0");dot.setAttribute("opacity","0");tip.style.opacity="0";});
+    let h=`<b class="mono">${fmtPx(d.c)}${unit}</b><span class="tl">${new Date(d.t*1000).toLocaleString("en-US",TFS[tf].fmt)}</span>`;
+    if(candles&&isFinite(d.o)&&isFinite(d.h)&&isFinite(d.l))
+      h+=`<span class="tl mono">O ${fmtPx(d.o)} · H ${fmtPx(d.h)}</span><span class="tl mono">L ${fmtPx(d.l)} · C ${fmtPx(d.c)}</span>`;
+    if(isFinite(d.v)&&d.v>0)h+=`<span class="tl">Vol ${fmtBig(d.v)}</span>`;
+    for(const m of slotMarks[i]||[])h+=`<span class="tl">${esc(m)}</span>`;
+    tip.innerHTML=h;
+  };
+  const hide=()=>{cross.setAttribute("opacity","0");dot.setAttribute("opacity","0");tip.style.opacity="0";};
+  svg.addEventListener("pointermove",show);
+  svg.addEventListener("pointerdown",show);
+  svg.addEventListener("pointerleave",hide);
+  svg.addEventListener("pointercancel",hide);
   host.appendChild(svg);
+}
+/* ۸ دسامبر — نشانگرهای معامله برای نمودارهایی که از OHLCV کشیده شده‌اند: یک‌بار معامله‌های استخر (بی‌پراکسی)،
+   هر شکستی بی‌صدا؛ نمودارِ ساخته‌شده از معامله‌ها همان فهرست را دارد و درخواستِ دوم نمی‌زند. */
+async function chartMarks(data,host){
+  const z=host&&host._zx;
+  if(!z||z.data!==data||!data.meta||data.trades)return;
+  const tf=(z.opts&&z.opts.tf)||timeframe;
+  if(tf!=="1H"&&tf!=="1D")return;
+  const m=data.meta,list=await poolTrades(m.net,m.pool);
+  if(!list)return;
+  data.trades=tradesNorm(list,m.addr,m.lower);
+  const z2=host._zx;
+  if(z2&&z2.data===data)drawChart(data,z2.opts);
 }
 
 /* ---------------------------------------------------------------------
@@ -5871,6 +6063,7 @@ async function topPoolForSolana(mint){
   const j=await gtJson(`${GT}/networks/solana/tokens/${mint}/pools?page=1`);
   const list=((j&&j.data)||[]).filter(p=>[p.relationships?.base_token?.data?.id,p.relationships?.quote_token?.data?.id].includes("solana_"+mint)).sort((a,b)=>(Number(b.attributes?.reserve_in_usd)||0)-(Number(a.attributes?.reserve_in_usd)||0));
   const id=list.length?(list[0].attributes?.address||String(list[0].id||"").split("_").pop()):null;
+  if(id){const pc=Date.parse(list[0].attributes?.pool_created_at);if(isFinite(pc))poolMeta.set(id,pc);}
   if(id)solPoolTokenSide.set(mint,list[0].relationships?.quote_token?.data?.id==="solana_"+mint?"quote":"base");
   if(id)solPoolCache.set(mint,id);
   return id;
@@ -5882,9 +6075,9 @@ async function solOhlcvSeries(mint,cfg){
     const j=await gtJson(`${GT}/networks/solana/pools/${pool}/ohlcv/${cfg.tf}`+
       `?aggregate=${cfg.agg}&limit=${cfg.limit}&currency=usd&token=${solPoolTokenSide.get(mint)||"base"}`);
     const raw=(((j||{}).data||{}).attributes||{}).ohlcv_list||[];
-    if(!raw.length)throw new Error("empty");
-    return raw.map(r=>({t:Number(r[0]),c:Number(r[4])}))
-              .filter(p=>isFinite(p.c)&&p.c>0).sort((a,b)=>a.t-b.t);
+    const pts=await chartPoints(raw,{net:"solana",pool,addr:mint,lower:false,key:cfg.key,trades:true});
+    if(!raw.length&&!pts.fromTrades)throw new Error("empty");
+    return pts;
   }catch(e){
     try{return await cmcSeries("solana",mint,cfg);}catch{throw e;}   // پیامِ خطای اصلیِ GT می‌ماند
   }
@@ -5909,7 +6102,7 @@ async function solLoadChart(){
     if(seq!==solChartSeq||mint!==solMintCur||forTokenPage!==tokenPage)return;
     if(!data||data.length<2){chartMsg("Not enough price history for this pair yet.",els);return;}
     els.msgEl.style.display="none";
-    drawChart(data,Object.assign({unitSymbol:null,tf:solTimeframe},els));
+    drawChart(data,Object.assign({unitSymbol:null,tf:solTimeframe},els));chartMarks(data,els.plotEl);
     const first=data[0].c,last=data[data.length-1].c;
     if($(tokenPage?"tk-pxNow":"solPxNow"))$(tokenPage?"tk-pxNow":"solPxNow").textContent=fmtPx(last);
     if($(tokenPage?"tk-pxChg":"solPxChg")){
@@ -11064,11 +11257,11 @@ async function rhTkChart(addr,seq,sym,pool,side){
     const cfg=TFS["1D"];
     const j=await gtJson(`${GT}/networks/robinhood/pools/${pool}/ohlcv/${cfg.tf}?aggregate=${cfg.agg}&limit=${cfg.limit}&currency=usd&token=${side}`);
     const raw=(((j||{}).data||{}).attributes||{}).ohlcv_list||[];
-    const data=raw.map(r=>({t:Number(r[0]),c:Number(r[4])})).filter(p=>isFinite(p.t)&&isFinite(p.c)&&p.c>0).sort((x,y)=>x.t-y.t);
+    const data=await chartPoints(raw,{net:"robinhood",pool,addr:String(addr),lower:true,key:"1D",trades:true});
     if(seq!==rhTkSeq)return;
     if(data.length<2){chartMsg("Not enough price history for this pair yet.",els);return;}
     els.msgEl.style.display="none";
-    drawChart(data,Object.assign({unitSymbol:null,tf:"1D"},els));
+    drawChart(data,Object.assign({unitSymbol:null,tf:"1D"},els));chartMarks(data,els.plotEl);
     const first=data[0].c,last=data[data.length-1].c,ch=(last-first)/first*100;
     $("tk-pxNow").textContent=fmtPx(last);
     const el=$("tk-pxChg");el.className="chg mono "+(ch>=0?"up":"down");
@@ -11106,11 +11299,11 @@ async function rhSwapLoadChart(){
     const cfg=TFS[tf];
     const j=await gtJson(`${GT}/networks/${gtNetOf("robinhood")}/pools/${RH_SWAP_POOL}/ohlcv/${cfg.tf}?aggregate=${cfg.agg}&limit=${cfg.limit}&currency=usd&token=${RH_SWAP_WETH}`);
     const raw=(((j||{}).data||{}).attributes||{}).ohlcv_list||[];
-    const data=raw.map(r=>({t:Number(r[0]),c:Number(r[4])})).filter(p=>isFinite(p.t)&&isFinite(p.c)&&p.c>0).sort((x,y)=>x.t-y.t);
+    const data=await chartPoints(raw,{net:gtNetOf("robinhood"),pool:RH_SWAP_POOL,addr:RH_SWAP_WETH,lower:true,key:tf,trades:true});
     if(seq!==rhSwapSeq||activeChain!=="robinhood"){if(seq===rhSwapSeq)rhSwapState="idle";return;}   // رفتن از Robinhood: حالتِ «در حال بارگذاری» نچسبد
     if(data.length<2){rhSwapState="done";chartMsg("Not enough price history for this pair yet.",els);return;}
     els.msgEl.style.display="none";
-    drawChart(data,Object.assign({unitSymbol:null,tf},els));
+    drawChart(data,Object.assign({unitSymbol:null,tf},els));chartMarks(data,els.plotEl);
     const first=data[0].c,last=data[data.length-1].c,ch=(last-first)/first*100;
     $("rhPxNow").textContent=fmtPx(last);
     const el=$("rhPxChg");el.className="chg mono "+(ch>=0?"up":"down");

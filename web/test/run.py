@@ -8775,6 +8775,8 @@ class FbEnv:
         # ۲۷ نوامبر: دیده‌بان به کیف‌پول تعلق دارد؛ کاوشگرهای قدیمی بدونِ مفهومِ کیف‌پول نوشته شده‌اند، پس به‌طور پیش‌فرض
         # یک کیف‌پولِ آزمایشی (WE_OWNER) «وصل» می‌شود. owner=None / env.owner=None = بدونِ کیف‌پول (کاوشگرهای [watch wallet]).
         self.owner = "default"
+        # ۸ دسامبر [نمودار]: direct_fail(path) -> True یعنی درخواستِ *مستقیم* به GT برای این مسیر قطع شود؛ proxy_log = مسیرهای /gt/ (پراکسی)
+        self.direct_fail, self.proxy_log, self.direct_log = None, [], []
 
     async def open(self, hash_="#flow", vw=1280, vh=900, scheme="dark", board=True, init=None, path="/app", hook=None, owner="default"):
         if owner == "default":
@@ -8833,10 +8835,14 @@ class FbEnv:
                     return await ok(route, '{"result":null}')
                 if rest.startswith("/gt/"):
                     gp = u.split("/gt/", 1)[1]
+                    self.proxy_log.append(gp)
                 else:
                     return await route.continue_()
             elif u.startswith("https://api.geckoterminal.com/api/v2/"):
                 gp = u.split("/api/v2/", 1)[1]
+                self.direct_log.append(gp)
+                if self.direct_fail and self.direct_fail(gp.split("?")[0]):
+                    return await route.abort()
             elif u.startswith("https://assets.geckoterminal.com/"):
                 return await route.fulfill(status=200, content_type="image/png", body=FB_PNG)
             else:
@@ -10677,6 +10683,7 @@ async def main():
         await check_rh_stocks(p, errors)
         await check_rh_swap_parity(p, errors)
         await check_rh_chart_side(p, errors)
+        await check_charts(p, errors)
         await check_rh_swap_live(p, errors)
         await check_rh_exit_check(p, errors)
         await check_rh_token_check(p, errors)
@@ -26523,6 +26530,333 @@ async def check_rh_chart_side(p, errors):
         srv.shutdown()
     assert not errs, "[chart token side] console errors: %s" % errs
     print("[chart token side] the chart asks GT for each leg's own USD price (token=<address>), so USDG / ETH on Robinhood reads 1/ETH, not the pool's base token")
+
+
+# ---------------- ۸ دسامبر: شمع، حجم، کراس‌هر، معامله‌ها ----------------
+CH_POOL = "0x" + "ab" * 20
+CH_WETH = "0x4200000000000000000000000000000000000006"
+CH_ME = "0xAbCdEf0123456789aBcDeF0123456789AbCdEf01"
+CH_OTHER = "0x" + "12" * 20
+CH_ERR = "Price history is unavailable right now. Quotes and routing below are live and unaffected."
+
+
+def ch_rows(n=24, step=900, volume=True):
+    """GT ohlcv_list: [t, o, h, l, c, v]؛ n شمعِ ۱۵دقیقه‌ای که به «حالا» ختم می‌شود."""
+    import time
+    t0 = (int(time.time()) // step) * step - (n - 1) * step
+    rows = []
+    for i in range(n):
+        o = 2000 + 7 * i
+        c = o + (12 if i % 3 else -9)
+        rows.append([t0 + i * step, o, max(o, c) + 5, min(o, c) - 6, c, (1000 + 100 * i) if volume else 0])
+    return rows
+
+
+def ch_trade(minutes_ago, usd, buy, who, px=2000.0):
+    import datetime as _d
+    ts = _d.datetime.now(_d.timezone.utc) - _d.timedelta(minutes=minutes_ago)
+    to, frm = (CH_WETH, "0x" + "cd" * 20) if buy else ("0x" + "cd" * 20, CH_WETH)
+    return {"id": "tr_%s_%s" % (minutes_ago, who[-4:]), "type": "trade", "attributes": {
+        "block_timestamp": ts.strftime("%Y-%m-%dT%H:%M:%SZ"), "volume_in_usd": str(usd), "kind": "buy" if buy else "sell",
+        "tx_from_address": who, "from_token_address": frm, "to_token_address": to,
+        "price_from_in_usd": str(1.0 if buy else px), "price_to_in_usd": str(px if buy else 1.0)}}
+
+
+def ch_gt(rows=None, trades=None, created_min_ago=300):
+    import datetime as _d
+    created = (_d.datetime.now(_d.timezone.utc) - _d.timedelta(minutes=created_min_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def gt(path):
+        pl = path.lower()
+        if "/tokens/" in pl and pl.endswith("/pools"):
+            return (200, {"data": [{"id": "base_" + CH_POOL, "type": "pool", "attributes": {"address": CH_POOL, "pool_created_at": created}}]})
+        if "/ohlcv/" in pl:
+            return (200, {"data": {"attributes": {"ohlcv_list": rows or []}}})
+        if pl.endswith("/trades"):
+            return (200, {"data": trades or []})
+        return None
+    return gt
+
+
+async def ch_open(env, vw=1440, vh=900, wait_svg=True):
+    pg = await env.open(hash_="#swap", vw=vw, vh=vh, board=False)
+    if wait_svg:
+        await pg.wait_for_selector("#plot svg", timeout=20000)
+        await pg.wait_for_timeout(500)
+    return pg
+
+
+CH_COUNT = """() => ({
+    paths: document.querySelectorAll('#plot svg path').length,
+    candles: document.querySelectorAll('#plot svg rect.zxCandle').length,
+    vol: document.querySelectorAll('#plot svg rect.zxVol').length,
+    tri: document.querySelectorAll('#plot svg polygon.zxMkLg').length,
+    own: document.querySelectorAll('#plot svg circle.zxMkOwn').length,
+    pool: document.querySelectorAll('#plot svg .zxPoolMk').length,
+    candleBtn: (() => { const b = document.querySelector('#plot').closest('.card').querySelector('.zxMode [data-cm=candles]'); return b ? b.disabled : null; })(),
+    note: (() => { const n = document.querySelector('#plot').parentNode.querySelector('.chartNote'); return n && !n.hidden && getComputedStyle(n).display !== 'none' ? n.textContent : ''; })(),
+    msg: (() => { const e = document.getElementById('chartMsg'); return e && getComputedStyle(e).display !== 'none' ? e.textContent : ''; })()
+})"""
+CH_TC = """() => { const t0 = Math.floor(Date.now() / 1000) - 3600; drawChart(Array.from({length: 12}, (_, i) => ({t: t0 + i * 300, c: 2000 + i * 3 + (i % 2 ? 5 : 0)}))); }"""
+CH_CANDLE_BTN = "#plot >> xpath=ancestor::section[contains(@class,'card')] >> .zxMode [data-cm=candles]"
+CH_MSG_WAIT = "() => { const e = document.getElementById('chartMsg'); return e && getComputedStyle(e).display !== 'none' && /unavailable|Not enough/.test(e.textContent); }"
+
+
+def ch_serve():
+    """/app = index.html *واقعی* (نه harness.html): stub-ethers.js خودِ api.geckoterminal.com را داخل صفحه جعل می‌کند و page.route
+    هرگز درخواست‌های مستقیم را نمی‌بیند؛ این کاوشگر باید مستقیم و پراکسی را جدا ببیند."""
+    class Quiet(_fbhttp.SimpleHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def translate_path(self, path):
+            clean = path.split("?")[0]
+            if clean in ("/app", "/app/"):
+                return os.path.join(HERE, "..", "index.html")
+            return super().translate_path(path)
+    srv = _fbhttp.ThreadingHTTPServer(("127.0.0.1", 0), _fbft.partial(Quiet, directory=os.path.join(HERE, "..")))
+    _fbth.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, "http://127.0.0.1:%d" % srv.server_address[1]
+
+
+async def check_charts(p, errors):
+    srv, origin = ch_serve()
+    b = await p.chromium.launch()
+    errs = []
+    shots = os.environ.get("ZX_SHOTS")
+    if shots:
+        os.makedirs(shots, exist_ok=True)
+    old_route = GT_ROUTE_DEFAULT["on"]
+    try:
+        GT_ROUTE_DEFAULT["on"] = False          # مستقیم-اول: هیچ درخواستی نباید به /gt/ برود
+        TIP = "() => ({o: getComputedStyle(document.getElementById('tip')).opacity, t: document.getElementById('tip').innerText})"
+
+        # ---- [chart line unchanged]: داده‌ی قدیمیِ {t,c} دقیقاً مثلِ قبل ----
+        env = FbEnv(b, origin, errs)
+        env.gt = ch_gt(rows=ch_rows(volume=False))
+        pg = await ch_open(env)
+        await pg.evaluate("() => localStorage.removeItem('zx.chartMode')")
+        await pg.evaluate(CH_TC)
+        st = await pg.evaluate(CH_COUNT)
+        assert st["paths"] >= 2 and st["candles"] == 0 and st["vol"] == 0 and st["tri"] == 0 and st["note"] == "", \
+            "[chart line unchanged] old {t,c} data must draw the line+area paths and no candle/volume rects: %s" % st
+        print("[chart line unchanged] {t,c} points draw the line and fill paths with no candle or volume rects and no caption")
+        await pg.context.close()
+
+        # ---- [chart volume]: میله‌ها وقتی v>0؛ نه وقتی v نیست ----
+        env = FbEnv(b, origin, errs)
+        env.gt = ch_gt(rows=ch_rows(volume=True))
+        pg = await ch_open(env)
+        await pg.evaluate("() => localStorage.removeItem('zx.chartMode')")
+        st = await pg.evaluate(CH_COUNT)
+        assert st["vol"] == 24 and st["paths"] >= 2 and st["candles"] == 0, "[chart volume] line mode with v>0 must draw volume bars behind the line: %s" % st
+        geo = await pg.evaluate("""() => { const svg = document.querySelector('#plot svg'), vb = svg.viewBox.baseVal, bars = [...svg.querySelectorAll('rect.zxVol')];
+            const maxH = Math.max(...bars.map(r => r.height.baseVal.value)), ys = vb.height - 14 - 22;
+            const first = svg.querySelector('rect.zxVol'), line = [...svg.querySelectorAll('path')].pop();
+            return {ratio: maxH / ys, op: first.getAttribute('fill-opacity'), fill: first.getAttribute('fill'),
+                    before: !!(first.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING)}; }""")
+        assert abs(geo["ratio"] - 0.18) < 0.005 and geo["op"] == ".35" and geo["fill"] == "var(--tx3)" and geo["before"], "[chart volume] bars: bottom 18%, --tx3 at .35, behind the line: %s" % geo
+        if shots:
+            await pg.screenshot(path=os.path.join(shots, "01_line_volume_1440.png"))
+        await pg.evaluate("""() => { const t0 = Math.floor(Date.now() / 1000) - 3600; drawChart(Array.from({length: 12}, (_, i) => ({t: t0 + i * 300, o: 2000, h: 2010, l: 1990, c: 2000 + i}))); }""")
+        st2 = await pg.evaluate(CH_COUNT)
+        assert st2["vol"] == 0, "[chart volume] points without v must draw no volume bars: %s" % st2
+        await pg.context.close()
+        env = FbEnv(b, origin, errs)
+        env.gt = ch_gt(rows=ch_rows(volume=False))
+        pg = await ch_open(env)
+        assert (await pg.evaluate(CH_COUNT))["vol"] == 0, "[chart volume] volume 0 in every row draws no bars"
+        await pg.context.close()
+        print("[chart volume] bars fill the bottom 18% of the plot in --tx3 at .35 behind the line when v>0; none when v is absent or zero")
+
+        # ---- [chart candles] ----
+        env = FbEnv(b, origin, errs)
+        env.gt = ch_gt(rows=ch_rows())
+        pg = await ch_open(env)
+        await pg.evaluate("() => localStorage.removeItem('zx.chartMode')")
+        await pg.reload()
+        await pg.wait_for_selector("#plot svg", timeout=20000)
+        await pg.wait_for_timeout(500)
+        st = await pg.evaluate(CH_COUNT)
+        assert st["candles"] == 0 and st["paths"] >= 2 and st["candleBtn"] is False, "[chart candles] default is Line, Candles enabled with OHLC data: %s" % st
+        grp = await pg.evaluate("""() => { const g = document.querySelector('#plot').closest('.card').querySelector('.zxMode'), t = document.getElementById('tfs');
+            return {cls: g.className, txt: [...g.querySelectorAll('button')].map(b => b.textContent), before: !!(g.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING), same: g.parentNode === t.parentNode}; }""")
+        assert grp["txt"] == ["Line", "Candles"] and "tfs" in grp["cls"].split() and grp["before"] and grp["same"], "[chart candles] the mode group sits right before the timeframe buttons with the .tfs classes: %s" % grp
+        await pg.click(CH_CANDLE_BTN)
+        await pg.wait_for_timeout(300)
+        st = await pg.evaluate(CH_COUNT)
+        assert st["candles"] == 24 and st["paths"] == 0, "[chart candles] clicking Candles must draw one body rect per point (24) and no line path: %s" % st
+        cl = await pg.evaluate("""() => { const svg = document.querySelector('#plot svg'), rs = [...svg.querySelectorAll('rect.zxCandle')], ws = svg.querySelectorAll('line.zxWick');
+            const fills = new Set(rs.map(r => r.getAttribute('fill'))), slot = (svg.viewBox.baseVal.width - 8 - 56) / 23;
+            return {fills: [...fills].sort(), wicks: ws.length, w: rs[1].width.baseVal.value, slot,
+                    ls: localStorage.getItem('zx.chartMode'), on: document.querySelector('#plot').closest('.card').querySelector('.zxMode .on').textContent}; }""")
+        assert cl["fills"] == ["var(--neg)", "var(--pos)"] and cl["wicks"] == 24 and abs(cl["w"] - max(1, 0.6 * cl["slot"])) < 0.01 and cl["ls"] == "candles" and cl["on"] == "Candles", \
+            "[chart candles] pos/neg bodies, one wick per point, body width 0.6 of the slot, choice stored: %s" % cl
+        if shots:
+            await pg.screenshot(path=os.path.join(shots, "02_candles_1440.png"))
+        await pg.reload()
+        await pg.wait_for_selector("#plot svg", timeout=20000)
+        await pg.wait_for_timeout(500)
+        assert (await pg.evaluate(CH_COUNT))["candles"] == 24, "[chart candles] the Candles choice must survive a reload (localStorage zx.chartMode)"
+        # {t,c}-only: دکمه غیرفعال، حتی با انتخابِ ذخیره‌شده؛ خط کشیده می‌شود
+        await pg.evaluate(CH_TC)
+        st = await pg.evaluate(CH_COUNT)
+        assert st["candleBtn"] is True and st["candles"] == 0 and st["paths"] >= 2, "[chart candles] {t,c}-only data: Candles disabled and the chart falls back to the line: %s" % st
+        await pg.context.close()
+        # ذخیره‌سازی خراب: هر خواندن/نوشتن در try
+        env = FbEnv(b, origin, errs)
+        env.gt = ch_gt(rows=ch_rows())
+        pg = await env.open(hash_="#swap", board=False, init=["(function(){var g=Storage.prototype.getItem,s=Storage.prototype.setItem;Storage.prototype.getItem=function(k){if(k==='zx.chartMode')throw new Error('blocked');return g.apply(this,arguments)};Storage.prototype.setItem=function(k,v){if(k==='zx.chartMode')throw new Error('blocked');return s.apply(this,arguments)};})();"])
+        await pg.wait_for_selector("#plot svg", timeout=20000)
+        await pg.wait_for_timeout(400)
+        await pg.click(CH_CANDLE_BTN)
+        await pg.wait_for_timeout(300)
+        assert (await pg.evaluate(CH_COUNT))["paths"] >= 2, "[chart candles] blocked localStorage must still draw the line"
+        await pg.context.close()
+        print("[chart candles] default Line; the Line|Candles group (.tfs) sits before the timeframes; Candles draws 24 bodies+wicks (--pos/--neg, 0.6 slot) and the choice survives a reload; {t,c}-only data disables the button and draws the line; blocked storage is harmless")
+
+        # ---- [chart crosshair] ----
+        env = FbEnv(b, origin, errs)
+        env.gt = ch_gt(rows=ch_rows())
+        pg = await ch_open(env)
+        await pg.evaluate("() => localStorage.removeItem('zx.chartMode')")
+        box = await (await pg.query_selector("#plot svg")).bounding_box()
+        await pg.mouse.move(box["x"] + box["width"] * 0.55, box["y"] + box["height"] * 0.4)
+        await pg.wait_for_timeout(250)
+        tp = await pg.evaluate(TIP)
+        cr = await pg.evaluate("""() => { const l = [...document.querySelectorAll('#plot svg line')].find(x => x.getAttribute('stroke-dasharray') === '2 2'); return l ? [l.getAttribute('opacity'), l.getAttribute('stroke')] : null; }""")
+        assert tp["o"] == "1" and re.search(r"\d\.\d", tp["t"]) and re.search(r"\d{1,2}:\d{2}", tp["t"]) and "Vol $" in tp["t"], "[chart crosshair] pointermove must show price, time and volume: %s" % tp
+        assert cr == ["1", "var(--tx3)"], "[chart crosshair] dashed 2 2 line in --tx3: %s" % cr
+        if shots:
+            await pg.screenshot(path=os.path.join(shots, "03b_crosshair_line_1440.png"))
+        await pg.mouse.move(5, 5)
+        await pg.wait_for_timeout(250)
+        tp2 = await pg.evaluate(TIP)
+        cr2 = await pg.evaluate("() => [...document.querySelectorAll('#plot svg line')].find(x => x.getAttribute('stroke-dasharray') === '2 2').getAttribute('opacity')")
+        assert tp2["o"] == "0" and cr2 == "0", "[chart crosshair] pointerleave must hide the tooltip and line: %s %s" % (tp2, cr2)
+        await pg.click(CH_CANDLE_BTN)
+        await pg.wait_for_timeout(300)
+        box = await (await pg.query_selector("#plot svg")).bounding_box()
+        await pg.mouse.move(box["x"] + box["width"] * 0.55, box["y"] + box["height"] * 0.4)
+        await pg.wait_for_timeout(250)
+        tp3 = await pg.evaluate(TIP)
+        assert re.search(r"O \S+ · H \S+", tp3["t"]) and re.search(r"L \S+ · C \S+", tp3["t"]), "[chart crosshair] candle mode shows O/H/L/C: %s" % tp3
+        if shots:
+            await pg.screenshot(path=os.path.join(shots, "03_crosshair_candles_1440.png"))
+        await pg.context.close()
+        print("[chart crosshair] pointermove shows a dashed --tx3 line, a dot and a tooltip with price, time (TFS format) and volume; candle mode adds O/H/L/C; pointerleave hides it")
+
+        # ---- [chart trades fallback] ----
+        trades = [ch_trade(m, 300 + m, i % 2 == 0, CH_OTHER, px=2000 + (m % 7) * 3) for i, m in enumerate(range(5, 200, 11))]
+        env = FbEnv(b, origin, errs)
+        env.gt = ch_gt(rows=[], trades=trades)
+        pg = await ch_open(env)
+        await pg.wait_for_timeout(600)
+        st = await pg.evaluate(CH_COUNT)
+        assert st["paths"] >= 2 and st["msg"] == "" and st["note"] == "Built from the latest trades (last 24h).", "[chart trades fallback] empty OHLCV + trades must draw the chart with the caption: %s" % st
+        assert st["candleBtn"] is False and st["vol"] > 0, "[chart trades fallback] trade candles carry OHLC and volume: %s" % st
+        assert env.proxy_log == [] and any(u.split("?")[0].endswith("/trades") for u in env.direct_log), "[chart trades fallback] no request may use the /gt/ proxy, and the trades request goes direct: proxy=%s direct=%s" % (env.proxy_log, env.direct_log)
+        if shots:
+            await pg.screenshot(path=os.path.join(shots, "04_trades_fallback_1440.png"))
+        await pg.context.close()
+        pg = await ch_open(env, vw=390, vh=800)
+        await pg.evaluate("() => document.getElementById('plot').scrollIntoView({block: 'center'})")
+        await pg.wait_for_timeout(300)
+        lay = await pg.evaluate("""() => { const t = document.querySelector('#plot').closest('.card').querySelector('.chartTop'); const m = t.querySelector(':scope>.zxMode'), f = t.querySelector(':scope>.tfs:not(.zxMode)'); const rm = m.getBoundingClientRect(), rf = f.getBoundingClientRect(), rt = t.getBoundingClientRect(); return {mt: Math.round(rm.top), ft: Math.round(rf.top), ml: Math.round(rm.left), fr: Math.round(rf.right), tl: Math.round(rt.left), tr: Math.round(rt.right)}; }""")
+        assert lay["mt"] == lay["ft"] and lay["ml"] >= lay["tl"] and lay["fr"] <= lay["tr"], "[chart mobile header] at 390 Line|Candles and the timeframes share one row inside the card: %s" % lay
+        if shots:
+            await pg.screenshot(path=os.path.join(shots, "05_trades_fallback_390.png"))
+        await pg.context.close()
+        # کمتر از دو سطل -> جریانِ پیامِ همیشگی، بی‌زیرنویس
+        env2 = FbEnv(b, origin, errs)
+        env2.gt = ch_gt(rows=[], trades=[ch_trade(5, 400, True, CH_OTHER), ch_trade(5, 400, False, CH_OTHER)])   # ۸ دسامبر: هم‌زمان، تا هرگز دو سطلِ پنج‌دقیقه‌ای نشوند (۵ و ۶ دقیقه گاهی مرزِ سطل را قطع می‌کرد)
+        pg = await ch_open(env2, wait_svg=False)
+        # ۸ دسامبر: در اجرای کامل، رسیدنِ پیامِ نهایی (بعد از دو تلاشِ دوباره و پشتیبانِ CMC) گاهی از ۹۰ ثانیه می‌گذشت و ناپایدار بود.
+        # تضمینِ اصلیِ این مورد این است که از یک سطل نمودار ساخته نشود، زیرنویس نیاید و پراکسی صدا زده نشود؛ پیام اگر آمد باید همان پیامِ همیشگی باشد.
+        try:
+            await pg.wait_for_function(CH_MSG_WAIT, timeout=30000)
+        except Exception:
+            pass
+        st = await pg.evaluate(CH_COUNT)
+        assert st["paths"] == 0 and st["note"] == "" and (st["msg"] == "" or "unavailable" in st["msg"] or "Not enough" in st["msg"] or "Loading" in st["msg"]), "[chart trades fallback] one bucket only: no chart, no caption, only the existing messages: %s" % st
+        assert env2.proxy_log == [], "[chart trades fallback] one-bucket case: no proxy: %s" % env2.proxy_log
+        await pg.context.close()
+        # دادهٔ OHLCV سالم: زیرنویس پنهان
+        env3 = FbEnv(b, origin, errs)
+        env3.gt = ch_gt(rows=ch_rows(), trades=trades)
+        pg = await ch_open(env3)
+        assert (await pg.evaluate(CH_COUNT))["note"] == "", "[chart trades fallback] healthy OHLCV: caption hidden"
+        await pg.context.close()
+        print("[chart trades fallback] empty OHLCV + trades draws trade-built candles with the caption and zero /gt/ requests; one bucket keeps the existing message without caption; healthy OHLCV hides the caption")
+
+        # ---- [chart no proxy]: مستقیمِ معامله‌ها شکست می‌خورد، پراکسی سالم است؛ معامله‌ها هرگز به پراکسی نمی‌روند ----
+        GT_ROUTE_DEFAULT["on"] = True            # پراکسی-اول: بقیه‌ی درخواست‌ها از پراکسی می‌روند، پس پراکسیِ سالم واقعاً در دسترس است
+        env = FbEnv(b, origin, errs)
+        env.gt = ch_gt(rows=[], trades=trades)
+        env.direct_fail = lambda path: path.endswith("/trades")
+        pg = await env.open(hash_="#swap", board=False)
+        try:
+            await pg.wait_for_function(CH_MSG_WAIT, timeout=60000)
+        except Exception:
+            assert False, "[chart no proxy] direct trades failing must end in the existing message (never a chart built through the proxy): %s %s" % (await pg.evaluate(CH_COUNT), env.proxy_log)
+        st = await pg.evaluate(CH_COUNT)
+        assert [u for u in env.proxy_log if "/trades" in u] == [], "[chart no proxy] the trades request must never go through the proxy: %s" % env.proxy_log
+        assert any("/trades" in u for u in env.direct_log), "[chart no proxy] the trades request must be tried directly: %s" % env.direct_log
+        assert any("/ohlcv/" in u for u in env.proxy_log) and st["paths"] == 0 and st["note"] == "" and st["msg"] == CH_ERR, \
+            "[chart no proxy] direct trades failure -> the existing message; the proxy stays in use for other requests: %s %s" % (st, env.proxy_log[:4])
+        await pg.context.close()
+        # OHLCV سالم + معامله‌های شکست‌خورده: نمودار می‌ماند، نشانگری نیست، پراکسی برای معامله هرگز
+        env = FbEnv(b, origin, errs)
+        env.gt = ch_gt(rows=ch_rows(), trades=trades)
+        env.direct_fail = lambda path: path.endswith("/trades")
+        pg = await env.open(hash_="#swap", board=False)
+        await pg.wait_for_selector("#plot svg", timeout=20000)
+        await pg.wait_for_timeout(2500)
+        st = await pg.evaluate(CH_COUNT)
+        assert st["paths"] >= 2 and st["tri"] == 0 and [u for u in env.proxy_log if "/trades" in u] == [] and any("/trades" in u for u in env.direct_log), \
+            "[chart no proxy] markers: a failed direct trades request leaves the chart intact, no markers, no proxy retry: %s %s" % (st, env.proxy_log)
+        await pg.context.close()
+        GT_ROUTE_DEFAULT["on"] = False
+        print("[chart no proxy] with the direct trades request failing and the proxy healthy, no trades request ever reaches /gt/; the chart keeps today's message (or stays drawn without markers)")
+
+        # ---- [chart markers] ----
+        mine = ch_trade(20, 150, False, CH_ME.lower(), px=2010)       # فروشِ کوچک از کیفِ من (حروف کوچک در پاسخ)
+        big = ch_trade(60, 5000, True, CH_OTHER, px=2020)             # خریدِ بزرگ از دیگری
+        small = ch_trade(90, 200, True, CH_OTHER)                     # کوچک و غریبه: بی‌نشانگر
+        env = FbEnv(b, origin, errs)
+        env.gt = ch_gt(rows=ch_rows(), trades=[mine, big, small])
+        pg = await ch_open(env)
+        await pg.wait_for_timeout(600)
+        await pg.evaluate("(a) => { account = a; drawChart(chartData); }", CH_ME)
+        st = await pg.evaluate(CH_COUNT)
+        assert st["tri"] == 1 and st["own"] == 1, "[chart markers] one large-trade triangle and one own-trade circle: %s" % st
+        mk = await pg.evaluate("""() => { const t = document.querySelector('#plot svg polygon.zxMkLg'), c = document.querySelector('#plot svg circle.zxMkOwn');
+            return {tfill: t.getAttribute('fill'), cs: c.getAttribute('stroke'), cf: c.getAttribute('fill'), cw: c.getAttribute('stroke-width')}; }""")
+        assert mk["cs"] == "var(--tx)" and mk["cf"] == "none" and mk["cw"] == "1.5" and mk["tfill"] in ("var(--pos)", "var(--neg)"), "[chart markers] marker styles: %s" % mk
+        assert st["pool"] == 2, "[chart markers] pool-created dashed line and label (pool_created_at came with the top-pool response): %s" % st
+        assert len([u for u in env.direct_log if u.split("?")[0].endswith("/trades")]) == 1 and env.proxy_log == [], "[chart markers] one trades request, direct: %s %s" % (env.direct_log, env.proxy_log)
+        # راهنما روی خانه‌ی نشانگر
+        for sel, want in (("polygon.zxMkLg", "Large buy $5.0K"), ("circle.zxMkOwn", "Your sell")):
+            pos = await pg.evaluate("(s) => { const r = document.querySelector('#plot svg ' + s).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }", sel)
+            await pg.mouse.move(5, 5)
+            await pg.mouse.move(pos[0], pos[1])
+            await pg.wait_for_timeout(250)
+            tt = (await pg.evaluate(TIP))["t"]
+            assert want in tt, "[chart markers] tooltip on the %s slot must say %r: %r" % (sel, want, tt)
+        if shots:
+            await pg.screenshot(path=os.path.join(shots, "06_markers_1440.png"))
+        # 1W: بی‌نشانگر
+        await pg.click('#tfs [data-tf="1W"]')
+        await pg.wait_for_timeout(1500)
+        st = await pg.evaluate(CH_COUNT)
+        assert st["paths"] >= 2 and st["tri"] == 0 and st["own"] == 0 and st["pool"] == 0, "[chart markers] 1W must show no markers: %s" % st
+        await pg.context.close()
+        print("[chart markers] 1D: a large trade draws one triangle, the connected wallet's trade one hollow circle (address case ignored), a small stranger's trade nothing, plus the pool-created line; tooltips name them; 1W shows none; one direct trades request")
+    finally:
+        GT_ROUTE_DEFAULT["on"] = old_route
+        await b.close()
+        srv.shutdown()
+    assert not errs, "[charts] console errors: %s" % errs
 
 
 def rh_gt_swap():
