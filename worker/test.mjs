@@ -20615,5 +20615,254 @@ await runBadgesCases(ok, worker);
   console.log("[crawler] index crawlers (UA bot/crawl/spider/slurp/headless, minus link-preview bots) get /t/ pages built only from stored KV rows with zero upstream fetches and /og/t/ redirects to the generic card; users and preview bots keep the live path; robinhood and empty rows give no meta");
 }
 
-process.exit(fails === 0 ? 0 : 1);
+/* ---- [rh vd] Robinhood: حکمِ فروشِ سمتِ سرور — فقط sell یا نامعلوم، هرگز nosell ---- */
+{
+  const rh = await import("./verdict_rh.js");
+  const { RH_VD, RH_VD_WHY, fetchVerdictRh } = rh;
+  const T = (m) => "[rh vd] " + m;
+  const hexWord = (n) => BigInt(n).toString(16).padStart(64, "0");
+  const resHex = (n, words) => "0x" + hexWord(n) + "0".repeat(64 * (words - 1));
+  const TOKEN = "0x" + "ab".repeat(20);
+  const META = { priceUsd: "1", decimals: 18 };
+  const CANARY_OUT = 20000000n;                 // ۰٫۰۱ WETH = ۲۰ دلار → ۲۰۰۰ دلار برای هر اتر
+  const WETH_99 = 49500000000000000n;           // ۰٫۰۴۹۵ WETH = ۹۹ دلار
+  const WETH_040 = 200000000000000n;            // ۰٫۴۰ دلار
+  const WETH_50K = 25000000000000000000n;       // ۵۰٬۰۰۰ دلار
+  const USDG_99 = 99000000n;
+  const selOf = (d) => d.slice(0, 10);
 
+  // مرحله‌ی یک batch را از رویِ tokenOutِ آیتم‌های v3 می‌فهمد
+  function stageOfBody(reqs) {
+    for (const r of reqs.slice(1)) {
+      const d = r.params[0].data;
+      if (selOf(d) === "0xc6a5026a") {
+        const out = "0x" + d.slice(10 + 64 + 24, 10 + 128);
+        return out.toLowerCase() === RH_VD.weth ? "weth" : "usdg";
+      }
+    }
+    return null;
+  }
+  /* scenario: { canary: "alive"|"zero"|"revert", weth: bigint|null, usdg: bigint|null, http: status } —
+     مثبت فقط روی اولین آیتمِ v3 (کلید ۵۰۰) می‌نشیند و بقیه ریورت می‌کنند */
+  function mkStub(sc, log) {
+    return async (url, init) => {
+      const reqs = JSON.parse(init.body);
+      log.push({ url: String(url), n: reqs.length });
+      if (sc.http && sc.http !== 200) return new Response("no", { status: sc.http });
+      const stage = stageOfBody(reqs);
+      const body = reqs.map((r) => {
+        if (r.id === 0) {
+          if (sc.canary === "zero") return { id: 0, result: resHex(0, 3) };
+          if (sc.canary === "revert") return { id: 0, error: { code: 3, message: "x" } };
+          return { id: 0, result: resHex(CANARY_OUT, 3) };
+        }
+        const d = r.params[0].data;
+        const amt = stage === "weth" ? sc.weth : sc.usdg;
+        if (amt != null && selOf(d) === "0xc6a5026a" && d.slice(10 + 192, 10 + 256) === hexWord(500)) {
+          return { id: r.id, result: resHex(amt, 4) };
+        }
+        return { id: r.id, error: { code: 3, message: "revert" } };
+      });
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    };
+  }
+  async function run(sc, opts, meta) {
+    const log = [];
+    const r = await fetchVerdictRh(TOKEN, meta === undefined ? META : meta, { fetchImpl: mkStub(sc, log), ...(opts || {}) });
+    ok(r.v !== "nosell", T("never nosell: " + JSON.stringify(r)));
+    ok(r.v === "sell" || r.v === null, T("v is only sell or null: " + JSON.stringify(r)));
+    ok(r.calls <= 4, T("at most 4 RPC requests per check, got " + r.calls));
+    ok(r.v === "sell" ? r.why === null : RH_VD_WHY.includes(r.why), T("why from the closed list: " + JSON.stringify(r)));
+    return { r, log };
+  }
+
+  // ثابت‌ها و بردارِ آدرسِ استخر
+  ok(clMetaPoolOracle(RH_VD.venues[1].factory, RH_VD.venues[1].poolImpl, RH_VD.weth, RH_VD.usdg, 50) === "0x7615926023bb149f36095645c2a81dc367d39750",
+     T("oracle self-check of the Robinhood pool vector"));
+  ok(vd.clMetaPoolAddr(RH_VD.venues[1].factory, RH_VD.venues[1].poolImpl, RH_VD.weth, RH_VD.usdg, 50) === "0x7615926023bb149f36095645c2a81dc367d39750",
+     T("clMetaPoolAddr(RH factory, poolImpl, WETH, USDG, 50) must be 0x7615926023bb149f36095645c2a81dc367d39750"));
+  ok(RH_VD.chainId === 4663 && Object.isFrozen(RH_VD) && Object.isFrozen(RH_VD_WHY), T("constants frozen"));
+  ok(RH_VD_WHY.join() === "rh:no-amount,rh:no-quote,rh:uncovered,rh:near-empty,rh:ret-implausible,rh:canary-dead,rh:rpc-down,rh:deadline,rh:internal",
+     T("closed why vocabulary is exactly the specified nine strings"));
+
+  // رمزگذاری: همان تابعِ Base، فقط با quoterِ RH به‌عنوانِ to
+  {
+    const items = rh.buildRhItems(TOKEN, RH_VD.weth, 123456789n);
+    const v3 = items.filter((i) => i.id === "uniswap-v3");
+    ok(v3.length === 4 && v3.every((i) => i.to === RH_VD.venues[0].to), T("four v3 keys at the RH QuoterV2"));
+    for (const it of v3) {
+      ok(it.data === vd.encodeQuoteSingle(vd.SEL_CL_UINT24, TOKEN, RH_VD.weth, 123456789n, it.key), T("v3 calldata byte-identical to Base encodeQuoteSingle for key " + it.key));
+    }
+    ok(items.filter((i) => i.id === "aerodrome-cl-3").length === 5 && items.filter((i) => i.id === "uniswap-v4").length === 4, T("slipstream 5 keys, v4 4 keys"));
+    const c = rh.rhCanaryCall();
+    ok(c.to === "0x1dDfeC5058180C207F55BB77D95AcDd0d8227868" && c.data.startsWith("0x0a674142") && c.data.includes("7615926023bb149f36095645c2a81dc367d39750"), T("canary is the metaquoter on the known pool"));
+  }
+
+  // سناریوها
+  {
+    const { r, log } = await run({ canary: "alive", weth: WETH_99 });
+    ok(r.v === "sell" && r.stage === "weth" && r.rpc === "public" && Math.abs(r.ret - 99) < 0.2 && r.calls === 1 && log.length === 1,
+       T("$99 WETH quote -> sell, stage weth, ret~99, one request: " + JSON.stringify(r)));
+  }
+  {
+    const { r } = await run({ canary: "alive", weth: null, usdg: USDG_99 });
+    ok(r.v === "sell" && r.stage === "usdg" && Math.abs(r.ret - 99) < 0.2 && r.calls === 2, T("USDG-only quote -> sell, stage usdg: " + JSON.stringify(r)));
+  }
+  {
+    const { r } = await run({ canary: "alive", weth: WETH_040 });
+    ok(r.v === null && r.why === "rh:near-empty", T("$0.40 dust -> rh:near-empty: " + JSON.stringify(r)));
+  }
+  {
+    const { r } = await run({ canary: "alive", weth: WETH_50K });
+    ok(r.v === null && r.why === "rh:ret-implausible", T("$50,000 -> rh:ret-implausible: " + JSON.stringify(r)));
+  }
+  {
+    const { r } = await run({ canary: "alive", weth: null, usdg: null });
+    ok(r.v === null && r.why === "rh:no-quote" && r.calls === 2, T("all items revert, canary alive -> rh:no-quote: " + JSON.stringify(r)));
+  }
+  {
+    const { r } = await run({ canary: "alive", weth: null, usdg: null }, { topDex: "pons-v2" });
+    ok(r.v === null && r.why === "rh:uncovered", T("same with topDex pons-v2 -> rh:uncovered: " + JSON.stringify(r)));
+    const { r: r2 } = await run({ canary: "alive", weth: null, usdg: null }, { topDex: "uniswap-v3-robinhood" });
+    ok(r2.why === "rh:no-quote", T("covered topDex stays rh:no-quote"));
+  }
+  {
+    const log = [];
+    const r = await fetchVerdictRh(TOKEN, META, { fetchImpl: mkStub({ canary: "zero", weth: WETH_99 }, log), env: { RH_RPC: "https://rh-env.example/KEY" } });
+    ok(r.v === null && r.why === "rh:canary-dead" && r.calls === 2 && log.length === 2, T("canary 0 on both endpoints -> rh:canary-dead, 2 requests: " + JSON.stringify(r)));
+  }
+  {
+    const log = [];
+    const r = await fetchVerdictRh(TOKEN, META, { fetchImpl: mkStub({ http: 429 }, log), env: { RH_RPC: "https://rh-env.example/KEY" } });
+    ok(r.v === null && r.why === "rh:rpc-down" && r.calls === 2 && log.length === 2, T("both endpoints HTTP 429 -> rh:rpc-down: " + JSON.stringify(r)));
+  }
+  {
+    const log = [];
+    const r = await fetchVerdictRh(TOKEN, { priceUsd: null, decimals: 18 }, { fetchImpl: mkStub({ canary: "alive", weth: WETH_99 }, log) });
+    ok(r.v === null && r.why === "rh:no-amount" && r.calls === 0 && log.length === 0, T("no priceUsd -> rh:no-amount with zero fetch calls"));
+  }
+  {
+    const log = [];
+    const r = await fetchVerdictRh(TOKEN, META, { fetchImpl: mkStub({ canary: "alive", weth: WETH_99 }, log), deadlineAt: Date.now() + 100 });
+    ok(r.v === null && r.why === "rh:deadline" && r.calls === 0, T("less than 400 ms left -> rh:deadline, no fetch"));
+  }
+  {
+    // بدترین حالت: دو اندپوینت × دو مرحله = ۴ درخواستِ HTTP، نه بیشتر
+    let n = 0;
+    const flaky = async (url, init) => {
+      n++;
+      const reqs = JSON.parse(init.body);
+      if (stageOfBody(reqs) === "weth") return mkStub({ canary: "alive", weth: null, usdg: null }, [])(url, init);
+      return new Response("x", { status: 500 }); // مرحله‌ی USDG همیشه می‌شکند → اندپوینتِ بعدی
+    };
+    const r = await fetchVerdictRh(TOKEN, META, { fetchImpl: flaky, env: { RH_RPC: "https://rh-env.example/KEY" } });
+    ok(n === 4 && r.calls === 4 && r.v === null, T("worst case is exactly 4 requests (2 endpoints x 2 stages): n=" + n + " " + JSON.stringify(r)));
+  }
+  {
+    // RH_RPC: اولین درخواست به همان آدرس؛ بدونش به آدرسِ عمومی؛ راز هرگز در خروجی نیست
+    const SECRET = "https://rh-secret.example/SECRETPATH-RH?api-key=SECRETQUERY-RH";
+    const { r, log } = await run({ canary: "alive", weth: WETH_99 }, { env: { RH_RPC: SECRET } });
+    ok(log[0].url === SECRET && r.rpc === "env", T("with env.RH_RPC the first request goes to it and the label is env"));
+    const j = JSON.stringify(r);
+    ok(!j.includes("SECRETPATH-RH") && !j.includes("SECRETQUERY-RH") && !j.includes("rh-secret"), T("RH_RPC never appears in the returned object: " + j));
+    const { log: log2 } = await run({ canary: "alive", weth: WETH_99 }, { env: {} });
+    ok(log2[0].url === RH_VD.publicRpc, T("without RH_RPC the first request goes to the public RPC"));
+    const { log: log3 } = await run({ canary: "alive", weth: WETH_99 }, { env: { RH_RPC: "http://insecure.example" } });
+    ok(log3[0].url === RH_VD.publicRpc, T("a non-https RH_RPC is ignored"));
+    const { r: r4 } = await run({ canary: "zero" }, { env: { RH_RPC: SECRET } });
+    ok(!JSON.stringify(r4).includes("rh-secret"), T("RH_RPC absent from a failure object too"));
+  }
+  {
+    // خودِ WETH یا USDG: مرحله‌ی بی‌معنا رد می‌شود
+    const log = [];
+    const wr = await fetchVerdictRh(RH_VD.weth, META, { fetchImpl: mkStub({ canary: "alive", weth: null, usdg: USDG_99 }, log) });
+    ok(wr.v === null || wr.stage === "usdg", T("token WETH goes straight to USDG stage: " + JSON.stringify(wr)));
+    ok(log.length === 1 && wr.calls === 1, T("token WETH makes exactly one request: " + log.length));
+    const log2 = [];
+    const ur = await fetchVerdictRh(RH_VD.usdg, META, { fetchImpl: mkStub({ canary: "alive", weth: null, usdg: null }, log2) });
+    ok(ur.v === null && ur.why === "rh:no-quote" && log2.length === 1, T("token USDG skips the USDG stage: " + JSON.stringify(ur)));
+  }
+
+  /* ---- مسیرِ واقعیِ /vd از رویِ worker.fetch (diagVerdict) ---- */
+  {
+    const { UPSTREAM_FREE: UF } = await import("./index.js");
+    const RH_ADDR = "0x" + "cd".repeat(20);
+    const shelf = new Map();
+    globalThis.caches = { default: {
+      match: async (req) => { const v = shelf.get(req.url); return v ? v.clone() : undefined; },
+      put: async (req, r) => { shelf.set(req.url, r); },
+    } };
+    const kvCalls = [];
+    const kv = new Proxy({}, { get: (_, k) => (...a) => { kvCalls.push(String(k)); return Promise.resolve(null); } });
+    const urls = [];
+    const savedFetch = globalThis.fetch;
+    let scen = { canary: "alive", weth: WETH_99 };
+    let topDexId = "pons-v2";
+    globalThis.fetch = async (u, o) => {
+      const url = String(u);
+      urls.push(url);
+      if (url.startsWith(UF + "/networks/robinhood/tokens/") && url.includes("/pools")) {
+        return new Response(JSON.stringify({ data: [{ relationships: { dex: { data: { id: topDexId } } } }] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url.startsWith(UF)) {
+        return new Response(JSON.stringify({ data: { attributes: { name: "RH Tok", symbol: "RHT", total_reserve_in_usd: "1000", decimals: 18, price_usd: "1" } } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return mkStub(scen, [])(u, o);
+    };
+    const E = { ASSETS, ZX_KV: kv };
+    let ipn = 160;
+    const get = async (path, e) => (await call(path, { headers: { "cf-connecting-ip": "203.0.113." + (ipn++) } }, e || E));
+
+    let res = await get("/vd/" + RH_ADDR + "?chain=robinhood");
+    let b = await res.json();
+    ok(res.status === 200 && b.v === "sell" && b.chain === "robinhood" && Math.abs(b.ret - 99) < 0.2 && b.why === undefined, T("route: ?chain=robinhood sell -> {v,ms,ret,chain}: " + JSON.stringify(b)));
+    ok(!urls.some((u) => vd.VD_RPCS.includes(u)), T("route: the Robinhood path never calls a Base RPC: " + JSON.stringify(urls)));
+    ok(urls.includes(RH_VD.publicRpc), T("route: the Robinhood path calls the Robinhood public RPC"));
+    ok(kvCalls.length === 0, T("route: zero KV calls on the Robinhood path, got " + JSON.stringify(kvCalls)));
+
+    // دومین درخواست: از کشِ Cache API، با همان ret، بدونِ RPC
+    urls.length = 0;
+    res = await get("/vd/" + RH_ADDR + "?chain=robinhood");
+    b = await res.json();
+    ok(b.v === "sell" && Math.abs(b.ret - 99) < 0.2 && b.chain === "robinhood" && !urls.includes(RH_VD.publicRpc), T("route: a sell is served from the 300 s cache with its ret: " + JSON.stringify(b)));
+    ok(kvCalls.length === 0, T("route: still zero KV calls"));
+
+    // نامعلوم هرگز کش نمی‌شود، و دکسِ پوشش‌داده‌نشده «uncovered» می‌دهد (یک تماسِ اضافه فقط روی همین مسیر)
+    const ADDR2 = "0x" + "ef".repeat(20);
+    scen = { canary: "alive", weth: null, usdg: null };
+    urls.length = 0;
+    res = await get("/vd/" + ADDR2 + "?chain=robinhood");
+    b = await res.json();
+    ok(b.v === null && b.why === "rh:uncovered" && b.dex === "pons-v2" && b.chain === "robinhood", T("route: no quote + pons-v2 top pool -> rh:uncovered with dex: " + JSON.stringify(b)));
+    ok(urls.filter((u) => u.includes("/pools?page=1")).length === 1, T("route: exactly one extra relay call on the failure path"));
+    topDexId = "uniswap-v3-robinhood";
+    res = await get("/vd/" + ADDR2 + "?chain=robinhood");
+    b = await res.json();
+    ok(b.v === null && b.why === "rh:no-quote" && b.dex === undefined, T("route: a null is never cached (re-asked) and a covered dex stays rh:no-quote: " + JSON.stringify(b)));
+    ok(kvCalls.length === 0, T("route: zero KV calls on failure paths too"));
+
+    // probe=1: کش را دور می‌زند و فقط برچسبِ rpc را می‌دهد
+    scen = { canary: "alive", weth: WETH_99 };
+    res = await get("/vd/" + RH_ADDR + "?chain=robinhood&probe=1", { ...E, RH_RPC: "https://rh-secret.example/SECRETPATH-RH" });
+    b = await res.json();
+    ok(b.v === "sell" && b.stage === "weth" && b.rpc === "env" && b.calls === 1 && !JSON.stringify(b).includes("rh-secret"), T("route: probe=1 gives stage/rpc label/calls and never the URL: " + JSON.stringify(b)));
+
+    // بدونِ ?chain=robinhood: مسیرِ Base، هرگز RPCِ Robinhood
+    urls.length = 0;
+    res = await get("/vd/" + RH_ADDR);
+    b = await res.json();
+    ok(!urls.includes(RH_VD.publicRpc) && !urls.some((u) => u.includes("robinhood.com")), T("route: a 0x address without ?chain=robinhood never calls the Robinhood RPC: " + JSON.stringify(urls)));
+    ok(b.chain === undefined, T("route: Base response has no chain field: " + JSON.stringify(b)));
+    ok(urls.some((u) => vd.VD_RPCS.includes(u)), T("route: the Base path does reach the Base RPCs"));
+    // پرچمِ نادرست (حروفِ بزرگ) هم Base می‌ماند
+    urls.length = 0;
+    await get("/vd/" + RH_ADDR + "?chain=Robinhood");
+    ok(!urls.includes(RH_VD.publicRpc), T("route: any chain value other than exactly robinhood stays on Base"));
+
+    globalThis.fetch = savedFetch;
+    delete globalThis.caches;
+  }
+  console.log("[rh vd] Robinhood /vd?chain=robinhood: sell or unknown only, never nosell (every scenario asserted); closed why list; slipstream pool vector; v3 calldata identical to Base; RH_RPC first and never in any output; <= 4 requests; 0 KV calls; Base path untouched without the flag; only sell cached");
+}
+
+process.exit(fails === 0 ? 0 : 1);

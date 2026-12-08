@@ -181,6 +181,7 @@ import { tokenCardPng, renderable, logoFromJpeg } from "./og-token.js";
 import { logoResponse } from "./logo-image.js";
 import { measureNearEmpty, VD_NEAR_EMPTY_RET_PCT, fetchVerdict, fetchCounterSell, poolDirectedProof, v4OneWayProof, oneWayCounterFor, VD_VENUES, VD_RPCS, VD_V4_STAGE_COUNTERS,
   WETH_ADDR, USDC_ADDR, sellAmountFrom, canaryCall, canaryUsdPerEth, VD_MAX_ENDPOINTS } from "./verdict.js";
+import { fetchVerdictRh, RH_VD } from "./verdict_rh.js";
 import {
   EXIT_BATCH, EXIT_EXECUTOR, MULTICALL3, SEL_FEE_BPS, EXIT_SUBREQ_BUDGET, EXIT_QUOTE_MAX_TOKENS, EXIT_MC_CHUNK, EXIT_TTL_S,
   EXIT_SOL_SUBREQ_BUDGET, EXIT_SOL_MAX_QUOTES, exitSolKeyOk, EXIT_ADDR_RE, unitsToNumber, exitParsePrices, exitMakeRow, exitSummaryFrom, exitSummaryValid, encodeAggregate3, decodeAggregate3,
@@ -835,6 +836,7 @@ async function cachedVerdict(cacheKeyPath, computeFn, ctx, out) {
         if (out && body && body.v4Proof === true) out.v4Proof = true;
         if (out && body && body.v4Keyed === true) out.v4Keyed = true;
         if (out && body && body.pool === "near-empty") out.pool = "near-empty"; // برچسبِ اندازه‌گیری‌شده کنارِ همان حکمِ کش‌شده می‌ماند
+        if (out && body && typeof body.rhRet === "number") out.rhRet = body.rhRet; // فقط مسیرِ Robinhood: ret کنارِ همان sellِ کش‌شده می‌ماند
         return body && (body.verdict === "sell" || body.verdict === "nosell") ? body.verdict : null;
       }
     }
@@ -849,6 +851,7 @@ async function cachedVerdict(cacheKeyPath, computeFn, ctx, out) {
       if (out && out.v4Proof === true) stashBody.v4Proof = true;
       if (out && out.v4Keyed === true) stashBody.v4Keyed = true;
       if (out && out.pool === "near-empty") stashBody.pool = "near-empty";
+      if (out && typeof out.rhRet === "number") stashBody.rhRet = out.rhRet;
       const stash = new Response(JSON.stringify(stashBody), {
         headers: {
           "content-type": "application/json",
@@ -3081,6 +3084,59 @@ async function diagVerdict(request, url, env, ctx) {
   countVdExternal(request, env, chain); // فقط آدرسِ معتبرِ GETِ غیرِ تشخیصی که به بررسی می‌رسد
 
   const t0 = Date.now();
+
+  /* Robinhood (فقط با ?chain=robinhood — آدرسِ 0x بین Base و Robinhood مشترک است، پس
+     بدونِ پرچم همیشه مسیرِ Base می‌ماند). 🔴 این مرحله هرگز "nosell" نمی‌دهد: فقط
+     "sell" یا null با why از RH_VD_WHY. صفر خواندن/نوشتنِ KV؛ فقط "sell" در Cache API. */
+  if (pageChainOf(addr, url.searchParams) === "robinhood") {
+    const { meta, why: metaWhy } = await ogFetchMetaDetail(addr, env, "robinhood");
+    if (!meta) return vdDone(200, { v: null, ms: Date.now() - t0, why: metaWhy || "meta:shape" });
+    const lcAddr = addr.toLowerCase();
+    const rhOpts = { deadlineAt: t0 + OG_BUDGET_MS, fetchImpl: fetch, env };
+    // فقط روی مسیرِ شکست (rh:no-quote) یک تماسِ اضافه: صرافیِ اولِ استخرها پوشش‌داده‌شده است یا نه
+    const rhTopDex = async () => {
+      try {
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), OG_TIMEOUT_MS);
+        try {
+          const { res: up } = await gtUpstream("networks/robinhood/tokens/" + lcAddr + "/pools?page=1", env, { signal: ac.signal });
+          if (!up.ok) return null;
+          const id = (await up.json())?.data?.[0]?.relationships?.dex?.data?.id;
+          return typeof id === "string" && /^[a-z0-9-]{1,48}$/.test(id) ? id : null;
+        } finally { clearTimeout(timer); }
+      } catch (e) { return null; }
+    };
+    const rhFinish = async (r) => {
+      if (r.v === null && r.why === "rh:no-quote") {
+        const dex = await rhTopDex();
+        if (dex && !RH_VD.coveredGtDex.includes(dex)) { r.why = "rh:uncovered"; r.dex = dex; }
+      }
+      return r;
+    };
+    if (url.searchParams.get("probe") === "1") {
+      const r = await rhFinish(await fetchVerdictRh(addr, meta, rhOpts));
+      return vdDone(200, { v: r.v, ms: Date.now() - t0, why: r.why, ret: r.ret, stage: r.stage, rpc: r.rpc, calls: r.calls, dex: r.dex });
+    }
+    const rhOut = {};
+    let rhRes = null;
+    const cv = await cachedVerdict("/vd/rh/" + lcAddr, async () => {
+      rhRes = await fetchVerdictRh(addr, meta, rhOpts);
+      if (rhRes.v === "sell" && typeof rhRes.ret === "number") rhOut.rhRet = rhRes.ret;
+      return rhRes.v;
+    }, ctx, rhOut);
+    if (rhRes) {
+      const r = await rhFinish(rhRes);
+      return vdDone(200, { v: r.v, ms: Date.now() - t0, why: r.v === null ? r.why : undefined,
+        ret: r.v === "sell" && typeof r.ret === "number" ? r.ret : undefined,
+        dex: r.v === null ? r.dex : undefined, chain: "robinhood" });
+    }
+    // ضربه‌ی کش (فقط "sell" کش می‌شود)؛ هر چیزِ دیگر یعنی خودِ کش خراب شد → نامعلوم، هرگز sell حدسی
+    if (cv === "sell") {
+      return vdDone(200, { v: "sell", ms: Date.now() - t0,
+        ret: typeof rhOut.rhRet === "number" ? rhOut.rhRet : undefined, chain: "robinhood" });
+    }
+    return vdDone(200, { v: null, ms: Date.now() - t0, why: "rh:internal", chain: "robinhood" });
+  }
   /* ۲۰ نوامبر — GET /vd/<mint سولانا>?probe=1 (فقط با هدرِ x-run-key = env.RUN_KEY؛
      همان گیتِ diagnostic بالا: بدونِ کلید ۴۰۴ می‌شود پیش از رسیدن به اینجا).
      دقیقاً مثلِ ?probe=1 روی Base: کش را دور می‌زند و حکمِ *خامِ* fetchVerdictSol را

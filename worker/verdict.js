@@ -222,11 +222,11 @@ const VENUE_KIND_BY_ID = new Map(VD_VENUES.map((v) => [v.id, v.kind]));
    --------------------------------------------------------------------- */
 const WORD = 64; // یک کلمه‌ی ABI = ۳۲ بایت = ۶۴ نویسه‌ی هگز
 
-function wordAddr(addr) {
+export function wordAddr(addr) {
   return String(addr).toLowerCase().replace(/^0x/, "").padStart(WORD, "0");
 }
 
-function wordUint(n) {
+export function wordUint(n) {
   return BigInt(n).toString(16).padStart(WORD, "0");
 }
 
@@ -240,7 +240,7 @@ function wordBool(b) {
    هایی که می‌فرستیم مثبت‌اند، پس چپ‌چینِ صفر درست است — برای یک مقدارِ
    منفی باید علامت را با تکرارِ بیتِ نشانه چپ‌چین می‌کردیم (sign extension)
    که این‌جا هرگز رخ نمی‌دهد. */
-function encodeQuoteSingle(selector, tokenIn, tokenOut, amountIn, feeOrTickSpacing) {
+export function encodeQuoteSingle(selector, tokenIn, tokenOut, amountIn, feeOrTickSpacing) {
   return (
     "0x" + selector.slice(2) +
     wordAddr(tokenIn) + wordAddr(tokenOut) + wordUint(amountIn) +
@@ -1099,7 +1099,7 @@ function classifyProbeOut(kind, entry) {
 /* ---------------------------------------------------------------------
    fetchVerdict — ارکستراسیون. همه‌چیز تزریق‌شدنی، هیچ‌وقت پرتاب نمی‌کند.
    --------------------------------------------------------------------- */
-async function callBatch(fetchImpl, rpcUrl, canary, probeItems, timeoutMs, collect, stage) {
+export async function callBatch(fetchImpl, rpcUrl, canary, probeItems, timeoutMs, collect, stage) {
   const requests = [
     { jsonrpc: "2.0", id: 0, method: "eth_call", params: [{ to: canary.to, data: canary.data }, "latest"] },
     ...probeItems.map((p, i) => ({
