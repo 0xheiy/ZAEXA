@@ -20559,5 +20559,61 @@ await runBadgesCases(ok, worker);
   console.log("[dead index] dead + report row -> indexable with banner/title/description (both variants, unknown values omitted); dead without row, with tokFacts null, or on Robinhood -> noindex and no banner; live pages unchanged; banned words absent");
 }
 
+/* [crawler] خزنده‌ی ایندکس روی /t/ و /og/t/ هرگز تماسِ بالادستی نمی‌سازد؛ صفحه فقط از ردیف‌های ذخیره‌شده‌ی KV (۸ دسامبر) */
+{
+  const IDXC = await import("./index.js");
+  const OGM = await import("./og.js");
+  const T = (m) => "[crawler] " + m;
+  const UA_AHREFS = "Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)";
+  const UA_TG = "TelegramBot (like TwitterBot)";
+  const UA_CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+  for (const ua of [UA_AHREFS, "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)", "Mozilla/5.0 (compatible; SemrushBot/7~bl; +http://www.semrush.com/bot.html)"])
+    ok(IDXC.isIndexCrawler(ua) === true, T("isIndexCrawler true for " + ua));
+  for (const ua of [UA_TG, "Twitterbot/1.0", "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)", "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)", UA_CHROME, ""])
+    ok(IDXC.isIndexCrawler(ua) === false, T("isIndexCrawler false for " + JSON.stringify(ua)));
+
+  const A = "0x" + "ab".repeat(20);
+  const today = utcDateOf(Date.now());
+  const mkRow = (o) => reportRow({ chain: "base", address: A, symbol: "TST", name: "Test Coin", verdict: "sell", checkedAt: new Date().toISOString(), reserveUsd: 12345, vol24hUsd: 6789, dex: "uniswap-v3", ...o });
+  const mkKv = (rows) => { const kv = { reads: [], async get(key) { kv.reads.push(key); return key === reportKey(today) && rows ? JSON.stringify({ rows }) : null; } }; return kv; };
+  const dl = () => Date.now() + 5000;
+
+  let kv = mkKv([mkRow({})]);
+  let r = await IDXC.crawlerStored(A, "base", { ZX_KV: kv }, dl());
+  ok(r.meta && r.meta.symbol === "TST" && r.meta.name === "Test Coin" && r.meta.stored === true, T("stored row gives meta symbol/name: " + JSON.stringify(r.meta)));
+  ok(r.meta && r.meta.liquidity === OGM.ogBig(12345) && r.meta.liquidityUsd === 12345 && r.meta.vol24 === OGM.ogBig(6789), T("stored row gives liquidity/vol24 via ogBig"));
+  ok(r.vd && r.vd.v === "sell" && r.vd.stored === true && r.tf && r.tf.rows.length === 1, T("sell row gives vd.v sell: " + JSON.stringify(r.vd)));
+  kv = mkKv([mkRow({ verdict: "nosell", cause: "sell-reverts" })]);
+  r = await IDXC.crawlerStored(A, "base", { ZX_KV: kv }, dl());
+  ok(r.vd && r.vd.v === "nosell" && r.vd.cause === "sell-reverts", T("nosell row keeps cause: " + JSON.stringify(r.vd)));
+  r = await IDXC.crawlerStored(A, "base", { ZX_KV: mkKv([]) }, dl());
+  ok(r.meta === null && r.vd === null, T("no rows -> meta null"));
+  kv = mkKv([mkRow({})]);
+  r = await IDXC.crawlerStored(A, "robinhood", { ZX_KV: kv }, dl());
+  ok(r.meta === null && kv.reads.length === 0, T("robinhood -> meta null and zero KV reads, got reads " + kv.reads.length));
+
+  // مسیرِ کامل: صفر تماسِ بالادستی برای خزنده، مسیرِ زنده برای کاربر
+  const savedFetch = globalThis.fetch;
+  let spy = [];
+  globalThis.fetch = async (u) => { spy.push(String(u && u.url ? u.url : u)); return new Response("{}", { status: 500 }); };
+  const HTML = { fetch: async () => new Response("<html><head><title>x</title></head><body>app</body></html>", { status: 200, headers: { "content-type": "text/html" } }) };
+  const get = (path, ua, ip) => call(path, { headers: { "user-agent": ua, "cf-connecting-ip": ip } }, { ASSETS: HTML, ZX_KV: mkKv([mkRow({})]) });
+  spy = [];
+  let res = await get("/t/" + A, UA_AHREFS, "203.0.113.10");
+  ok(res.status === 200 && spy.length === 0, T("AhrefsBot /t/ -> 200 with ZERO upstream fetches, got " + res.status + " / " + spy.length + ": " + spy.join(",")));
+  spy = [];
+  res = await get("/t/" + A, UA_CHROME, "203.0.113.11");
+  ok(res.status === 200 && spy.length >= 1, T("Chrome /t/ still takes the live path (upstream fetches: " + spy.length + ")"));
+  spy = [];
+  res = await get("/og/t/" + A + ".png", UA_AHREFS, "203.0.113.12");
+  ok(res.status === 302 && /\/og\.png$/.test(res.headers.get("location") || "") && spy.length === 0, T("AhrefsBot /og/t/ -> 302 to /og.png with zero fetches, got " + res.status + " " + res.headers.get("location") + " / " + spy.length));
+  spy = [];
+  res = await get("/og/t/" + A + ".png", UA_TG, "203.0.113.13");
+  ok(!(res.status === 302 && /\/og\.png$/.test(res.headers.get("location") || "")), T("TelegramBot /og/t/ is not redirected to the generic card"));
+  ok(spy.length >= 1, T("TelegramBot /og/t/ keeps the live card path (upstream fetches: " + spy.length + ")"));
+  globalThis.fetch = savedFetch;
+  console.log("[crawler] index crawlers (UA bot/crawl/spider/slurp/headless, minus link-preview bots) get /t/ pages built only from stored KV rows with zero upstream fetches and /og/t/ redirects to the generic card; users and preview bots keep the live path; robinhood and empty rows give no meta");
+}
+
 process.exit(fails === 0 ? 0 : 1);
 

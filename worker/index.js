@@ -172,7 +172,7 @@ async function gtUpstream(rest, env, opts) {
   return { res, src: "gt" };
 }
 
-import { ogTags, ogTitle, pickTokenMeta, pickDsMeta, pickCmcMeta } from "./og.js";
+import { ogTags, ogTitle, pickTokenMeta, pickDsMeta, pickCmcMeta, ogBig } from "./og.js";
 import { tokenSeo, ogGuarded } from "./tokseo.js";
 import { tokFacts, readTokenShardEntries, IDX_SHARDS as TIDX_SHARDS, idxPassStep, SOL_CHIP_INNER, RH_CHIP_INNER } from "./tokfacts.js";
 import { ogImageResponse } from "./og-image.js";
@@ -186,6 +186,44 @@ import {
   EXIT_SOL_SUBREQ_BUDGET, EXIT_SOL_MAX_QUOTES, exitSolKeyOk, EXIT_ADDR_RE, unitsToNumber, exitParsePrices, exitMakeRow, exitSummaryFrom, exitSummaryValid, encodeAggregate3, decodeAggregate3,
   exitProbesFor, bestWethOut, feeBpsFrom, exitOgFields, exitOgTags, EXIT_BOT_UA,
 } from "./exit.js";
+
+/* ۸ دسامبر — خزنده‌ی ایندکس (گوگل، بینگ، اِیچ‌رِفس، …) هرگز تماسِ بالادستی نمی‌سازد: AhrefsBot با ۱۴ هزار صفحه‌ی /t/ رله را به سقف رساند و سهمیه‌ی ماهانه‌ی CoinGecko را در دو روز سوزاند. رباتِ پیش‌نمایشِ لینک (تلگرام، توییتر، …) کاربر-محور و کم‌حجم است و همان مسیرِ زنده را می‌گیرد. */
+const CRAWL_UA = /(bot|crawl|spider|slurp|headless)/i;
+const PREVIEW_UA = /(telegrambot|twitterbot|facebookexternalhit|slackbot|discordbot|whatsapp|linkedinbot|skypeuripreview|mastodon|redditbot|pinterestbot|embedly|vkshare|bluesky|cardyb)/i;
+export function isIndexCrawler(ua) { return typeof ua === "string" && CRAWL_UA.test(ua) && !PREVIEW_UA.test(ua); }
+
+/* ۸ دسامبر — صفحه‌ی /t/ برای خزنده فقط از ردیف‌های ذخیره‌شده‌ی گزارش (KV) ساخته می‌شود: tokFacts دقیقاً یک بار، بدونِ هیچ تماسِ بالادستی.
+   ردیف‌های tf از قبل از گاردِ tokFacts گذشته‌اند و tokenSeo/ogGuarded دوباره گاردِ حکم را می‌زنند؛ پس nosellِ تازه‌ای پیدا نمی‌شود. */
+export async function crawlerStored(addr, pageChain, env, deadlineAt) {
+  const tf = await tokFacts(addr, pageChain, env, deadlineAt, null);
+  if (!tf || !Array.isArray(tf.rows) || tf.rows.length === 0) return { meta: null, vd: null, tf };
+  // ردیفِ تازه‌ترین checkedAt؛ برابری → اولی. هر عنصرِ tf.rows شکلِ {date, row} دارد.
+  let row = null;
+  for (const e of tf.rows) {
+    const r = e && e.row ? e.row : null;
+    if (!r) continue;
+    if (!row || (typeof r.checkedAt === "string" && (typeof row.checkedAt !== "string" || r.checkedAt > row.checkedAt))) row = r;
+  }
+  if (!row) return { meta: null, vd: null, tf };
+  const fin = (x) => typeof x === "number" && Number.isFinite(x);
+  const meta = {
+    symbol: row.symbol || null, name: row.name || null,
+    liquidityUsd: fin(row.reserveUsd) ? row.reserveUsd : null,
+    liquidity: fin(row.reserveUsd) ? ogBig(row.reserveUsd) : null,
+    vol24: fin(row.vol24hUsd) ? ogBig(row.vol24hUsd) : null,
+    stored: true,
+  };
+  if (!meta.symbol && !meta.name) return { meta: null, vd: null, tf };
+  // ردیفِ ذخیره‌شده حکم را در کلیدِ v نگه می‌دارد (reportRow)؛ verdict فقط پشتیبان است
+  const rv = row.v !== undefined ? row.v : row.verdict;
+  const vd = {
+    v: rv === "sell" || rv === "nosell" ? rv : null,
+    why: typeof row.why === "string" ? row.why : null,
+    cause: typeof row.cause === "string" ? row.cause : undefined,
+    stored: true,
+  };
+  return { meta, vd, tf };
+}
 import { exitCardPng } from "./og-exit.js";
 import { EVM_ADDR, SOL_MINT, chainOf, gtNetworkOf } from "./chains.js";
 import { tgRoute, TG_EXIT_WAIT_MS } from "./tg.js";
@@ -2551,6 +2589,8 @@ function ogGenericFallback(request, url) {
 
 async function ogTokenRoute(request, url, env, ctx, addr) {
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405 });
+  // خزنده‌ی ایندکس کارتِ عمومیِ سایت را می‌گیرد؛ ربات‌های پیش‌نمایش خزنده نیستند و کارتِ زنده‌ی توکن را نگه می‌دارند
+  if (isIndexCrawler(request.headers.get("user-agent") || "")) return Response.redirect(new URL("/og.png", url.origin).toString(), 302);
   try {
     const chainKey = chainOf(addr);
     if (!chainKey) return ogGenericFallback(request, url);
@@ -5681,6 +5721,13 @@ export default {
       const deadlineAt = Date.now() + OG_BUDGET_MS;
       /* ۲۷ نوامبر: زنجیره‌ی صفحه — فقط ?chain=robinhood روی آدرسِ EVM آن را Robinhood می‌کند؛ بقیه‌ی مقدارها نادیده‌اند */
       const pageChain = pageChainOf(addr, url.searchParams);
+      // خزنده‌ی ایندکس: فقط از KV، صفر تماسِ بالادستی، و سهمیه‌ی «og» را مصرف نمی‌کند
+      if (isIndexCrawler(request.headers.get("user-agent") || "")) {
+        const storedP = crawlerStored(addr, pageChain, env, deadlineAt).catch(() => ({ meta: null, vd: null, tf: null }));
+        const res = await env.ASSETS.fetch(new Request(new URL("/app", url), request));
+        const chainLbl = pageChain === "solana" ? "Solana" : pageChain === "robinhood" ? "Robinhood Chain" : "Base";
+        return injectOg(res, url, addr, storedP.then((s) => s.meta), storedP.then((s) => s.vd), chainLbl, storedP.then((s) => s.tf));
+      }
       const metaPromise = withinLimit ? ogFetchMeta(addr, env, pageChain) : null;
       /* verdict فقط بعد از متادیتا معنا دارد (به decimals/priceUsd همان
          نیاز دارد)، پس زنجیر می‌شود، نه موازیِ کامل — ولی چون خودش هم یک
