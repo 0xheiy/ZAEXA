@@ -20586,6 +20586,16 @@ await runBadgesCases(ok, worker);
   kv = mkKv([mkRow({ verdict: "nosell", cause: "sell-reverts" })]);
   r = await IDXC.crawlerStored(A, "base", { ZX_KV: kv }, dl());
   ok(r.vd && r.vd.v === "nosell" && r.vd.cause === "sell-reverts", T("nosell row keeps cause: " + JSON.stringify(r.vd)));
+  // ۸ دسامبر — ردیفِ کهنه‌تر از ۲۴ ساعت: نام/نماد بله، حکم و مبلغ نه (SWLLW: «sell quoted» کهنه برای خزنده، «pool is empty» برای کاربر)
+  const old = new Date(Date.now() - IDXC.CRAWLER_FRESH_MS - 60000).toISOString();
+  kv = mkKv([mkRow({ checkedAt: old })]);
+  r = await IDXC.crawlerStored(A, "base", { ZX_KV: kv }, dl());
+  ok(r.meta && r.meta.symbol === "TST" && r.meta.liquidity === null && r.meta.liquidityUsd === null && r.meta.vol24 === null, T("stale row (>24h) keeps name/symbol but drops amounts: " + JSON.stringify(r.meta)));
+  ok(r.vd && r.vd.v === null, T("stale sell row (>24h) never shows as sell to crawlers: " + JSON.stringify(r.vd)));
+  kv = mkKv([mkRow({ checkedAt: old, verdict: "nosell", cause: "sell-reverts" })]);
+  r = await IDXC.crawlerStored(A, "base", { ZX_KV: kv }, dl());
+  ok(r.vd && r.vd.v === null, T("stale nosell row (>24h) is not shown either: " + JSON.stringify(r.vd)));
+  ok(IDXC.CRAWLER_FRESH_MS === 24 * 3600 * 1000, T("freshness window is 24h"));
   r = await IDXC.crawlerStored(A, "base", { ZX_KV: mkKv([]) }, dl());
   ok(r.meta === null && r.vd === null, T("no rows -> meta null"));
   kv = mkKv([mkRow({})]);

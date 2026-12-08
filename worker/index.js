@@ -195,6 +195,7 @@ export function isIndexCrawler(ua) { return typeof ua === "string" && CRAWL_UA.t
 
 /* ۸ دسامبر — صفحه‌ی /t/ برای خزنده فقط از ردیف‌های ذخیره‌شده‌ی گزارش (KV) ساخته می‌شود: tokFacts دقیقاً یک بار، بدونِ هیچ تماسِ بالادستی.
    ردیف‌های tf از قبل از گاردِ tokFacts گذشته‌اند و tokenSeo/ogGuarded دوباره گاردِ حکم را می‌زنند؛ پس nosellِ تازه‌ای پیدا نمی‌شود. */
+export const CRAWLER_FRESH_MS = 24 * 3600 * 1000;
 export async function crawlerStored(addr, pageChain, env, deadlineAt) {
   const tf = await tokFacts(addr, pageChain, env, deadlineAt, null);
   if (!tf || !Array.isArray(tf.rows) || tf.rows.length === 0) return { meta: null, vd: null, tf };
@@ -207,18 +208,23 @@ export async function crawlerStored(addr, pageChain, env, deadlineAt) {
   }
   if (!row) return { meta: null, vd: null, tf };
   const fin = (x) => typeof x === "number" && Number.isFinite(x);
+  /* ۸ دسامبر — حکم و مبلغِ ردیفِ ذخیره‌شده فقط تا CRAWLER_FRESH_MS معتبرند. سنجشِ زنده: SWLLW برای خزنده
+     «sell route quoted · $11.7K» نشان داد در حالی که کاربر همان لحظه «pool is empty» می‌دید — یک «فروش‌پذیر»ِ کهنه
+     بدترین خروجیِ این سیستم است. ردیفِ کهنه‌تر: فقط نام/نماد؛ حکم null («Not confirmed») و بی‌مبلغ. */
+  const ageMs = Date.now() - Date.parse(row.checkedAt);
+  const fresh = Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= CRAWLER_FRESH_MS;
   const meta = {
     symbol: row.symbol || null, name: row.name || null,
-    liquidityUsd: fin(row.reserveUsd) ? row.reserveUsd : null,
-    liquidity: fin(row.reserveUsd) ? ogBig(row.reserveUsd) : null,
-    vol24: fin(row.vol24hUsd) ? ogBig(row.vol24hUsd) : null,
+    liquidityUsd: fresh && fin(row.reserveUsd) ? row.reserveUsd : null,
+    liquidity: fresh && fin(row.reserveUsd) ? ogBig(row.reserveUsd) : null,
+    vol24: fresh && fin(row.vol24hUsd) ? ogBig(row.vol24hUsd) : null,
     stored: true,
   };
   if (!meta.symbol && !meta.name) return { meta: null, vd: null, tf };
   // ردیفِ ذخیره‌شده حکم را در کلیدِ v نگه می‌دارد (reportRow)؛ verdict فقط پشتیبان است
   const rv = row.v !== undefined ? row.v : row.verdict;
   const vd = {
-    v: rv === "sell" || rv === "nosell" ? rv : null,
+    v: fresh && (rv === "sell" || rv === "nosell") ? rv : null,
     why: typeof row.why === "string" ? row.why : null,
     cause: typeof row.cause === "string" ? row.cause : undefined,
     stored: true,
