@@ -20257,7 +20257,17 @@ console.log(fails === 0
   ok(!/[Tt]raders/.test(box), T("traders are not shown"));
   ok(box.includes('<li class="g"><i></i><span>Sell route quoted</span><time>Live, this page</time></li>') && text(box).indexOf("Live, this page") < text(box).indexOf(" UTC", text(box).indexOf("Exit checks")), T("exit checks: live item first, green dot, no clock time"));
   const box3 = SEO.tokenSeo({ ...metaA, name: one, symbol: one }, VD, "Base", A, tf3).facts;
-  ok(/<li class="n"><i><\/i><span>Not confirmed<\/span><time>\d+ \w{3} 04:17 UTC<\/time>/.test(box3) && /<li class="g"><i><\/i><span>Pool still there an hour later<\/span><time>\d+ \w{3} 11:20 UTC<\/time>/.test(box3) && /<li class="g"><i><\/i><span>Sell route quoted<\/span><time>\d+ \w{3} 10:17 UTC<\/time>/.test(box3) && !/20 Nov 09:17 UTC/.test(box3), T("exit checks: per-row items with dots and times, the 5-item cap drops the oldest"));
+  ok(/<li class="n"><i><\/i><span>Not confirmed<\/span><time>\d+ \w{3} 04:17 UTC<\/time>/.test(box3) && /<li class="g"><i><\/i><span>Pool still there an hour later<\/span><time>\d+ \w{3} 11:20 UTC<\/time>/.test(box3) && /<li class="g"><i><\/i><span>Sell route quoted(?: · \$100 → \$\d+(?:\.\d)?)?<\/span><time>\d+ \w{3} 10:17 UTC<\/time>/.test(box3) && !/20 Nov 09:17 UTC/.test(box3), T("exit checks: per-row items with dots and times, the 5-item cap drops the oldest"));
+  // ۹ دسامبر (طرحِ «ب»): برگشتِ صد دلار کنارِ هر sellِ ثبت‌شده، فقط از retِ خودِ ردیف
+  {
+    const mk = (o) => ({ rows: [{ date: "2026-12-01", row: { chain: "base", address: A, v: "sell", checkedAt: "2026-12-01T10:00:00Z", ...o } }], dates: ["2026-12-01"], firstDate: "2026-12-01", same: null, range: null });
+    const tlOf = (tfX) => { const f = SEO.tokenSeo(metaA, null, "Base", A, tfX).facts; return f.slice(f.indexOf('<ol class="tkfTl">'), f.indexOf("</ol>")); };
+    ok(tlOf(mk({ ret: 98.4 })).includes("<span>Sell route quoted · $100 → $98</span>"), T("exit checks: a recorded sell shows the $100 return rounded (98.4 -> $98)"));
+    ok(tlOf(mk({ ret: 4.5 })).includes("<span>Sell route quoted · $100 → $4.5</span>"), T("exit checks: a small return keeps one decimal ($4.5)"));
+    ok(tlOf(mk({})).includes("<span>Sell route quoted</span>"), T("exit checks: a sell without ret shows no number"));
+    ok(!/\$100 →/.test(tlOf(mk({ v: "nosell", cause: "sell-reverts", ret: 50 }))), T("exit checks: a nosell row never shows a return"));
+    ok(!/\$100 →/.test(tlOf(mk({ ret: 5000 }))), T("exit checks: an implausible ret (>1000%) is not shown"));
+  }
   ok(/<li class="r"><i><\/i><span>Rechecked: No sell route quoted · the sell reverts<\/span><time>\d+ \w{3} 05:30 UTC/.test(box3), T("exit checks: a proven recheck is a red item with the cause word"));
   ok((box3.match(/<li class="[gnr]">/g) || []).length === 5 && box3.indexOf("Live, this page") < box3.indexOf("05:30 UTC") && box3.indexOf("05:30 UTC") < box3.indexOf("04:17 UTC"), T("exit checks: <=5 items, live first, then newest first"));
   ok(/<a class="fbChip" href="\/report\/[^"]+">Exit Report · \d+ \w{3}<\/a>/.test(box) && (box.match(/href="\/report\//g) || []).length === 3 && box.includes('href="/report/' + d1 + '"') && box.includes('href="/report/' + todayD + '"'), T("In Exit Report pills for each date"));

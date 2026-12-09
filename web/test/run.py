@@ -14750,6 +14750,16 @@ async def main():
             "the endpoint that answered must become the live source: %s" % r1
         assert r1["remembered"] == r1["second"], \
             "a successful read must remember the winning endpoint for next visit: %s" % r1
+        # ۹ دسامبر: چیپِ شبکه فقط «Base»؛ منبعِ داده (کیف‌پول / RPCِ سفارشی) فقط در title و aria-label
+        srcl = await rpcdead.evaluate("""() => { const out = {}; const read = () => { const c = document.getElementById('srcChip');
+              return {tx: document.getElementById('srcTx').textContent, title: c.title, aria: c.getAttribute('aria-label') || '', on: !c.querySelector('.led').classList.contains('off')}; };
+            out.rpc = read();
+            liveSrc = "wallet"; paintSrc(); out.wallet = read();
+            liveSrc = CHAIN.rpcs[0]; paintSrc(); out.public = read();
+            return out; }""")
+        print("[src label] %s" % srcl)
+        assert srcl["wallet"]["tx"] == "Base" and "wallet" in srcl["wallet"]["title"] and "wallet" in srcl["wallet"]["aria"] and srcl["wallet"]["on"], "[src label] wallet source: chip text only 'Base', source in title and aria-label, LED on: %s" % srcl
+        assert srcl["public"]["tx"] == "Base" and srcl["public"]["title"] == "" and srcl["rpc"]["tx"] == "Base", "[src label] public RPC: plain 'Base', no title: %s" % srcl
 
         r2 = await rpcdead.evaluate("""async () => {
             window.__STUB_RPC_LOG__ = [];

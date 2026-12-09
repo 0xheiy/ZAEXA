@@ -176,7 +176,9 @@ function exitItems(vd, chain, tf) {
   for (const { row: r } of tf.rows) {
     const k = kindOfGuarded(r.v, r.cause, lc);
     const t = Date.parse(r.checkedAt), st = fmtStamp(r.checkedAt);
-    if (st && Number.isFinite(t)) ev.push({ t, cls: DOT[k.kind || "none"], text: wordOf(k), time: st });
+    /* ۹ دسامبر (طرحِ «ب» مالک): کنارِ هر «Sell route quoted»ِ ثبت‌شده، برگشتِ صد دلارِ فرضیِ همان بررسی — فقط از retِ خودِ ردیف (اندازه‌گیری‌شده، ۰<ret≤۱۰۰۰)؛ بی‌ret، بی‌عدد. */
+    const retTxt = k.kind === "sell" && typeof r.ret === "number" && Number.isFinite(r.ret) && r.ret > 0 && r.ret <= 1000 ? " \u00b7 $100 \u2192 $" + (r.ret >= 10 ? Math.round(r.ret) : r.ret.toFixed(1)) : "";
+    if (st && Number.isFinite(t)) ev.push({ t, cls: DOT[k.kind || "none"], text: wordOf(k) + retTxt, time: st });
     if (r.v === "sell" && (r.follow === "pool-there" || r.follow === "pool-empty")) {
       const ft = Date.parse(r.followAt), fs = fmtStamp(r.followAt);
       if (fs && Number.isFinite(ft)) ev.push({ t: ft, cls: r.follow === "pool-there" ? "g" : "r", text: r.follow === "pool-there" ? "Pool still there an hour later" : "Pool empty an hour later", time: fs });

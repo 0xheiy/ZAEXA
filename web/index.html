@@ -8157,6 +8157,7 @@ function paintSrc(){
     icon.replaceChildren(copy);
   }
   $("srcChip").setAttribute("aria-label","Select network: "+(activeChain==="solana"?"Solana":activeChain==="robinhood"?"Robinhood Chain":"Base"));
+  $("srcChip").title="";
   const led=$("srcChip").firstElementChild;
   if(activeChain==="robinhood"){
     // هیچ RPCِ زنده‌ای خوانده نمی‌شود (فاز ۱: فقط GeckoTerminal) → چراغ خاموش؛ چیپ تخت و بدونِ هاله
@@ -8183,8 +8184,12 @@ function paintSrc(){
   led.className="led";
   // اگر RPC اختصاصی فعال است باید *دیده شود*. یک منبع داده‌ی متفاوت که
   // کاربر نمی‌بیندش، همان چیزی است که نسخه‌ی ?rpc= را خطرناک می‌کرد.
-  $("srcTx").textContent=liveSrc==="wallet"?"Base · via wallet"
-    :(customRpc?"Base · custom RPC":"Base");
+  /* ۹ دسامبر، به خواستِ مالک: متنِ «· via wallet / · custom RPC» از چیپ رفت (در جریانِ پول و سهام بی‌معنا بود و شلوغ می‌کرد).
+     منبع هنوز پنهان نیست: چراغِ سبز می‌ماند و منبع در title و aria-labelِ همان چیپ است. */
+  $("srcTx").textContent="Base";
+  const srcNote=liveSrc==="wallet"?"Chain data is read through your wallet":(customRpc?"Chain data is read through your custom RPC":"");
+  $("srcChip").title=srcNote;
+  $("srcChip").setAttribute("aria-label","Select network: Base"+(srcNote?" · "+srcNote:""));
 }
 /* Browser-only watchlist. Only public token identifiers and labels are stored.
    Chain + address is the identity; Base and Robinhood are case-insensitive, Solana is not.
