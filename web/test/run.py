@@ -8777,6 +8777,8 @@ class FbEnv:
         self.owner = "default"
         # ۸ دسامبر [نمودار]: direct_fail(path) -> True یعنی درخواستِ *مستقیم* به GT برای این مسیر قطع شود؛ proxy_log = مسیرهای /gt/ (پراکسی)
         self.direct_fail, self.proxy_log, self.direct_log = None, [], []
+        # ۹ دسامبر: /cmc/kline — cmc(url) -> (status, obj|str)؛ None = مثلِ قبل (به سرورِ ایستا می‌رود)؛ cmc_calls = همه‌ی درخواست‌ها
+        self.cmc, self.cmc_calls = None, []
 
     async def open(self, hash_="#flow", vw=1280, vh=900, scheme="dark", board=True, init=None, path="/app", hook=None, owner="default"):
         if owner == "default":
@@ -8784,6 +8786,8 @@ class FbEnv:
         ctx = await self.b.new_context(viewport={"width": vw, "height": vh}, color_scheme=scheme)
         pg = await ctx.new_page()
         pg._zx_board = board
+        if self.cmc is not None:
+            pg._zx_cmc_own = True   # ۹ دسامبر: مجوزِ مرکزیِ /cmc/kline (بدونِ کندل) کنار می‌رود؛ env.cmc خودش جواب می‌دهد
         pg._zx_owner = owner if (owner and not path.startswith("/pairs")) else None
         if hook:
             hook(pg)   # Robinhood: ثبتِ همه‌ی درخواست‌ها (حتی ابورت‌شده‌ها) پیش از اولین ناوبری
@@ -8811,6 +8815,10 @@ class FbEnv:
                     return
                 if rest == "/ev":
                     return await route.fulfill(status=204, body="")
+                if rest.startswith("/cmc/") and self.cmc is not None:
+                    self.cmc_calls.append(u)
+                    cst, cbody = self.cmc(u)
+                    return await ok(route, cbody if isinstance(cbody, str) else _fbj.dumps(cbody), cst)
                 if rest.startswith("/vd/"):
                     return await ok(route, '{"v":"sell","ms":100}')
                 if rest.startswith("/pnl/") and self.pnl is not None:
@@ -10684,6 +10692,8 @@ async def main():
         await check_rh_swap_parity(p, errors)
         await check_rh_chart_side(p, errors)
         await check_charts(p, errors)
+        await check_chart_extras(p, errors)
+        await check_chart_day(p, errors)
         await check_rh_swap_live(p, errors)
         await check_rh_exit_check(p, errors)
         await check_rh_token_check(p, errors)
@@ -26867,6 +26877,349 @@ async def check_charts(p, errors):
         await b.close()
         srv.shutdown()
     assert not errs, "[charts] console errors: %s" % errs
+
+
+# =====================================================================
+# ۹ دسامبر — نشانگرها روشن/خاموش، نشانگر روی خطِ نمودار، شمع برای جفت‌های بی‌استیبل/CMC
+# (ch_serve: ایندکسِ واقعی؛ درخواست‌های مستقیمِ GT را page.route می‌بیند)
+# =====================================================================
+CH_TOOLS = "#baseHeroRow .zxTools"
+
+
+async def check_chart_extras(p, errors):
+    srv, origin = ch_serve()
+    b = await p.chromium.launch()
+    errs = []
+    old_route = GT_ROUTE_DEFAULT["on"]
+    try:
+        GT_ROUTE_DEFAULT["on"] = False
+        trades = [ch_trade(20, 150, False, CH_ME.lower(), px=2010), ch_trade(60, 5000, True, CH_OTHER, px=2020), ch_trade(90, 200, True, CH_OTHER)]
+        n_trades = lambda env: len([u for u in env.direct_log if u.split("?")[0].endswith("/trades")])
+        MK = "() => document.querySelectorAll('#plot svg .zxMk').length"
+        BTN = "() => { const b = document.querySelector('%s [data-mk]'); return b ? [b.classList.contains('on'), b.getAttribute('aria-pressed'), b.textContent.trim()] : null; }" % CH_TOOLS
+
+        # ---- [chart marks toggle] ----
+        env = FbEnv(b, origin, errs)
+        env.gt = ch_gt(rows=ch_rows(), trades=trades)
+        pg = await env.open(hash_="#swap", vw=1440, vh=900, board=False, init=["try{if(localStorage.getItem('zx.chartMarks')===null)localStorage.setItem('zx.chartMarks','off')}catch(e){}"])
+        await pg.wait_for_selector("#plot svg", timeout=20000)
+        await pg.wait_for_timeout(900)
+        await pg.evaluate("(a) => { account = a; drawChart(chartData); }", CH_ME)
+        assert await pg.evaluate(MK) == 0 and await pg.evaluate("() => document.querySelectorAll('#plot svg .zxPoolMk').length") == 0, "[chart marks toggle] off: no marker and no Pool created line"
+        assert n_trades(env) == 0, "[chart marks toggle] off: not one /trades request after a chart load: %s" % env.direct_log
+        assert await pg.evaluate(BTN) == [False, "false", "Markers"], "[chart marks toggle] off: the Markers pill is not pressed: %s" % await pg.evaluate(BTN)
+        geo = await pg.evaluate("""() => { const t = document.querySelector('%s'), f = t.parentElement, svg = t.querySelector('svg');
+            const cs = getComputedStyle(t); return {inFirst: f === document.querySelector('#baseHeroRow .chartTop').firstElementChild, last: f.lastElementChild === t,
+            disp: cs.display, gap: cs.gap, br: cs.borderRadius, mt: cs.marginTop, svgw: svg.getAttribute('width'), fill: svg.getAttribute('fill')}; }""" % CH_TOOLS)
+        assert geo["inFirst"] and geo["last"] and geo["disp"] == "flex" and geo["gap"] == "4px" and geo["mt"] == "8px" and geo["svgw"] == "13" and geo["fill"] == "currentColor", "[chart marks toggle] pill group sits in the price block: %s" % geo
+        await pg.click(CH_TOOLS + " [data-mk]")
+        await pg.wait_for_timeout(900)
+        await pg.evaluate("() => { drawChart(chartData); }")
+        st = await pg.evaluate(CH_COUNT)
+        assert n_trades(env) == 1 and st["tri"] == 1 and st["own"] == 1 and st["pool"] == 2, "[chart marks toggle] on: markers and the Pool created line are back, with one /trades request: %s %s" % (st, n_trades(env))
+        assert await pg.evaluate("() => localStorage.getItem('zx.chartMarks')") == "on" and (await pg.evaluate(BTN))[:2] == [True, "true"], "[chart marks toggle] on: pill pressed, pref stored"
+        await pg.click(CH_TOOLS + " [data-mk]")
+        await pg.wait_for_timeout(300)
+        assert await pg.evaluate(MK) == 0 and await pg.evaluate("() => localStorage.getItem('zx.chartMarks')") == "off", "[chart marks toggle] clicking again hides every marker and stores off"
+        before = n_trades(env)
+        await pg.reload()
+        await pg.wait_for_selector("#plot svg", timeout=20000)
+        await pg.wait_for_timeout(900)
+        assert await pg.evaluate(MK) == 0 and (await pg.evaluate(BTN))[:2] == [False, "false"] and n_trades(env) == before, "[chart marks toggle] off survives a reload with no new /trades request: %s" % n_trades(env)
+        await pg.evaluate("() => localStorage.setItem('zx.chartMarks', 'banana')")
+        await pg.reload()
+        await pg.wait_for_selector("#plot svg", timeout=20000)
+        await pg.wait_for_timeout(900)
+        assert (await pg.evaluate(BTN))[:2] == [True, "true"] and n_trades(env) == before + 1, "[chart marks toggle] any value but off means on: %s" % await pg.evaluate(BTN)
+        await pg.context.close()
+        print("[chart marks toggle] pref off: no marker, no Pool created line and not one /trades request; the Markers pill (13px triangle, in the price block) turns them back on with one request; off persists across a reload; any value but off means on")
+
+        # ---- [chart line marks on line] ----
+        env = FbEnv(b, origin, errs)
+        env.gt = ch_gt(rows=ch_rows())
+        pg = await ch_open(env)
+        await pg.evaluate("() => localStorage.removeItem('zx.chartMode')")
+        await pg.evaluate("""(a) => { account = a.toLowerCase(); const t0 = Math.floor(Date.now() / 1000) - 3600;
+            const d = Array.from({length: 12}, (_, i) => ({t: t0 + i * 300, c: 2000 + i * 7 + (i % 2 ? 9 : 0)}));
+            d.meta = {net: 'base', pool: 'x', addr: 'x', lower: true};
+            d.trades = [{ts: t0 + 1900, px: NaN, usd: 0, buy: true, sell: false, who: a.toLowerCase()}];
+            drawChart(d); }""", CH_ME)
+        g = await pg.evaluate("""() => { const c = document.querySelector('#plot svg circle.zxMkOwn'), l = [...document.querySelectorAll('#plot svg path')].find(p => p.getAttribute('fill') === 'none');
+            return c ? {cx: +c.getAttribute('cx'), cy: +c.getAttribute('cy'), d: l.getAttribute('d')} : null; }""")
+        assert g, "[chart line marks on line] the own trade must draw one hollow circle in line mode"
+        v = [tuple(float(x) for x in pt.split(",")) for pt in re.findall(r"[ML]([\d.\-]+,[\d.\-]+)", g["d"])]
+        (x5, y5), (x6, y6) = v[5], v[6]
+        # ts = t0+1900: رأسِ ۵ = t0+1500+300 = t0+1800، رأسِ ۶ = t0+2100 → یک‌سومِ راهِ بین رأس‌ها
+        f = (g["cx"] - x5) / (x6 - x5)
+        yl = y5 + (y6 - y5) * f
+        assert x5 + 1 < g["cx"] < x6 - 1 and abs(f - 1 / 3) < 0.02, "[chart line marks on line] the circle's x must lie between the two vertices (not snapped to one): vertex x %s..%s, cx %s" % (x5, x6, g["cx"])
+        assert abs(g["cy"] - yl) <= 0.75, "[chart line marks on line] the circle must sit ON the drawn segment (within 0.75px): cy %s, line y %s" % (g["cy"], yl)
+        pos = await pg.evaluate("() => { const r = document.querySelector('#plot svg circle.zxMkOwn').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }")
+        await pg.mouse.move(5, 5)
+        await pg.mouse.move(pos[0], pos[1])
+        await pg.wait_for_timeout(250)
+        assert "Your buy" in (await pg.evaluate("() => document.getElementById('tip').innerText")), "[chart line marks on line] the tooltip line goes to the nearest slot"
+        await pg.context.close()
+        print("[chart line marks on line] in line mode a trade between two vertices draws its circle on the drawn segment (within 0.75px) at the trade's own time, not snapped to a vertex; the tooltip still names it")
+
+        # ---- [pair candles est] ----
+        rows = ch_rows()
+        CBBTC = "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"
+        env = FbEnv(b, origin, errs)
+        base_gt = ch_gt(rows=rows)
+
+        def gt_two(path):
+            if "/ohlcv/" in path:
+                q = (env.calls[-1] if env.calls else "").lower()
+                k = 3.0 if CBBTC in q else 1.0
+                return (200, {"data": {"attributes": {"ohlcv_list": [[r[0], r[1] * k, r[2] * k * 1.01, r[3] * k * 0.99, r[4] * k, r[5]] for r in rows]}}})
+            return base_gt(path)
+        env.gt = gt_two
+        pg = await ch_open(env)
+        await pg.evaluate("() => localStorage.setItem('zx.chartMode', 'candles')")
+        await pg.evaluate("() => { tokenIn = BASE_TOKENS.find(t => t.symbol === 'cbBTC'); tokenOut = BASE_TOKENS.find(t => t.symbol === 'AERO'); loadChart(); }")
+        await pg.wait_for_function("() => document.getElementById('pairName').textContent === 'AERO / cbBTC' && document.querySelectorAll('#plot svg rect.zxCandle').length > 0", timeout=20000)
+        st = await pg.evaluate(CH_COUNT)
+        assert st["candleBtn"] is False and st["candles"] == 24, "[pair candles est] two non-stable legs with OHLC must enable Candles and draw 24 bodies: %s" % st
+        pos = await pg.evaluate("() => { const r = document.querySelectorAll('#plot svg rect.zxCandle')[10].getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }")
+        await pg.mouse.move(5, 5)
+        await pg.mouse.move(pos[0], pos[1])
+        await pg.wait_for_timeout(250)
+        tt = (await pg.evaluate("() => document.getElementById('tip').innerText"))
+        assert re.search(r"O \S+ · H ≈ \S+", tt) and re.search(r"L ≈ \S+ · C \S+", tt), "[pair candles est] high and low of a two-leg ratio are estimates: %s" % tt
+        await pg.context.close()
+        print("[pair candles est] a pair with no stable side draws candles from the two legs' OHLC (o and c exact), and the tooltip marks high and low as estimates with ≈")
+
+        # ---- [cmc candles] ----
+        FXR = _fbj.load(open(os.path.join(HERE, "fixtures", "cmc_kline.json"), encoding="utf-8"))["sol_token_15min_ok"]["data"]
+        body = {"candles": [[int(r[5]) // 1000, float(r[3]), float(r[0]), float(r[1]), float(r[2]), float(r[4])] for r in FXR]}   # شکلِ پاسخِ Worker: [t, c, o, h, l, v]
+        env = FbEnv(b, origin, errs)
+        inner = ch_gt(rows=ch_rows())
+        env.gt = lambda path: (429, {}) if "/ohlcv/" in path else inner(path)
+        env.cmc = lambda u: (200, body)
+        pg = await env.open(hash_="#swap", vw=1440, vh=900, board=False, init=["try{localStorage.setItem('zx.chartMode','candles')}catch(e){}"])
+        await pg.wait_for_function("() => document.querySelectorAll('#plot svg rect.zxCandle').length > 0", timeout=40000)
+        st = await pg.evaluate(CH_COUNT)
+        assert st["candleBtn"] is False and st["candles"] == len(FXR) and st["vol"] == len(FXR), "[cmc candles] CMC rows with OHLC+volume must enable Candles and draw bodies and volume: %s" % st
+        assert env.cmc_calls and "tf=1D" in env.cmc_calls[0], "[cmc candles] the fallback is what drew it: %s" % env.cmc_calls
+        await pg.context.close()
+        print("[cmc candles] with GeckoTerminal failing, the CoinMarketCap k-line rows ([t, c, o, h, l, v]) enable Candles and draw bodies and volume")
+    finally:
+        GT_ROUTE_DEFAULT["on"] = old_route
+        await b.close()
+        srv.shutdown()
+    assert not errs, "[chart extras] console errors: %s" % errs
+
+
+# =====================================================================
+# ۹ دسامبر — «Date»: سواپ‌های خودِ کاربر در یک روز (harness + stub-ethers: getBlock/getLogs از یک پایهٔ زمانی)
+# =====================================================================
+DAY_SETUP = """([off, n, mode]) => {
+    const me = '0xabcdef0123456789abcdef0123456789abcdef01';
+    const key = zxLocalKey(new Date(Date.now() - off * 86400000)), d = zxDayDate(key);
+    const start = Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 1000);
+    const Z = '0x' + '0'.repeat(40), a = t => t.native ? Z : t.address.toLowerCase();
+    const out = a(tokenOut), inn = a(tokenIn), other = BASE_TOKENS.find(t => t.symbol === 'DAI').address.toLowerCase(), aero = BASE_TOKENS.find(t => t.symbol === 'AERO').address.toLowerCase();
+    const unk = '0x' + 'e1'.repeat(20);
+    window.__STUB_HEAD_TS__ = window.__STUB_HEAD_TS__ || Math.floor(Date.now() / 1000);
+    window.__STUB_TOKENS__ = {[unk]: {sym: 'ZZZ', dec: 6, usd: 1, pools: {}}};
+    const swaps = [];
+    for (let i = 0; i < n; i++) {
+        const k = i % 3, ts = start + 1800 * (i + 1);
+        const s = {ts, ver: i % 2 ? 6 : 5, aIn: '1500000000000000000', aOut: '2500000', hash: '0x' + (0xa00 + i).toString(16).padStart(64, '0')};
+        if (k === 0) { s.tIn = inn; s.tOut = out; } else if (k === 1) { s.tIn = out; s.tOut = inn; } else { s.tIn = other; s.tOut = aero; }
+        if (i === 3) s.tIn = unk;
+        swaps.push(s);
+    }
+    window.__STUB_DAY__ = {user: me, swaps};
+    if (mode === 'wallet') { account = me; }
+    window.__DAY = {key, start, me, end: start + 86400};
+    return {key, start, head: window.__STUB_HEAD_TS__};
+}"""
+DAY_PICK = """(key) => { const i = document.querySelector('#baseHeroRow .zxDayIn'); i.value = key; i.dispatchEvent(new Event('change', {bubbles: true})); }"""
+DAY_ST = """() => { const el = document.querySelector('#baseHeroRow .zxOwnDay'), rows = el && el.querySelector('.zxOwnRows'), card = document.getElementById('plot').closest('.card');
+    return {hidden: !el || el.hidden || getComputedStyle(el).display === 'none', text: el ? el.innerText : '', n: el ? el.querySelectorAll('.zxOwnRow').length : 0,
+      mh: rows ? getComputedStyle(rows).maxHeight : null, ov: rows ? getComputedStyle(rows).overflowY : null, ob: rows ? getComputedStyle(rows).overscrollBehaviorY : null,
+      sh: rows ? rows.scrollHeight : 0, ch: rows ? rows.clientHeight : 0, card: card.getBoundingClientRect().height,
+      own: document.querySelectorAll('#plot svg circle.zxMkOwn').length, msg: (() => { const e = document.getElementById('chartMsg'); return e && getComputedStyle(e).display !== 'none' ? e.textContent : ''; })()}; }"""
+
+
+async def check_chart_day(p, errors):
+    srv, origin = we_serve()
+    b = await p.chromium.launch()
+    errs = []
+    shots = os.environ.get("ZX_SHOTS")
+    if shots:
+        os.makedirs(shots, exist_ok=True)
+    old_route = GT_ROUTE_DEFAULT["on"]
+    GT_ROUTE_DEFAULT["on"] = False          # مستقیم-اول: استابِ درون‌صفحه GT را جواب می‌دهد
+
+    async def open_day(env, vw=1440, vh=900):
+        env.cmc = lambda u: (200, {"candles": []})
+        pg = await env.open(hash_="#swap", vw=vw, vh=vh, board=False)
+        await pg.wait_for_selector("#plot svg", timeout=20000)
+        await pg.wait_for_timeout(700)
+        return pg
+
+    async def pick(pg, off, n, mode="wallet", extra=""):
+        info = await pg.evaluate(DAY_SETUP, [off, n, mode])
+        if extra:
+            await pg.evaluate(extra)
+        await pg.evaluate(DAY_PICK, info["key"])
+        return info
+
+    try:
+        # ---- [chart day] ----
+        env = FbEnv(b, origin, errs)
+        pg = await open_day(env)
+        reqs = []
+        pg.on("request", lambda r: reqs.append(r.url))
+        d = await pg.evaluate("() => { const b = document.querySelector('#baseHeroRow .zxTools [data-day]'); return b ? [b.textContent.trim(), b.querySelector('svg') ? b.querySelector('svg').getAttribute('width') : null, [...document.querySelectorAll('#baseHeroRow .zxTools button')].map(x => x.textContent.trim().replace('✕', '').trim())] : null; }")
+        assert d and d[0].startswith("Date") and d[1] == "13" and d[2] == ["Markers", "Date"], "[chart day] the Date pill follows Markers in the same group: %s" % d
+        await pg.click("#baseHeroRow .zxTools [data-day]")
+        lim = await pg.evaluate("() => { const i = document.querySelector('#baseHeroRow .zxDayIn'); return [i.type, i.min, i.max, zxLocalKey(new Date())]; }")
+        assert lim[0] == "date" and lim[1] == "2026-09-01" and lim[2] == lim[3], "[chart day] the picker runs from 2026-09-01 to today (local): %s" % lim
+        n0 = len(await pg.evaluate("() => window.__STUB_GT_URLS__"))
+        info = await pick(pg, 1, 0, mode="")
+        await pg.wait_for_function("() => zxDay && document.querySelector('#plot svg') && !document.getElementById('pxChg').textContent.includes('1D') && document.getElementById('pxChg').textContent.includes('·')", timeout=20000)
+        await pg.wait_for_timeout(400)
+        urls = (await pg.evaluate("() => window.__STUB_GT_URLS__"))[n0:]
+        oh = [u for u in urls if "/ohlcv/" in u]
+        end = await pg.evaluate("() => zxDay.end")
+        assert oh and all(("before_timestamp=%d" % end) in u and "/ohlcv/minute" in u and "aggregate=15" in u and "limit=96" in u for u in oh), "[chart day] every ohlcv request must be the 1D config plus before_timestamp=<end of day>: %s" % oh
+        assert end == info["start"] + 86400, "[chart day] a past day ends 24h after local midnight: %s %s" % (end, info["start"])
+        assert not [u for u in urls if "/trades" in u] and not [u for u in reqs if "/cmc/" in u] and env.cmc_calls == [], "[chart day] a dated chart asks for no /trades and no /cmc: %s %s" % (urls, env.cmc_calls)
+        ui = await pg.evaluate("() => { const b = document.querySelector('#baseHeroRow [data-day]'); const x = b.querySelector('[data-dayx]'); return {on: b.classList.contains('on'), pr: b.getAttribute('aria-pressed'), txt: b.querySelector('[data-dl]').textContent, x: !x.hidden, xl: x.getAttribute('aria-label'), want: zxDayShort(zxDay.key)}; }")
+        assert ui["on"] and ui["pr"] == "true" and ui["txt"] == ui["want"] and re.match(r"^[A-Z][a-z]{2} \d{1,2}$", ui["txt"]) and ui["x"] and ui["xl"] == "Back to live chart", "[chart day] the pill shows the day and a ✕: %s" % ui
+        await pg.click("#baseHeroRow [data-dayx]")
+        await pg.wait_for_function("() => !zxDay && document.querySelector('#plot svg') && document.getElementById('pxChg').textContent.includes('1D')", timeout=20000)
+        ui = await pg.evaluate("() => { const b = document.querySelector('#baseHeroRow [data-day]'); return [b.classList.contains('on'), b.querySelector('[data-dl]').textContent, b.querySelector('[data-dayx]').hidden]; }")
+        live = await pg.evaluate("() => ({dated: !!document.getElementById('plot')._zx.data.dated, list: document.querySelector('#baseHeroRow .zxOwnDay').hidden, d: !!zxDay})")   # GT-کشِ درون‌برنامه: همان URLِ زنده دوباره نمی‌رود
+        assert ui == [False, "Date", True] and live == {"dated": False, "list": True, "d": False}, "[chart day] ✕ returns to the live chart: %s %s" % (ui, live)
+        await pick(pg, 1, 0, mode="")
+        await pg.wait_for_function("() => zxDay && !document.getElementById('pxChg').textContent.includes('1D')", timeout=20000)
+        await pg.click('#tfs [data-tf="1W"]')
+        await pg.wait_for_function("() => !zxDay && document.getElementById('pxChg').textContent.includes('1W')", timeout=20000)
+        last = [u for u in (await pg.evaluate("() => window.__STUB_GT_URLS__")) if "/ohlcv/" in u][-1]
+        assert "before_timestamp" not in last and "/ohlcv/hour" in last and (await pg.evaluate("() => document.querySelector('#baseHeroRow [data-day]').classList.contains('on')")) is False, "[chart day] any timeframe button returns to live: %s" % last
+        # روزِ بی‌داده: پیامِ خودش، بی‌CMC، بی‌trades
+        await pg.evaluate("() => { window.__STUB_OHLCV_FAIL_BEFORE__ = true; }")
+        n1 = len(await pg.evaluate("() => window.__STUB_GT_URLS__"))
+        await pick(pg, 2, 0, mode="")
+        await pg.wait_for_function("() => /for this day is unavailable/.test((document.getElementById('chartMsg') || {}).textContent || '')", timeout=20000)
+        urls = (await pg.evaluate("() => window.__STUB_GT_URLS__"))[n1:]
+        assert (await pg.evaluate("() => document.getElementById('chartMsg').textContent")) == "Price history for this day is unavailable." and env.cmc_calls == [] and not [u for u in urls if "/trades" in u], "[chart day] a failing dated chart says so, with no CMC and no /trades: %s %s" % (env.cmc_calls, urls)
+        await pg.context.close()
+        print("[chart day] choosing a day (2026-09-01..today) asks GeckoTerminal for the 1D config with before_timestamp, no /trades and no /cmc; the pill shows the day and ✕; ✕ and a timeframe button both return to live; a failing day says so")
+
+        # ---- [own day list] ----
+        env = FbEnv(b, origin, errs)
+        pg = await open_day(env)
+        await pick(pg, 1, 12)
+        await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 12", timeout=25000)
+        await pg.wait_for_timeout(500)
+        s12 = await pg.evaluate(DAY_ST)
+        assert s12["mh"] == "196px" and s12["ov"] == "auto" and s12["ob"] == "contain" and s12["ch"] == 196 and s12["sh"] > 196, "[own day list] rows scroll inside a 196px box: %s" % s12
+        head = await pg.evaluate("""() => { const el = document.querySelector('#baseHeroRow .zxOwnDay'), h = el.querySelector('.zxOwnHead'); const cs = getComputedStyle(el), r = el.querySelector('.zxOwnRow'), rc = getComputedStyle(r);
+            return {t: h.firstElementChild.textContent, c: h.lastElementChild.textContent, m: cs.margin, bt: cs.borderTopWidth, pt: cs.paddingTop, cols: rc.gridTemplateColumns, gap: rc.columnGap, fs: rc.fontSize, last: getComputedStyle(el.querySelector('.zxOwnRow:last-child')).borderBottomWidth,
+              after: el.previousElementSibling.className, link: r.querySelector('a').getAttribute('href'), tgt: r.querySelector('a').target, rel: r.querySelector('a').rel,
+              rows: [...el.querySelectorAll('.zxOwnRow')].map(x => [...x.children].map(c => c.textContent)), sc: [...el.querySelectorAll('.zxOwnRow')].map(x => x.children[1].style.color), key: window.__DAY.key}; }""")
+        assert head["t"] == "Your swaps on Zaexa · " + (await pg.evaluate("() => zxDayLong(window.__DAY.key)")) and head["c"] == "12 swaps", "[own day list] header: %s" % head
+        assert head["m"] == "4px 22px 18px" and head["bt"] == "1px" and head["pt"] == "12px" and head["cols"].count("px") >= 3 and head["gap"] == "10px" and head["fs"] == "12.5px" and head["last"] == "0px" and head["after"] == "chartNote", "[own day list] geometry: %s" % head
+        assert head["tgt"] == "_blank" and "noopener" in head["rel"] and head["link"].startswith("https://basescan.org/tx/0x"), "[own day list] View tx link: %s" % head
+        times = [r[0] for r in head["rows"]]
+        assert times == sorted(times, reverse=True) and all(re.match(r"^~?\d\d:\d\d$", t) for t in times), "[own day list] newest first, HH:MM: %s" % times
+        assert sum(1 for t in times if t.startswith("~")) == 0, "[own day list] 12 swaps are all measured (<=20 blocks): %s" % times
+        sides = [r[1] for r in head["rows"]]
+        assert sides.count("Buy") == 4 and sides.count("Sell") == 4 and sides.count("Swap") == 4, "[own day list] Buy/Sell relative to the chart's token, Swap when it does not touch it: %s" % sides
+        assert all((c == "var(--pos)") == (s == "Buy") and (c == "var(--neg)") == (s == "Sell") for c, s in zip(head["sc"], sides)), "[own day list] colours: %s" % head["sc"]
+        assert any("ZZZ" in r[2] for r in head["rows"]) and all("→" in r[2] and "View tx" in r[3] for r in head["rows"]), "[own day list] amounts with symbols (an unknown token read through multicall): %s" % head["rows"][:3]
+        assert s12["own"] == 8, "[own day list] the 8 buys/sells of the chart's token are drawn as own circles on the dated chart: %s" % s12
+        # نشانگر خاموش
+        await pg.click("#baseHeroRow .zxTools [data-mk]")
+        await pg.wait_for_timeout(300)
+        assert (await pg.evaluate(DAY_ST))["own"] == 0, "[own day list] Markers off hides the day's circles"
+        await pg.click("#baseHeroRow .zxTools [data-mk]")
+        await pg.wait_for_timeout(300)
+        assert (await pg.evaluate(DAY_ST))["own"] == 8, "[own day list] Markers on brings them back"
+        if shots:
+            await pg.locator("#plot").locator("xpath=ancestor::section[contains(@class,'card')]").screenshot(path=os.path.join(shots, "day_desktop.png"))
+        # قطع/اتصالِ دوباره
+        await pg.evaluate("() => { account = null; paintWallet(); }")
+        await pg.wait_for_timeout(300)
+        assert "Connect a wallet to see your swaps on this day." in (await pg.evaluate(DAY_ST))["text"], "[own day list] no wallet"
+        await pg.evaluate("() => { account = window.__DAY.me; paintWallet(); }")
+        await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 12", timeout=15000)
+        # ارتفاعِ کارت: ۱۲ ردیف = ۷ ردیف (هر دو بیش از ۱۹۶px)
+        await pick(pg, 2, 7)
+        await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 7", timeout=25000)
+        await pg.wait_for_timeout(300)
+        s7 = await pg.evaluate(DAY_ST)
+        assert s7["sh"] > 196 and abs(s12["card"] - s7["card"]) <= 2, "[own day list] the card must not grow with the number of swaps (12 rows %spx, 7 rows %spx): %s %s" % (s12["card"], s7["card"], s12, s7)
+        # کم‌ردیف: بی‌اسکرول
+        await pick(pg, 3, 4)
+        await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 4", timeout=25000)
+        s4 = await pg.evaluate(DAY_ST)
+        assert s4["sh"] <= 196 and s4["card"] <= s12["card"] + 2, "[own day list] few swaps never need a scrollbar: %s" % s4
+        # خالی و کامل
+        await pick(pg, 4, 0)
+        await pg.wait_for_function("() => /No Zaexa swaps/.test(document.querySelector('#baseHeroRow .zxOwnDay').innerText)", timeout=25000)
+        t = (await pg.evaluate(DAY_ST))["text"]
+        assert "No Zaexa swaps from this wallet on this day." in t and "0 swaps" in t and "incomplete" not in t and "Unknown" not in t, "[own day list] complete and empty: %s" % t
+        # شکستِ RPC: «نمی‌دانم»، نه «هیچ»
+        await pick(pg, 5, 12, extra="() => { window.__STUB_DAY__.failAll = true; }")
+        await pg.wait_for_function("() => /Unknown, not zero/.test(document.querySelector('#baseHeroRow .zxOwnDay').innerText)", timeout=40000)
+        s = await pg.evaluate(DAY_ST)
+        assert "Your swaps for this day could not be read. Unknown, not zero." in s["text"] and "No Zaexa swaps" not in s["text"] and s["n"] == 0, "[own day list] RPC failure is unknown, never none: %s" % s["text"]
+        # بخشی: نصف‌کردنِ تکه، ناقص‌بودن، سقفِ ۴۰
+        await pick(pg, 6, 12, extra="() => { window.__STUB_DAYLOG_REQS__ = []; const d = window.__STUB_DAY__, b0 = 50000000 - Math.round((window.__STUB_HEAD_TS__ - d.swaps[0].ts) / 2); d.failBlocks = [b0 - 50, b0 + 50]; }")
+        await pg.wait_for_function("() => /Only part of this day/.test(document.querySelector('#baseHeroRow .zxOwnDay').innerText)", timeout=60000)
+        s = await pg.evaluate(DAY_ST)
+        rq = await pg.evaluate("() => window.__STUB_DAYLOG_REQS__")
+        assert "Only part of this day could be read — this list may be incomplete." in s["text"] and 0 < s["n"] < 12 and "No Zaexa swaps" not in s["text"], "[own day list] a chunk that still fails after halving makes the result partial and says so: %s" % s["text"]
+        assert 2 < len(rq) <= 40 and min(b2 - a2 + 1 for a2, b2 in rq) <= 5000, "[own day list] halving reaches the 5000-block floor and the lookup stays under the 40-request cap: %s" % rq
+        await pick(pg, 7, 12, extra="() => { window.__STUB_DAYLOG_REQS__ = []; window.__STUB_DAY__.maxSpan = 10000; }")
+        await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 12", timeout=60000)
+        s = await pg.evaluate(DAY_ST)
+        rq = await pg.evaluate("() => window.__STUB_DAYLOG_REQS__")
+        assert "incomplete" not in s["text"] and len(rq) > 2, "[own day list] a range the node refuses is halved until it answers, and then it is complete: %s" % rq
+        # [own day no dead rpc]: RPCِ اول بازه‌ی بزرگ را رد می‌کند و دومی جواب می‌دهد؛ اولی نباید مرده علامت بخورد
+        pre = await pg.evaluate("() => ({idx: rpcIndex, first: CHAIN.rpcs[0], src: liveSrc, ls: localStorage.getItem('zaexa.rpc.last')})")
+        await pick(pg, 8, 12, extra="() => { window.__STUB_DAYLOG_URLS__ = []; window.__STUB_DAY__.maxSpanUrl = CHAIN.rpcs[0]; }")
+        await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 12", timeout=60000)
+        post = await pg.evaluate("() => ({idx: rpcIndex, dead: [...deadRpc], src: liveSrc, urls: window.__STUB_DAYLOG_URLS__, ls: localStorage.getItem('zaexa.rpc.last')})")
+        assert pre["first"] in post["urls"] and len(set(post["urls"])) >= 2, "[own day no dead rpc] the first node must have been asked and refused: %s" % post
+        assert pre["first"] not in post["dead"] and post["dead"] == [] and post["idx"] == pre["idx"] and post["src"] == pre["src"] and post["ls"] == pre["ls"], "[own day no dead rpc] a log-range refusal must not touch deadRpc/rpcIndex/liveSrc/storage: %s %s" % (pre, post)
+        print("[own day no dead rpc] when the first RPC refuses the wide log range and the second answers, the day list completes and the first node is not marked dead (rpcIndex, liveSrc and storage untouched)")
+        # Solana: بی‌Date و بی‌فهرست
+        await pg.evaluate("""() => { setChain('solana'); const t0 = Math.floor(Date.now() / 1000) - 3600; const d = Array.from({length: 12}, (_, i) => ({t: t0 + i * 300, c: 100 + i}));
+            drawChart(d, {plotEl: $('solPlot'), msgEl: $('solChartMsg'), tipEl: $('solTip'), unitSymbol: null, tf: '1D'}); }""")
+        sol = await pg.evaluate("""() => { const c = document.getElementById('solPlot').closest('.card'); return {mk: !!c.querySelector('.zxTools [data-mk]'), day: !!c.querySelector('[data-day]'), inp: !!c.querySelector('.zxDayIn'), list: !!c.querySelector('.zxOwnDay'),
+            baseVisible: !!(document.querySelector('#baseHeroRow .zxOwnDay') && document.querySelector('#baseHeroRow .zxOwnDay').offsetParent)}; }""")
+        assert sol == {"mk": True, "day": False, "inp": False, "list": False, "baseVisible": False}, "[own day list] Solana: Markers yes, no Date button and no list: %s" % sol
+        await pg.context.close()
+        print("[own day list] the day's swaps list (newest first, Buy/Sell/Swap, View tx) scrolls inside a 196px box so the card never grows (same height with 12 and 7 swaps); the RPC failing says \"Unknown, not zero\" and never \"No Zaexa swaps\"; a chunk that keeps failing makes it partial with the note; a refused range is halved; no wallet, wallet change and Solana behave")
+
+        # موبایل ۳۹۰
+        env = FbEnv(b, origin, errs)
+        pg = await open_day(env, vw=390, vh=844)
+        await pick(pg, 1, 12)
+        await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 12", timeout=25000)
+        await pg.wait_for_timeout(400)
+        m12 = await pg.evaluate(DAY_ST)
+        lay = await pg.evaluate("""() => { const q = s => document.querySelector(s).getBoundingClientRect(), px = q('#baseHeroRow #pxNow'), tl = q('#baseHeroRow .zxTools'), tf = q('#tfs');
+            return {pxB: px.bottom, tlT: tl.top, tlB: tl.bottom, tlR: tl.right, tfT: tf.top, tfL: tf.left, tfB: tf.bottom, tlL: tl.left, vw: innerWidth, sw: document.documentElement.scrollWidth}; }""")
+        assert m12["mh"] == "196px" and m12["sh"] > 196 and lay["tlT"] >= lay["pxB"] - 1 and lay["sw"] <= lay["vw"], "[own day list] at 390 the list scrolls inside 196px and the pills do not overlap the price: %s %s" % (m12, lay)
+        assert lay["tlR"] <= lay["tfL"] + 1 or lay["tlB"] <= lay["tfT"] + 1 or lay["tfB"] <= lay["tlT"] + 1, "[own day list] at 390 the Markers/Date pill must not overlap the timeframe buttons: %s" % lay
+        if shots:
+            await pg.locator("#plot").locator("xpath=ancestor::section[contains(@class,'card')]").screenshot(path=os.path.join(shots, "day_mobile.png"))
+        await pg.context.close()
+        print("[own day list] at 390px the same 196px box scrolls inside the card and the Markers/Date pill clears the price and the timeframe buttons")
+    finally:
+        GT_ROUTE_DEFAULT["on"] = old_route
+        await b.close()
+        srv.shutdown()
+    assert not errs, "[chart day] console errors: %s" % errs
 
 
 def rh_gt_swap():

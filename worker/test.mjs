@@ -16073,8 +16073,12 @@ function stripAllowedWording(t) {
         ok(res.status === 200 && log.length === 1 && isKeyed(log[0].u), "[cmc kline] keyed success makes exactly one keyed call, got " + JSON.stringify(log.map((l) => l.u)));
         ok(log[0].u === KEYED + "?platform=solana&address=" + SOLK + "&interval=15min&limit=96&unit=usd", "[cmc kline] keyed URL shape, got " + log[0].u);
         ok(log[0].h["X-CMC_PRO_API_KEY"] === CK && !log[0].u.includes(CK), "[cmc kline] key rides in the header only");
-        ok(JSON.stringify(b) === JSON.stringify({ candles: [[1792274400, 102.703019512675719853397873218364455563], [1792275300, 102.792226869967067082210196063796730457]] }),
-           "[cmc kline] candles are [seconds, close] sorted, got " + raw);
+        ok(JSON.stringify(b.candles.map((r) => r.slice(0, 2))) === JSON.stringify([[1792274400, 102.703019512675719853397873218364455563], [1792275300, 102.792226869967067082210196063796730457]]) && Object.keys(b).join() === "candles",
+           "[cmc kline] candles start with [seconds, close] and are sorted, got " + raw);
+        // ۹ دسامبر: ردیف [t, c, o, h, l, v] — o/h/l/v از ردیفِ واقعیِ فیکسچر
+        const r0 = FX.sol_token_15min_ok.data[0];
+        ok(b.candles[0].length === 6 && b.candles[0][2] === Number(r0[0]) && b.candles[0][3] === Number(r0[1]) && b.candles[0][4] === Number(r0[2]) && b.candles[0][5] === Number(r0[4]),
+           "[cmc kline] first real row carries o/h/l/v from [open, high, low, close, volume, ms, traders], got " + JSON.stringify(b.candles[0]));
         ok(res.headers.get("x-zaexa-src") === "cmc-key" && res.headers.get("cache-control") === "public, max-age=300", "[cmc kline] src cmc-key and 300 s cache, got " + res.headers.get("x-zaexa-src") + " " + res.headers.get("cache-control"));
         ok(!raw.includes(CK) && !JSON.stringify([...res.headers.entries()]).includes(CK) && !raw.includes("coinmarketcap"), "[cmc kline] key and URL never in the response");
       });
@@ -16144,7 +16148,17 @@ function stripAllowedWording(t) {
         [1, 1, 1, 0, 1, 1792276200000, 1], [1, 1, 1, "x", 1, 1792276300000, 1], "bad", [1, 1, 1, 3, 1, "nope", 1]], status: { error_code: "0" } };
       await withFetch(() => jb(mixed), async () => {
         const b = await (await KL("chain=solana&address=" + SOLK + "&tf=1D", envN)).json();
-        ok(JSON.stringify(b.candles) === JSON.stringify([[1792274400, 4], [1792275300, 5]]), "[cmc kline] ms->s, sorted, deduped, non-positive/NaN rows dropped, got " + JSON.stringify(b.candles));
+        ok(JSON.stringify(b.candles.map((r) => r.slice(0, 2))) === JSON.stringify([[1792274400, 4], [1792275300, 5]]), "[cmc kline] ms->s, sorted, deduped, non-positive/NaN rows dropped, got " + JSON.stringify(b.candles));
+        ok(b.candles.every((r) => r.length === 6 && r[2] === 1 && r[5] === 1), "[cmc kline] o/h/l/v come through from the synthetic rows, got " + JSON.stringify(b.candles));
+      });
+      // ث) o/h/l ناقص یا غیرمثبت: فقط [t, c] (+ v اگر درست باشد)؛ v منفی کنار می‌رود
+      shelf.clear();
+      const partialRows = { data: [[0, 2, 1, 5, 7, 1792274400000, 1], [1, 2, 1, 6, -1, 1792275300000, 1]], status: { error_code: "0" } };
+      await withFetch(() => jb(partialRows), async () => {
+        const b = await (await KL("chain=solana&address=" + SOLK + "&tf=1D", envN)).json();
+        ok(JSON.stringify(b.candles[0].slice(0, 2)) === JSON.stringify([1792274400, 5]) && b.candles[0][5] === 7 && b.candles[0][2] === null,
+           "[cmc kline] open 0 -> no o/h/l, volume kept, got " + JSON.stringify(b.candles[0]));
+        ok(JSON.stringify(b.candles[1]) === JSON.stringify([1792275300, 6, 1, 2, 1]), "[cmc kline] negative volume dropped, o/h/l kept, got " + JSON.stringify(b.candles[1]));
       });
     } finally {
       if (savedCaches === undefined) delete globalThis.caches; else globalThis.caches = savedCaches;

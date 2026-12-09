@@ -266,6 +266,36 @@
     return FAKE_CODE;                                    // توکن
   };
   JsonRpcProvider.prototype.getBlockNumber = async function () { return 50000000; };
+  /* ۹ دسامبر — «Date» (سواپ‌های خودِ کاربر در یک روز): بلوکِ سر 50000000 با زمانِ سرِ ثابت (از ساعتِ صفحه، یک‌بار) و بلوکِ ۲ ثانیه.
+     همه‌ی زمان‌های فیکسچر از همین یک پایه می‌آیند. window.__STUB_DAY__ = {user, swaps:[{ts,ver,exec?,tIn,tOut,aIn,aOut,hash}],
+     failAll, maxSpan, failBlocks:[a,b], noBlocks} — بدونِ آن getLogs همان فهرستِ قدیمیِ Uniswap را می‌دهد. درخواست‌ها در window.__STUB_DAYLOG_REQS__ . */
+  const HEAD_N = 50000000;
+  const headTs = () => window.__STUB_HEAD_TS__ || (window.__STUB_HEAD_TS__ = Math.floor(Date.now() / 1000));
+  JsonRpcProvider.prototype.getBlock = async function (n) {
+    stubAlive(this.url);
+    const d = window.__STUB_DAY__;
+    (window.__STUB_BLOCK_REQS__ = window.__STUB_BLOCK_REQS__ || []).push(n);
+    if (d && d.noBlocks) throw new Error("stub getBlock down");
+    const num = n === "latest" ? HEAD_N : Number(n);
+    return { number: num, timestamp: headTs() - (HEAD_N - num) * 2 };
+  };
+  const OWN_SIG_V5 = "Swapped(address,address,address,uint256,uint256,uint256)";
+  const OWN_SIG_V6 = "Swapped(address,address,address,uint256,uint256,uint256,address)";
+  const OWN_EXEC_V5 = "0x15e511bf2ea1a0f50f25e973d57dce0d01946b6d";
+  const OWN_EXEC_V6 = "0x5f3fccff3339daa9ea7d2ebc3f77017d65467132";
+  const OWN_EXEC_RH = "0xc261e57cf5739a8a538884405600e4e45df24802";
+  const w32 = (x) => BigInt(x).toString(16).padStart(64, "0");
+  const t32 = (a) => "0x" + "0".repeat(24) + String(a).toLowerCase().slice(2);
+  function dayLogs(d, url) {
+    const rh = chainIdOf(url) === 4663;
+    return (d.swaps || []).map((s, i) => {
+      const ver = s.ver || 6, exec = s.exec || (rh ? OWN_EXEC_RH : ver === 5 ? OWN_EXEC_V5 : OWN_EXEC_V6);
+      const data = "0x" + w32(s.aIn) + w32(s.aOut) + w32(0) + (ver === 6 ? "0".repeat(24) + String(s.tIn).toLowerCase().slice(2) : "");
+      return { address: exec, blockNumber: HEAD_N - Math.round((headTs() - s.ts) / 2), index: i,
+        transactionHash: s.hash || "0x" + (i + 1).toString(16).padStart(64, "0"),
+        topics: [fakeId(ver === 5 ? OWN_SIG_V5 : OWN_SIG_V6), t32(d.user), t32(s.tIn), t32(s.tOut)], data };
+    });
+  }
   /* getNetwork جدا مانده چون علاوه بر "unreachable" باید زنجیره‌ی اشتباه
      (عدد) را هم بازی کند — چیزی که rpcSend به آن کاری ندارد. */
   JsonRpcProvider.prototype.getNetwork = async function () {
@@ -274,8 +304,20 @@
       throw Object.assign(new Error("fetch failed"), { code: "NETWORK_ERROR" });
     return { chainId: BigInt(cfg === undefined ? chainIdOf(this.url) : cfg) };
   };
-  JsonRpcProvider.prototype.getLogs = async function () {
+  JsonRpcProvider.prototype.getLogs = async function (f) {
     stubAlive(this.url);
+    const dd = window.__STUB_DAY__;
+    if (dd && f && f.topics && Array.isArray(f.topics[0])) {
+      (window.__STUB_DAYLOG_REQS__ = window.__STUB_DAYLOG_REQS__ || []).push([f.fromBlock, f.toBlock]);
+      if (dd.failAll) throw new Error("stub getLogs down");
+      (window.__STUB_DAYLOG_URLS__ = window.__STUB_DAYLOG_URLS__ || []).push(this.url);
+      if (dd.maxSpanUrl && this.url === dd.maxSpanUrl && f.toBlock - f.fromBlock + 1 > 10000) throw new Error("block range too large (this node)");
+      if (dd.maxSpan && f.toBlock - f.fromBlock + 1 > dd.maxSpan) throw new Error("block range too large");
+      if (dd.failBlocks && f.fromBlock <= dd.failBlocks[1] && f.toBlock >= dd.failBlocks[0]) throw new Error("stub getLogs range down");
+      const addrs = [].concat(f.address).map(a => String(a).toLowerCase());
+      return dayLogs(dd, this.url).filter(l => l.blockNumber >= f.fromBlock && l.blockNumber <= f.toBlock &&
+        addrs.includes(l.address) && f.topics[0].includes(l.topics[0]) && l.topics[1] === f.topics[1]);
+    }
     // چند سواپ ساختگی: amount منفی برای توکن ما = خرید
     const mk = (ourAmt, refAmt, who, block) => ({ blockNumber: block,
       data: toHex(ser({ amount0: ourAmt, amount1: refAmt, recipient: who })) });
@@ -411,6 +453,7 @@
       if (realFetch) return realFetch(url, opts);
       throw new Error("offline");
     }
+    (window.__STUB_GT_URLS__ = window.__STUB_GT_URLS__ || []).push(u);   // ۹ دسامبر: همه‌ی درخواست‌های مستقیمِ GT (page.route آن‌ها را نمی‌بیند)
     if (window.__STUB_GT_DOWN__) throw new Error("gt down");   // آزمونِ قطعیِ GT (Exit value): مسیر مستقیم هم نمی‌دهد
     const ok = body => ({ ok: true, status: 200, json: async () => body });
 
@@ -459,10 +502,13 @@
       return ok({ data: [{ id: "base_0x" + "cd".repeat(20) }] });
     }
     if (/\/ohlcv\//.test(u)) {
+      if (window.__STUB_OHLCV_FAIL_BEFORE__ && /before_timestamp=/.test(u))
+        return { ok: false, status: 429, json: async () => ({}) };
       const m = u.match(/limit=(\d+)/);
       const n = m ? Math.min(300, +m[1]) : 96;
       const step = 900;                     // ۱۵ دقیقه
-      const t0 = 1785000000 - n * step;
+      const bm = u.match(/before_timestamp=(\d+)/);   // ۹ دسامبر: «روزِ انتخابی» — شمع‌ها به before_timestamp ختم می‌شوند
+      const t0 = (bm ? +bm[1] : 1785000000) - n * step;
       const list = [];
       for (let i = 0; i < n; i++) {
         const base = 1900;

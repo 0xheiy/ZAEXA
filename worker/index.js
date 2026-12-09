@@ -4266,9 +4266,20 @@ function cmcKlineNormalise(body) {
     if (!isFinite(c) || !(c > 0) || !isFinite(t)) continue;
     if (t > 1e12) t = Math.floor(t / 1000);
     if (!(t > 0)) continue;
-    if (!byT.has(t)) byT.set(t, c);
+    if (byT.has(t)) continue;
+    // ۹ دسامبر — ردیفِ واقعیِ CMC: [open, high, low, close, volume, timestampMs, traders]. خروجی: [t, c, o, h, l, v]؛
+    // دو عضوِ اولش مثلِ قبل (سازگار با عقب). o/h/l فقط وقتی هر سه متناهی و >۰ باشند، v فقط وقتی متناهی و ≥۰.
+    const o = Number(row[0]), h = Number(row[1]), l = Number(row[2]), v = Number(row[4]);
+    const out = [t, c];
+    const ohl = isFinite(o) && isFinite(h) && isFinite(l) && o > 0 && h > 0 && l > 0;
+    if (ohl) out.push(o, h, l);
+    if (isFinite(v) && v >= 0) {
+      if (!ohl) out.push(null, null, null);   // جای o/h/l خالی می‌ماند تا v همیشه اندیسِ ۵ باشد
+      out.push(v);
+    }
+    byT.set(t, out);
   }
-  return [...byT.entries()].sort((a, b) => a[0] - b[0]).map(([t, c]) => [t, c]);
+  return [...byT.entries()].sort((a, b) => a[0] - b[0]).map(([, r]) => r);
 }
 async function cmcKlineRoute(request, url, ctx, env) {
   if (!rateOk(request, "cmc", RL_LIMIT, RL_WINDOW_MS))
