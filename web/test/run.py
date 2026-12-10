@@ -8340,17 +8340,10 @@ async def check_sol_boot_gt(p, errors):
             await pg.evaluate("() => { solCloseTokenPicker(); const o = Date.now.bind(Date); Date.now = () => o() + 31000; }")
             await pg.evaluate("() => solOpenTokenPicker()")
             await pg.wait_for_timeout(700)
-            if mode == "404":
-                assert pops["n"] == 2 and await picker_rows(pg) == PRE + ["JUP", "BONK"], \
-                    "[sol popular retry] (404) 31 s later the picker must retry once and show the popular tokens: %s calls=%d" % (await picker_rows(pg), pops["n"])
-            else:
-                # شکستِ انتقالی قطع‌کننده‌ی ۶۰ ثانیه‌ای را روشن کرده: تا پایانش به شبکه نمی‌رود، بعدش می‌رود
-                assert pops["n"] == 1, "[sol popular retry] (abort) inside the 60 s breaker window no request may go out: %d" % pops["n"]
-                await pg.evaluate("() => { solCloseTokenPicker(); const o = Date.now; Date.now = () => o() + 31000; }")
-                await pg.evaluate("() => solOpenTokenPicker()")
-                await pg.wait_for_timeout(700)
-                assert pops["n"] == 2 and await picker_rows(pg) == PRE + ["JUP", "BONK"], \
-                    "[sol popular retry] (abort) once the breaker is over the picker must retry and show popular tokens: %s calls=%d" % (await picker_rows(pg), pops["n"])
+            # دور ۲: قطع‌کننده‌ی GT حالا ۲۰ ثانیه است (کمتر از قفلِ ۳۰ ثانیه‌ایِ خودِ انتخابگر)؛ پس بعد از ۳۱ ثانیه هر دو حالت دوباره می‌پرسند.
+            # «در پنجرهٔ قطع‌کننده هیچ درخواستی نمی‌رود» حالا در [gt cooldown retry chart] سنجیده می‌شود.
+            assert pops["n"] == 2 and await picker_rows(pg) == PRE + ["JUP", "BONK"], \
+                "[sol popular retry] (%s) 31 s later (the 20 s breaker of a transport error is over too) the picker must retry once and show the popular tokens: %s calls=%d" % (mode, await picker_rows(pg), pops["n"])
             # بازشدنِ بعدی دوباره نمی‌پرسد (موفقیت کش می‌شود)
             await pg.evaluate("() => { solCloseTokenPicker(); solOpenTokenPicker(); }")
             await pg.wait_for_timeout(500)
@@ -8369,7 +8362,7 @@ async def check_sol_boot_gt(p, errors):
         await pg.wait_for_timeout(600)
         assert pops["n"] == 1, "[sol popular retry] before 30 s the failure must not be retried (%d calls)" % pops["n"]
         await ctx.close()
-        print("[sol popular retry] a failed GT pools call leaves the picker with SOL/USDC/USDT; reopening before 30 s asks nothing; after 30 s (404) or once the 60 s breaker of a transport error is over (abort) it asks again and 'Popular on Solana' appears; the success stays cached")
+        print("[sol popular retry] a failed GT pools call leaves the picker with SOL/USDC/USDT; reopening before 30 s asks nothing; after 30 s (404) or (abort, the 20 s breaker of a transport error being over by then) it asks again and 'Popular on Solana' appears; the success stays cached")
 
         # ---------------- [sol picker jupiter] ----------------
         JF = _j.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "jup_tokens.json"), encoding="utf-8"))["toporganicscore_24h_limit5"]
@@ -10694,6 +10687,7 @@ async def main():
         await check_charts(p, errors)
         await check_chart_extras(p, errors)
         await check_chart_day(p, errors)
+        await check_gt_cooldown(p, errors)
         await check_rh_swap_live(p, errors)
         await check_rh_exit_check(p, errors)
         await check_rh_token_check(p, errors)
@@ -26598,8 +26592,12 @@ def ch_gt(rows=None, trades=None, created_min_ago=300):
     return gt
 
 
+# دور ۲: «Large trades» به‌طور پیش‌فرض خاموش است؛ کاوشگرهای نشانگرِ قدیمی با این init آن را روشن می‌کنند (فقط اگر چیزی ذخیره نشده باشد)
+CH_LG_ON = ["try{if(localStorage.getItem('zx.chartLarge')===null)localStorage.setItem('zx.chartLarge','on')}catch(e){}"]
+
+
 async def ch_open(env, vw=1440, vh=900, wait_svg=True):
-    pg = await env.open(hash_="#swap", vw=vw, vh=vh, board=False)
+    pg = await env.open(hash_="#swap", vw=vw, vh=vh, board=False, init=CH_LG_ON)
     if wait_svg:
         await pg.wait_for_selector("#plot svg", timeout=20000)
         await pg.wait_for_timeout(500)
@@ -26829,7 +26827,7 @@ async def check_charts(p, errors):
         env = FbEnv(b, origin, errs)
         env.gt = ch_gt(rows=ch_rows(), trades=trades)
         env.direct_fail = lambda path: path.endswith("/trades")
-        pg = await env.open(hash_="#swap", board=False)
+        pg = await env.open(hash_="#swap", board=False, init=CH_LG_ON)
         await pg.wait_for_selector("#plot svg", timeout=20000)
         await pg.wait_for_timeout(2500)
         st = await pg.evaluate(CH_COUNT)
@@ -26847,9 +26845,10 @@ async def check_charts(p, errors):
         env.gt = ch_gt(rows=ch_rows(), trades=[mine, big, small])
         pg = await ch_open(env)
         await pg.wait_for_timeout(600)
-        await pg.evaluate("(a) => { account = a; drawChart(chartData); }", CH_ME)
+        # دور ۲: دایرهٔ خودی از data.own می‌آید (اکسپلورر/زنجیره)، نه از معامله‌های GT؛ اینجا همان فهرست را مستقیم می‌گذاریم
+        await pg.evaluate("() => { chartData.own = [{ts: Math.floor(Date.now() / 1000) - 20 * 60, buy: false, sell: true}]; drawChart(chartData); }")
         st = await pg.evaluate(CH_COUNT)
-        assert st["tri"] == 1 and st["own"] == 1, "[chart markers] one large-trade triangle and one own-trade circle: %s" % st
+        assert st["tri"] == 1 and st["own"] == 1, "[chart markers] one large-trade triangle and one own-swap circle: %s" % st
         mk = await pg.evaluate("""() => { const t = document.querySelector('#plot svg polygon.zxMkLg'), c = document.querySelector('#plot svg circle.zxMkOwn');
             return {tfill: t.getAttribute('fill'), cs: c.getAttribute('stroke'), cf: c.getAttribute('fill'), cw: c.getAttribute('stroke-width')}; }""")
         assert mk["cs"] == "var(--tx)" and mk["cf"] == "none" and mk["cw"] == "1.5" and mk["tfill"] in ("var(--pos)", "var(--neg)"), "[chart markers] marker styles: %s" % mk
@@ -26871,7 +26870,7 @@ async def check_charts(p, errors):
         st = await pg.evaluate(CH_COUNT)
         assert st["paths"] >= 2 and st["tri"] == 0 and st["own"] == 0 and st["pool"] == 0, "[chart markers] 1W must show no markers: %s" % st
         await pg.context.close()
-        print("[chart markers] 1D: a large trade draws one triangle, the connected wallet's trade one hollow circle (address case ignored), a small stranger's trade nothing, plus the pool-created line; tooltips name them; 1W shows none; one direct trades request")
+        print("[chart markers] 1D: a large trade draws one triangle, an own swap (data.own) one hollow circle, a small stranger's trade nothing, plus the pool-created line; tooltips name them; 1W shows none; one direct trades request")
     finally:
         GT_ROUTE_DEFAULT["on"] = old_route
         await b.close()
@@ -26896,71 +26895,164 @@ async def check_chart_extras(p, errors):
         trades = [ch_trade(20, 150, False, CH_ME.lower(), px=2010), ch_trade(60, 5000, True, CH_OTHER, px=2020), ch_trade(90, 200, True, CH_OTHER)]
         n_trades = lambda env: len([u for u in env.direct_log if u.split("?")[0].endswith("/trades")])
         MK = "() => document.querySelectorAll('#plot svg .zxMk').length"
-        BTN = "() => { const b = document.querySelector('%s [data-mk]'); return b ? [b.classList.contains('on'), b.getAttribute('aria-pressed'), b.textContent.trim()] : null; }" % CH_TOOLS
+        BTN = "() => { const b = document.querySelector('%s [data-lg]'); return b ? [b.classList.contains('on'), b.getAttribute('aria-pressed'), b.textContent.trim()] : null; }" % CH_TOOLS
 
         # ---- [chart marks toggle] ----
+        BTNS = """() => { const q = s => document.querySelector('%s ' + s); const own = q('[data-own]'), lg = q('[data-lg]');
+            return {order: [...document.querySelectorAll('%s > button')].map(b => b.textContent.replace('✕', '').trim()),
+              own: own ? [own.classList.contains('on'), own.disabled, own.title, own.querySelector('svg').getAttribute('width'), !!own.querySelector('svg circle')] : null,
+              lg: lg ? [lg.classList.contains('on'), lg.getAttribute('aria-pressed'), lg.querySelector('svg').getAttribute('width'), !!lg.querySelector('svg path')] : null}; }""" % (CH_TOOLS, CH_TOOLS)
         env = FbEnv(b, origin, errs)
         env.gt = ch_gt(rows=ch_rows(), trades=trades)
-        pg = await env.open(hash_="#swap", vw=1440, vh=900, board=False, init=["try{if(localStorage.getItem('zx.chartMarks')===null)localStorage.setItem('zx.chartMarks','off')}catch(e){}"])
+        pg = await env.open(hash_="#swap", vw=1440, vh=900, board=False)
         await pg.wait_for_selector("#plot svg", timeout=20000)
         await pg.wait_for_timeout(900)
-        await pg.evaluate("(a) => { account = a; drawChart(chartData); }", CH_ME)
-        assert await pg.evaluate(MK) == 0 and await pg.evaluate("() => document.querySelectorAll('#plot svg .zxPoolMk').length") == 0, "[chart marks toggle] off: no marker and no Pool created line"
-        assert n_trades(env) == 0, "[chart marks toggle] off: not one /trades request after a chart load: %s" % env.direct_log
-        assert await pg.evaluate(BTN) == [False, "false", "Markers"], "[chart marks toggle] off: the Markers pill is not pressed: %s" % await pg.evaluate(BTN)
-        geo = await pg.evaluate("""() => { const t = document.querySelector('%s'), f = t.parentElement, svg = t.querySelector('svg');
+        await pg.evaluate("(a) => { account = a; zxToolsSync(); drawChart(chartData); }", CH_ME)
+        assert await pg.evaluate("() => localStorage.getItem('zx.chartLarge')") is None, "[chart marks toggle] nothing stored by default"
+        bt = await pg.evaluate(BTNS)
+        assert bt["order"] == ["My swaps", "Large trades", "Date"], "[chart marks toggle] order of the pills: %s" % bt
+        assert bt["lg"] == [False, "false", "13", True], "[chart marks toggle] Large trades is OFF by default (triangle icon, 13px): %s" % bt
+        assert await pg.evaluate(MK) == 0 and await pg.evaluate("() => document.querySelectorAll('#plot svg .zxPoolMk').length") == 0, "[chart marks toggle] large off: no marker and no Pool created line"
+        assert n_trades(env) == 0, "[chart marks toggle] large off: not one /trades request after a chart load: %s" % env.direct_log
+        assert bt["own"][3] == "13" and bt["own"][4] and bt["own"][1] is False, "[chart marks toggle] My swaps (hollow circle icon) is enabled with a wallet: %s" % bt
+        # بی‌کیف‌پول: غیرفعال، با title، بی‌نشانگرِ خودی
+        await pg.evaluate("() => { account = null; zxToolsSync(); }")
+        bt = await pg.evaluate(BTNS)
+        assert bt["own"][1] is True and bt["own"][2] == "Connect a wallet to see your swaps" and bt["own"][0] is False, "[chart marks toggle] no wallet: My swaps disabled with its title: %s" % bt
+        geo = await pg.evaluate("""() => { const t = document.querySelector('%s'), f = t.parentElement;
             const cs = getComputedStyle(t); return {inFirst: f === document.querySelector('#baseHeroRow .chartTop').firstElementChild, last: f.lastElementChild === t,
-            disp: cs.display, gap: cs.gap, br: cs.borderRadius, mt: cs.marginTop, svgw: svg.getAttribute('width'), fill: svg.getAttribute('fill')}; }""" % CH_TOOLS)
-        assert geo["inFirst"] and geo["last"] and geo["disp"] == "flex" and geo["gap"] == "4px" and geo["mt"] == "8px" and geo["svgw"] == "13" and geo["fill"] == "currentColor", "[chart marks toggle] pill group sits in the price block: %s" % geo
-        await pg.click(CH_TOOLS + " [data-mk]")
-        await pg.wait_for_timeout(900)
-        await pg.evaluate("() => { drawChart(chartData); }")
+            disp: cs.display, gap: cs.gap, br: cs.borderRadius, mt: cs.marginTop}; }""" % CH_TOOLS)
+        assert geo["inFirst"] and geo["last"] and geo["disp"] == "flex" and geo["gap"] == "4px" and geo["mt"] == "8px", "[chart marks toggle] pill group sits in the price block: %s" % geo
+        await pg.evaluate("(a) => { account = a; zxToolsSync(); }", CH_ME)
+        await pg.click(CH_TOOLS + " [data-lg]")
+        await pg.wait_for_timeout(1200)
         st = await pg.evaluate(CH_COUNT)
-        assert n_trades(env) == 1 and st["tri"] == 1 and st["own"] == 1 and st["pool"] == 2, "[chart marks toggle] on: markers and the Pool created line are back, with one /trades request: %s %s" % (st, n_trades(env))
-        assert await pg.evaluate("() => localStorage.getItem('zx.chartMarks')") == "on" and (await pg.evaluate(BTN))[:2] == [True, "true"], "[chart marks toggle] on: pill pressed, pref stored"
-        await pg.click(CH_TOOLS + " [data-mk]")
+        assert n_trades(env) == 1 and st["tri"] == 1 and st["pool"] == 2, "[chart marks toggle] large on: the large trade and the Pool created line come back with exactly one /trades request: %s %s" % (st, n_trades(env))
+        assert st["own"] == 0, "[chart marks toggle] a trade made by the connected wallet in the GT trades no longer draws an own circle (own swaps come from the explorer/chain): %s" % st
+        assert await pg.evaluate("() => localStorage.getItem('zx.chartLarge')") == "on" and (await pg.evaluate(BTNS))["lg"][:2] == [True, "true"], "[chart marks toggle] on: pill pressed, pref stored"
+        await pg.click(CH_TOOLS + " [data-lg]")
         await pg.wait_for_timeout(300)
-        assert await pg.evaluate(MK) == 0 and await pg.evaluate("() => localStorage.getItem('zx.chartMarks')") == "off", "[chart marks toggle] clicking again hides every marker and stores off"
+        assert await pg.evaluate(MK) == 0 and await pg.evaluate("() => localStorage.getItem('zx.chartLarge')") == "off", "[chart marks toggle] clicking again hides every marker and stores off"
         before = n_trades(env)
         await pg.reload()
         await pg.wait_for_selector("#plot svg", timeout=20000)
         await pg.wait_for_timeout(900)
-        assert await pg.evaluate(MK) == 0 and (await pg.evaluate(BTN))[:2] == [False, "false"] and n_trades(env) == before, "[chart marks toggle] off survives a reload with no new /trades request: %s" % n_trades(env)
-        await pg.evaluate("() => localStorage.setItem('zx.chartMarks', 'banana')")
+        assert await pg.evaluate(MK) == 0 and (await pg.evaluate(BTNS))["lg"][:2] == [False, "false"] and n_trades(env) == before, "[chart marks toggle] off survives a reload with no new /trades request: %s" % n_trades(env)
+        await pg.evaluate("() => localStorage.setItem('zx.chartLarge', 'on')")
+        await pg.reload()
+        await pg.wait_for_selector("#plot svg", timeout=20000)
+        await pg.wait_for_timeout(1200)
+        assert (await pg.evaluate(BTNS))["lg"][:2] == [True, "true"] and n_trades(env) == before + 1, "[chart marks toggle] on survives a reload: %s" % await pg.evaluate(BTNS)
+        await pg.evaluate("() => localStorage.setItem('zx.chartLarge', 'banana')")
         await pg.reload()
         await pg.wait_for_selector("#plot svg", timeout=20000)
         await pg.wait_for_timeout(900)
-        assert (await pg.evaluate(BTN))[:2] == [True, "true"] and n_trades(env) == before + 1, "[chart marks toggle] any value but off means on: %s" % await pg.evaluate(BTN)
+        assert (await pg.evaluate(BTNS))["lg"][:2] == [False, "false"] and n_trades(env) == before + 1, "[chart marks toggle] any value but on means off: %s" % await pg.evaluate(BTNS)
         await pg.context.close()
-        print("[chart marks toggle] pref off: no marker, no Pool created line and not one /trades request; the Markers pill (13px triangle, in the price block) turns them back on with one request; off persists across a reload; any value but off means on")
+        print("[chart marks toggle] pills are My swaps, Large trades, Date; Large trades is off by default with not one /trades request, turns the triangles and the Pool created line on with one request, persists (zx.chartLarge); My swaps is disabled with a title and no wallet; GT trades never draw an own circle")
 
-        # ---- [chart line marks on line] ----
+        # ---- [chart marks same slot] ----
         env = FbEnv(b, origin, errs)
         env.gt = ch_gt(rows=ch_rows())
         pg = await ch_open(env)
-        await pg.evaluate("() => localStorage.removeItem('zx.chartMode')")
-        await pg.evaluate("""(a) => { account = a.toLowerCase(); const t0 = Math.floor(Date.now() / 1000) - 3600;
-            const d = Array.from({length: 12}, (_, i) => ({t: t0 + i * 300, c: 2000 + i * 7 + (i % 2 ? 9 : 0)}));
-            d.meta = {net: 'base', pool: 'x', addr: 'x', lower: true};
-            d.trades = [{ts: t0 + 1900, px: NaN, usd: 0, buy: true, sell: false, who: a.toLowerCase()}];
-            drawChart(d); }""", CH_ME)
-        g = await pg.evaluate("""() => { const c = document.querySelector('#plot svg circle.zxMkOwn'), l = [...document.querySelectorAll('#plot svg path')].find(p => p.getAttribute('fill') === 'none');
-            return c ? {cx: +c.getAttribute('cx'), cy: +c.getAttribute('cy'), d: l.getAttribute('d')} : null; }""")
-        assert g, "[chart line marks on line] the own trade must draw one hollow circle in line mode"
-        v = [tuple(float(x) for x in pt.split(",")) for pt in re.findall(r"[ML]([\d.\-]+,[\d.\-]+)", g["d"])]
-        (x5, y5), (x6, y6) = v[5], v[6]
-        # ts = t0+1900: رأسِ ۵ = t0+1500+300 = t0+1800، رأسِ ۶ = t0+2100 → یک‌سومِ راهِ بین رأس‌ها
-        f = (g["cx"] - x5) / (x6 - x5)
-        yl = y5 + (y6 - y5) * f
-        assert x5 + 1 < g["cx"] < x6 - 1 and abs(f - 1 / 3) < 0.02, "[chart line marks on line] the circle's x must lie between the two vertices (not snapped to one): vertex x %s..%s, cx %s" % (x5, x6, g["cx"])
-        assert abs(g["cy"] - yl) <= 0.75, "[chart line marks on line] the circle must sit ON the drawn segment (within 0.75px): cy %s, line y %s" % (g["cy"], yl)
-        pos = await pg.evaluate("() => { const r = document.querySelector('#plot svg circle.zxMkOwn').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }")
+        SLOT_JS = """(mode) => { localStorage.setItem('zx.chartMode', mode); localStorage.setItem('zx.chartLarge', 'on'); localStorage.setItem('zx.chartMarks', 'on');
+            const t0 = Math.floor(Date.now() / 1000) - 3600;
+            const d = Array.from({length: 12}, (_, i) => ({t: t0 + i * 300, o: 2000 + i * 7, h: 2000 + i * 7 + 30, l: 2000 + i * 7 - 25, c: 2000 + i * 7 + (i % 2 ? 9 : -4), v: 100}));
+            d.trades = [{ts: t0 + 1900, usd: 5000, buy: true, sell: false}, {ts: t0 + 2000, usd: 7000, buy: true, sell: false}, {ts: t0 + 2500, usd: 3000, buy: false, sell: true}];
+            d.own = [{ts: t0 + 1900, buy: true, sell: false}, {ts: t0 + 1950, buy: true, sell: false}, {ts: t0 + 3200, buy: false, sell: true}, {ts: t0 + 3550, buy: true, sell: false}];
+            drawChart(d);
+            const svg = document.querySelector('#plot svg');
+            const tri = [...svg.querySelectorAll('polygon.zxMkLg')].map(p => { const v = p.getAttribute('points').split(' ').map(s => s.split(',').map(Number)); return {x: (v[0][0] + v[1][0] + v[2][0]) / 3, up: v[0][1] < v[1][1], y: (v[0][1] + v[1][1] + v[2][1]) / 3}; });
+            const cir = [...svg.querySelectorAll('circle.zxMkOwn')].map(c => ({x: +c.getAttribute('cx'), y: +c.getAttribute('cy')}));
+            const vert = [...svg.querySelectorAll('path')].filter(p => p.getAttribute('fill') === 'none').map(p => [...p.getAttribute('d').matchAll(/[ML]([\\d.\\-]+),([\\d.\\-]+)/g)].map(m => [+m[1], +m[2]]))[0] || null;
+            const wick = [...svg.querySelectorAll('line.zxWick')].map(l => ({x: +l.getAttribute('x1'), top: +l.getAttribute('y1'), bot: +l.getAttribute('y2')}));
+            return {tri, cir, vert, wick}; }"""
+        ln = await pg.evaluate(SLOT_JS, "line")
+        cd = await pg.evaluate(SLOT_JS, "candles")
+        assert len(ln["tri"]) == 2 and len(cd["tri"]) == 2 and len(ln["cir"]) == 3 and len(cd["cir"]) == 3, "[chart marks same slot] one marker per slot per kind (2 large, 3 own) in both modes: %s %s" % (ln, cd)
+        xl = sorted(m["x"] for m in ln["tri"] + ln["cir"])
+        xc = sorted(m["x"] for m in cd["tri"] + cd["cir"])
+        assert all(abs(a - c) < 0.01 for a, c in zip(xl, xc)), "[chart marks same slot] every marker has the same x in Line and Candles: %s vs %s" % (xl, xc)
+        v = ln["vert"]
+        for slot, c in ((6, ln["cir"][0]), (10, ln["cir"][1]), (11, ln["cir"][2])):
+            assert abs(c["x"] - v[slot][0]) <= 0.75 and abs(c["y"] - v[slot][1]) <= 0.75, "[chart marks same slot] in line mode the own circle is centred on the vertex of its slot %s: %s vs %s" % (slot, c, v[slot])
+        for slot, m in ((6, ln["tri"][0]), (8, ln["tri"][1])):
+            assert abs(m["x"] - v[slot][0]) <= 0.75, "[chart marks same slot] the triangle x is the slot's x (line): %s %s" % (slot, m)
+        # شمع: خرید زیرِ کفِ slot، فروش بالای سقفِ slot
+        w = {round(k["x"], 1): k for k in cd["wick"]}
+        c6 = cd["cir"][0]; k6 = w[round(v[6][0], 1)]
+        c10 = cd["cir"][1]; k10 = w[round(v[10][0], 1)]
+        assert c6["y"] > k6["bot"] + 3 and c10["y"] < k10["top"] - 3, "[chart marks same slot] candles: an own buy sits below the slot's low, an own sell above its high: %s %s" % (cd["cir"], [k6, k10])
+        tb = [m for m in cd["tri"] if m["up"]][0]
+        assert tb["y"] > k6["bot"] + 3 and abs(tb["x"] - k6["x"]) < 0.01, "[chart marks same slot] candles: a large buy sits below the slot's low at the slot's x: %s %s" % (tb, k6)
+        # tooltip: تعدادها
+        await pg.evaluate(SLOT_JS, "line")
+        pos = await pg.evaluate("() => { const r = document.querySelector('#plot svg').getBoundingClientRect(); const c = document.querySelector('#plot svg circle.zxMkOwn'); const b = c.getBoundingClientRect(); return [b.x + b.width / 2, r.y + 30]; }")
         await pg.mouse.move(5, 5)
         await pg.mouse.move(pos[0], pos[1])
         await pg.wait_for_timeout(250)
-        assert "Your buy" in (await pg.evaluate("() => document.getElementById('tip').innerText")), "[chart line marks on line] the tooltip line goes to the nearest slot"
+        tt = await pg.evaluate("() => document.getElementById('tip').innerText")
+        assert "Large buys ×2" in tt and "Your buys ×2" in tt and tt.count("Large buy $") == 2 and tt.count("Your buy ·") == 2, "[chart marks same slot] two trades of one kind in one slot are one marker with the count in the tooltip: %s" % tt
+        await pg.evaluate("() => { localStorage.removeItem('zx.chartMode'); localStorage.removeItem('zx.chartLarge'); }")
         await pg.context.close()
-        print("[chart line marks on line] in line mode a trade between two vertices draws its circle on the drawn segment (within 0.75px) at the trade's own time, not snapped to a vertex; the tooltip still names it")
+        print("[chart marks same slot] a trade goes to the slot whose bucket holds its time (last slot open-ended) and has the same x in Line and Candles; line mode centres the own circle on its slot's vertex (0.75px); candles put buys below the low and sells above the high; two trades of a kind in a slot are one marker with a count in the tooltip")
+
+        # ---- [chart tip clamp] ----
+        env = FbEnv(b, origin, errs)
+        env.gt = ch_gt(rows=ch_rows())
+        pg = await ch_open(env)
+        await pg.evaluate("""() => { localStorage.setItem('zx.chartMode', 'line'); localStorage.setItem('zx.chartLarge', 'on');
+            const t0 = Math.floor(Date.now() / 1000) - 3600;
+            const d = Array.from({length: 12}, (_, i) => ({t: t0 + i * 300, c: 2000 + i * 7 + (i === 11 ? 400 : 0), v: 100}));
+            d.trades = Array.from({length: 40}, (_, k) => ({ts: t0 + 3300 + k, usd: 2000 + k, buy: k % 2 === 0, sell: k % 2 === 1}));
+            drawChart(d); }""")
+        if os.environ.get("ZX_SHOTS"):
+            os.makedirs(os.environ["ZX_SHOTS"], exist_ok=True)
+            sp = await pg.evaluate("() => { const b = document.querySelector('#plot svg polygon.zxMkLg').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }")
+            await pg.mouse.move(5, 5)
+            await pg.mouse.move(sp[0], sp[1])
+            await pg.wait_for_timeout(300)
+            await pg.locator("#plot").locator("xpath=ancestor::section[contains(@class,'card')]").screenshot(path=os.path.join(os.environ["ZX_SHOTS"], "tip_scroll.png"))
+            await pg.mouse.move(5, 5)
+            await pg.wait_for_timeout(200)
+        # بالای نمودار جا نگذار تا لبهٔ بالا واقعاً محدود شود
+        await pg.evaluate("() => { const card = document.querySelector('#plot').closest('.card'); for (const c of card.children) { if (c.contains(document.getElementById('plot'))) break; c.style.display = 'none'; } }")
+        await pg.wait_for_timeout(200)
+        await pg.evaluate("() => { const z = document.getElementById('plot')._zx; drawChart(z.data, z.opts); }")
+        pos = await pg.evaluate("() => { const b = document.querySelector('#plot svg polygon.zxMkLg').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }")
+        await pg.mouse.move(5, 5)
+        await pg.mouse.move(pos[0], pos[1])
+        await pg.wait_for_timeout(300)
+        TIPG = """() => { const t = document.getElementById('tip'), l = t.querySelector('.tipMarks'), c = document.querySelector('#plot').closest('.card').getBoundingClientRect(), r = t.getBoundingClientRect();
+            return {op: getComputedStyle(t).opacity, pe: getComputedStyle(t).pointerEvents, sh: l ? l.scrollHeight : 0, ch: l ? l.clientHeight : 0, mh: l ? getComputedStyle(l).maxHeight : null, ov: l ? getComputedStyle(l).overflowY : null,
+              ob: l ? getComputedStyle(l).overscrollBehaviorY : null, sw: l ? getComputedStyle(l).scrollbarWidth : null, st: l ? l.scrollTop : 0,
+              inside: r.left >= c.left - 0.5 && r.right <= c.right + 0.5 && r.top >= c.top - 0.5 && r.bottom <= c.bottom + 0.5, r: [r.left, r.top, r.right, r.bottom], c: [c.left, c.top, c.right, c.bottom]}; }"""
+        tg = await pg.evaluate(TIPG)
+        assert tg["op"] == "1" and tg["sh"] > tg["ch"] and tg["mh"] == "132px" and tg["ov"] == "auto" and tg["ob"] == "contain" and tg["sw"] == "thin", "[chart tip clamp] 40 marks in one slot make a scrolling list capped at 132px: %s" % tg
+        assert tg["inside"], "[chart tip clamp] at the right and top edge of the plot the whole tooltip stays inside the card: %s" % tg
+        assert tg["pe"] == "auto", "[chart tip clamp] a scrollable list lets the tooltip take the pointer: %s" % tg
+        tr = await pg.evaluate("() => { const r = document.getElementById('tip').getBoundingClientRect(); const l = document.querySelector('#tip .tipMarks').getBoundingClientRect(); return [l.x + l.width / 2, l.y + l.height / 2]; }")
+        await pg.mouse.move(tr[0], tr[1])
+        await pg.wait_for_timeout(250)
+        await pg.mouse.wheel(0, 300)
+        await pg.wait_for_timeout(250)
+        tg2 = await pg.evaluate(TIPG)
+        assert tg2["op"] == "1" and tg2["st"] > 0, "[chart tip clamp] the tooltip stays open under the pointer and its list scrolls: %s" % tg2
+        await pg.mouse.move(5, 5)
+        await pg.wait_for_timeout(300)
+        assert (await pg.evaluate(TIPG))["op"] == "0", "[chart tip clamp] leaving both the plot and the tooltip closes it"
+        # نمودارِ کم‌نشانگر: بی‌اسکرول، بی‌پوینتر
+        await pg.evaluate("""() => { const t0 = Math.floor(Date.now() / 1000) - 3600;
+            const d = Array.from({length: 12}, (_, i) => ({t: t0 + i * 300, c: 2000 + i * 7, v: 100}));
+            d.trades = [{ts: t0 + 3300, usd: 2000, buy: true, sell: false}]; drawChart(d); }""")
+        pos = await pg.evaluate("() => { const b = document.querySelector('#plot svg polygon.zxMkLg').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }")
+        await pg.mouse.move(pos[0], pos[1])
+        await pg.wait_for_timeout(250)
+        tg3 = await pg.evaluate(TIPG)
+        assert tg3["pe"] == "none" and tg3["sh"] <= tg3["ch"] + 1 and tg3["inside"], "[chart tip clamp] a short list does not scroll and the tooltip ignores the pointer: %s" % tg3
+        await pg.evaluate("() => { localStorage.removeItem('zx.chartLarge'); }")
+        await pg.context.close()
+        print("[chart tip clamp] 40 marks in one slot: the tooltip list is capped at 132px and scrolls, the whole box stays inside the card at the right and top edge, it takes the pointer only when scrollable and stays open while the pointer is on it")
 
         # ---- [pair candles est] ----
         rows = ch_rows()
@@ -27036,7 +27128,27 @@ DAY_SETUP = """([off, n, mode]) => {
     window.__DAY = {key, start, me, end: start + 86400};
     return {key, start, head: window.__STUB_HEAD_TS__};
 }"""
-DAY_PICK = """(key) => { const i = document.querySelector('#baseHeroRow .zxDayIn'); i.value = key; i.dispatchEvent(new Event('change', {bubbles: true})); }"""
+CAL = "#baseHeroRow .zxCal"
+
+
+async def cal_pick(pg, k1, k2=None, apply=True):
+    """تقویمِ خودمان: باز می‌کند، تا ماهِ روزِ k1 عقب می‌رود، دو کلیک (شروع/پایان) و Apply."""
+    if not await pg.evaluate("() => !!document.querySelector('#baseHeroRow .zxCal') && !document.querySelector('#baseHeroRow .zxCal').hidden"):
+        await pg.click("#baseHeroRow .zxTools [data-day]")
+    for _ in range(14):
+        if await pg.query_selector(CAL + ' [data-d="%s"]:not(.oth)' % k1):
+            break
+        await pg.click(CAL + ' [data-cn="-1"]')
+    await pg.click(CAL + ' [data-d="%s"]:not(.oth)' % k1)
+    k2 = k2 or k1
+    if k2 != k1:
+        for _ in range(14):
+            if await pg.query_selector(CAL + ' [data-d="%s"]:not(.oth)' % k2):
+                break
+            await pg.click(CAL + ' [data-cn="1"]')
+    await pg.click(CAL + ' [data-d="%s"]:not(.oth)' % k2)
+    if apply:
+        await pg.click(CAL + " [data-apply]")
 DAY_ST = """() => { const el = document.querySelector('#baseHeroRow .zxOwnDay'), rows = el && el.querySelector('.zxOwnRows'), card = document.getElementById('plot').closest('.card');
     return {hidden: !el || el.hidden || getComputedStyle(el).display === 'none', text: el ? el.innerText : '', n: el ? el.querySelectorAll('.zxOwnRow').length : 0,
       mh: rows ? getComputedStyle(rows).maxHeight : null, ov: rows ? getComputedStyle(rows).overflowY : null, ob: rows ? getComputedStyle(rows).overscrollBehaviorY : null,
@@ -27065,7 +27177,7 @@ async def check_chart_day(p, errors):
         info = await pg.evaluate(DAY_SETUP, [off, n, mode])
         if extra:
             await pg.evaluate(extra)
-        await pg.evaluate(DAY_PICK, info["key"])
+        await cal_pick(pg, info["key"])
         return info
 
     try:
@@ -27075,10 +27187,11 @@ async def check_chart_day(p, errors):
         reqs = []
         pg.on("request", lambda r: reqs.append(r.url))
         d = await pg.evaluate("() => { const b = document.querySelector('#baseHeroRow .zxTools [data-day]'); return b ? [b.textContent.trim(), b.querySelector('svg') ? b.querySelector('svg').getAttribute('width') : null, [...document.querySelectorAll('#baseHeroRow .zxTools button')].map(x => x.textContent.trim().replace('✕', '').trim())] : null; }")
-        assert d and d[0].startswith("Date") and d[1] == "13" and d[2] == ["Markers", "Date"], "[chart day] the Date pill follows Markers in the same group: %s" % d
+        assert d and d[0].startswith("Date") and d[1] == "13" and d[2] == ["My swaps", "Large trades", "Date"], "[chart day] the Date pill follows My swaps and Large trades in the same group: %s" % d
         await pg.click("#baseHeroRow .zxTools [data-day]")
-        lim = await pg.evaluate("() => { const i = document.querySelector('#baseHeroRow .zxDayIn'); return [i.type, i.min, i.max, zxLocalKey(new Date())]; }")
-        assert lim[0] == "date" and lim[1] == "2026-09-01" and lim[2] == lim[3], "[chart day] the picker runs from 2026-09-01 to today (local): %s" % lim
+        lim = await pg.evaluate("() => { const c = document.querySelector('#baseHeroRow .zxCal'); return [!c.hidden, !!document.querySelector('#baseHeroRow .zxDayIn'), c.querySelectorAll('input').length]; }")
+        assert lim == [True, False, 0], "[chart day] the Date pill opens our own calendar, not a native date input: %s" % lim
+        await pg.keyboard.press("Escape")
         n0 = len(await pg.evaluate("() => window.__STUB_GT_URLS__"))
         info = await pick(pg, 1, 0, mode="")
         await pg.wait_for_function("() => zxDay && document.querySelector('#plot svg') && !document.getElementById('pxChg').textContent.includes('1D') && document.getElementById('pxChg').textContent.includes('·')", timeout=20000)
@@ -27089,7 +27202,7 @@ async def check_chart_day(p, errors):
         assert oh and all(("before_timestamp=%d" % end) in u and "/ohlcv/minute" in u and "aggregate=15" in u and "limit=96" in u for u in oh), "[chart day] every ohlcv request must be the 1D config plus before_timestamp=<end of day>: %s" % oh
         assert end == info["start"] + 86400, "[chart day] a past day ends 24h after local midnight: %s %s" % (end, info["start"])
         assert not [u for u in urls if "/trades" in u] and not [u for u in reqs if "/cmc/" in u] and env.cmc_calls == [], "[chart day] a dated chart asks for no /trades and no /cmc: %s %s" % (urls, env.cmc_calls)
-        ui = await pg.evaluate("() => { const b = document.querySelector('#baseHeroRow [data-day]'); const x = b.querySelector('[data-dayx]'); return {on: b.classList.contains('on'), pr: b.getAttribute('aria-pressed'), txt: b.querySelector('[data-dl]').textContent, x: !x.hidden, xl: x.getAttribute('aria-label'), want: zxDayShort(zxDay.key)}; }")
+        ui = await pg.evaluate("() => { const b = document.querySelector('#baseHeroRow [data-day]'); const x = b.querySelector('[data-dayx]'); return {on: b.classList.contains('on'), pr: b.getAttribute('aria-pressed'), txt: b.querySelector('[data-dl]').textContent, x: !x.hidden, xl: x.getAttribute('aria-label'), want: zxRangeShort(zxDay.s, zxDay.e)}; }")
         assert ui["on"] and ui["pr"] == "true" and ui["txt"] == ui["want"] and re.match(r"^[A-Z][a-z]{2} \d{1,2}$", ui["txt"]) and ui["x"] and ui["xl"] == "Back to live chart", "[chart day] the pill shows the day and a ✕: %s" % ui
         await pg.click("#baseHeroRow [data-dayx]")
         await pg.wait_for_function("() => !zxDay && document.querySelector('#plot svg') && document.getElementById('pxChg').textContent.includes('1D')", timeout=20000)
@@ -27106,11 +27219,240 @@ async def check_chart_day(p, errors):
         await pg.evaluate("() => { window.__STUB_OHLCV_FAIL_BEFORE__ = true; }")
         n1 = len(await pg.evaluate("() => window.__STUB_GT_URLS__"))
         await pick(pg, 2, 0, mode="")
-        await pg.wait_for_function("() => /for this day is unavailable/.test((document.getElementById('chartMsg') || {}).textContent || '')", timeout=20000)
+        await pg.wait_for_function("() => /for this range is unavailable/.test((document.getElementById('chartMsg') || {}).textContent || '')", timeout=20000)
         urls = (await pg.evaluate("() => window.__STUB_GT_URLS__"))[n1:]
-        assert (await pg.evaluate("() => document.getElementById('chartMsg').textContent")) == "Price history for this day is unavailable." and env.cmc_calls == [] and not [u for u in urls if "/trades" in u], "[chart day] a failing dated chart says so, with no CMC and no /trades: %s %s" % (env.cmc_calls, urls)
+        assert (await pg.evaluate("() => document.getElementById('chartMsg').textContent")) == "Price history for this range is unavailable." and env.cmc_calls == [] and not [u for u in urls if "/trades" in u], "[chart day] a failing dated chart says so, with no CMC and no /trades: %s %s" % (env.cmc_calls, urls)
         await pg.context.close()
         print("[chart day] choosing a day (2026-09-01..today) asks GeckoTerminal for the 1D config with before_timestamp, no /trades and no /cmc; the pill shows the day and ✕; ✕ and a timeframe button both return to live; a failing day says so")
+
+        # ---- [chart calendar] ----
+        env = FbEnv(b, origin, errs)
+        pg = await open_day(env)
+        TODAY = await pg.evaluate("() => zxLocalKey(new Date())")
+        await pg.click("#baseHeroRow .zxTools [data-day]")
+        await pg.wait_for_selector(CAL + " .zxCalGrid", timeout=5000)
+        cal = await pg.evaluate("""() => { const c = document.querySelector('#baseHeroRow .zxCal'), g = document.querySelector('#baseHeroRow .zxTools'), cs = getComputedStyle(c), card = document.querySelector('#plot').closest('.card');
+            const r = c.getBoundingClientRect(), gr = g.getBoundingClientRect(), cr = card.getBoundingClientRect();
+            const hd = c.querySelector('.zxCalHd'), hb = hd.querySelector('button'), hbs = getComputedStyle(hb), pre = c.querySelector('.zxCalPre'), ps = getComputedStyle(pre), cell = c.querySelector('.zxCalD'), cell_s = getComputedStyle(cell), w = c.querySelector('.zxCalW');
+            return {pos: cs.position, z: cs.zIndex, w: cs.width, bg: cs.backgroundColor, cardBg: getComputedStyle(card).backgroundColor, bt: cs.borderTopWidth, br: cs.borderRadius, pad: cs.padding, sh: cs.boxShadow !== 'none',
+              dl: r.left - gr.left, dt: r.top - gr.bottom, inCard: r.left >= cr.left && r.right <= cr.right && r.bottom <= cr.bottom + 600,
+              title: hd.querySelector('b').textContent, tw: getComputedStyle(hd.querySelector('b')).fontWeight, tfs: getComputedStyle(hd.querySelector('b')).fontSize, navs: [...hd.querySelectorAll('button')].map(b => b.textContent), nw: hbs.width, nh: hbs.height, nbr: hbs.borderRadius,
+              nbg: hbs.backgroundColor, pbg: ps.backgroundColor, ppad: ps.padding, pbr: ps.borderRadius, pre: [...pre.querySelectorAll('button')].map(b => b.textContent),
+              wd: [...c.querySelectorAll('.zxCalW')].map(x => x.textContent), wfs: getComputedStyle(w).fontSize, ch: cell_s.height, cfs: cell_s.fontSize, n: c.querySelectorAll('.zxCalD').length,
+              ft: [c.querySelector('.zxCalFt') && getComputedStyle(c.querySelector('.zxCalFt')).borderTopWidth, c.querySelector('.zxCalFt') && getComputedStyle(c.querySelector('.zxCalFt')).marginTop, c.querySelector('.zxCalFt') && getComputedStyle(c.querySelector('.zxCalFt')).paddingTop],
+              btns: [...c.querySelectorAll('.zxCalFt button')].map(b => [b.textContent, getComputedStyle(b).padding, getComputedStyle(b).borderRadius, getComputedStyle(b).fontSize, getComputedStyle(b).fontWeight]),
+              apBg: getComputedStyle(c.querySelector('[data-apply]')).backgroundImage.slice(0, 15), tod: !!c.querySelector('.zxCalD.tod:not(.oth)'), todW: c.querySelector('.zxCalD.tod:not(.oth) > span') && getComputedStyle(c.querySelector('.zxCalD.tod:not(.oth) > span')).fontWeight,
+              dis: c.querySelectorAll('.zxCalD.dis:not(.oth)').length, nextDis: c.querySelector('[data-cn="1"]').disabled}; }""")
+        assert cal["pos"] == "absolute" and cal["z"] == "30" and cal["w"] == "296px" and cal["bg"] == cal["cardBg"] and cal["bt"] == "1px" and cal["br"] == "18px" and cal["pad"] == "14px" and cal["sh"], "[chart calendar] popover box (296px, card background, 1px line, radius 18, padding 14, shadow): %s" % cal
+        assert abs(cal["dl"]) <= 1 and abs(cal["dt"] - 8) <= 1 and cal["inCard"], "[chart calendar] it opens 8px under the pill group, left aligned, inside the card: %s" % cal
+        assert cal["tw"] == "650" and cal["tfs"] == "13.5px" and cal["navs"] == ["‹", "›"] and cal["nw"] == "30px" and cal["nh"] == "30px" and cal["nbr"] == "50%" and cal["nbg"] != "rgba(0, 0, 0, 0)", "[chart calendar] header: %s" % cal
+        assert cal["pre"] == ["Today", "7 days", "30 days", "90 days"] and cal["ppad"] == "3px" and cal["pbr"] == "999px" and cal["pbg"] == cal["nbg"], "[chart calendar] presets: %s" % cal
+        assert cal["wd"] == ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] and cal["wfs"] == "11px" and cal["ch"] == "34px" and cal["cfs"] == "12.5px" and cal["n"] % 7 == 0, "[chart calendar] grid: %s" % cal
+        assert cal["ft"] == ["1px", "12px", "12px"] and [x[0] for x in cal["btns"]] == ["Clear", "Apply"] and all(x[1] == "7px 14px" and x[2] == "999px" and x[3] == "12.5px" and x[4] == "620" for x in cal["btns"]) and cal["apBg"].startswith("linear-gradient"), "[chart calendar] footer buttons: %s" % cal
+        assert cal["tod"] and cal["todW"] in ("700", "bold") and cal["nextDis"] is True and cal["dis"] >= 0, "[chart calendar] today is bold and the current month has no next: %s" % cal
+        want_title = await pg.evaluate("() => new Date().toLocaleDateString('en-US', {month: 'long', year: 'numeric'})")
+        assert cal["title"] == want_title, "[chart calendar] the title is the current month: %s vs %s" % (cal["title"], want_title)
+        # به عقب تا سپتامبر ۲۰۲۶؛ بعد از آن ‹ غیرفعال
+        for _ in range(30):
+            if await pg.evaluate("() => document.querySelector('#baseHeroRow .zxCal [data-cn=\"-1\"]').disabled"):
+                break
+            await pg.click(CAL + ' [data-cn="-1"]')
+        low = await pg.evaluate("""() => ({t: document.querySelector('#baseHeroRow .zxCal .zxCalHd b').textContent, prev: document.querySelector('#baseHeroRow .zxCal [data-cn="-1"]').disabled,
+            aug: [...document.querySelectorAll('#baseHeroRow .zxCal [data-d="2026-08-31"]')].map(x => [x.disabled, x.classList.contains('dis')]), sep1: document.querySelector('#baseHeroRow .zxCal [data-d="2026-09-01"]:not(.oth)').disabled})""")
+        assert low["t"] == "September 2026" and low["prev"] and low["aug"] and all(x == [True, True] for x in low["aug"]) and low["sep1"] is False, "[chart calendar] cannot go before September 2026, earlier days are disabled: %s" % low
+        await pg.keyboard.press("Escape")
+        await pg.wait_for_timeout(200)
+        assert await pg.evaluate("() => document.querySelector('#baseHeroRow .zxCal').hidden") and await pg.evaluate("() => zxDay") is None, "[chart calendar] Escape closes without applying"
+        # بیرونِ تقویم کلیک: بسته می‌شود و اعمال نمی‌شود
+        await pg.click("#baseHeroRow .zxTools [data-day]")
+        await pg.click(CAL + ' [data-pre="7"]')
+        await pg.mouse.click(5, 300)
+        await pg.wait_for_timeout(200)
+        assert await pg.evaluate("() => document.querySelector('#baseHeroRow .zxCal').hidden") and await pg.evaluate("() => zxDay") is None, "[chart calendar] an outside click closes without applying"
+        # پیش‌تنظیم‌ها، متنِ پایین و پیکربندیِ GT
+        PRE_JS = "() => { const c = document.querySelector('#baseHeroRow .zxCal'); return {ft: c.querySelector('.zxCalTx').innerText.replace(/\\s+/g, ' ').trim(), st: [...c.querySelectorAll('.zxCalD.st:not(.oth)')].map(x => x.dataset.d), en: [...c.querySelectorAll('.zxCalD.en:not(.oth)')].map(x => x.dataset.d)}; }"
+        short = lambda k: pg.evaluate("(k) => zxDayShort(k)", k)
+        addd = lambda k, n: pg.evaluate("([k, n]) => zxKeyAdd(k, n)", [k, n])
+        for pre, ndays, tf_, agg in (("1", 1, "minute", 15), ("7", 7, "hour", 1), ("30", 30, "hour", 4), ("90", 90, "day", 1)):
+            await pg.click("#baseHeroRow .zxTools [data-day]") if await pg.evaluate("() => document.querySelector('#baseHeroRow .zxCal').hidden") else None
+            await pg.click(CAL + ' [data-pre="%s"]' % pre)
+            st = await pg.evaluate(PRE_JS)
+            first = await addd(TODAY, -(ndays - 1))
+            want = (await short(TODAY)) + " · 1 day" if ndays == 1 else (await short(first)) + " – " + (await short(TODAY)) + " · %d days" % ndays
+            assert st["ft"].replace("Up to 90 days", "").strip() == want, "[chart calendar] preset %s: footer says %r, want %r" % (pre, st["ft"], want)
+            n0 = len(await pg.evaluate("() => window.__STUB_GT_URLS__"))
+            await pg.click(CAL + " [data-apply]")
+            await pg.wait_for_function("() => zxDay && document.querySelector('#plot svg') && document.getElementById('pxChg').textContent.includes('·')", timeout=20000)
+            await pg.wait_for_timeout(300)
+            z = await pg.evaluate("() => ({s: zxDay.s, e: zxDay.e, start: zxDay.start, end: zxDay.end, live: zxDay.live, now: Math.floor(Date.now() / 1000), mid: Math.floor(new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate() - %d).getTime() / 1000), lbl: document.querySelector('#baseHeroRow [data-dl]').textContent, px: document.getElementById('pxChg').textContent, title: document.querySelector('#baseHeroRow .zxOwnDay .zxOwnHead span').textContent})" % (ndays - 1))
+            assert z["s"] == first and z["e"] == TODAY and z["start"] == z["mid"] and z["live"] and z["end"] <= z["now"] and z["end"] >= z["now"] - 60, "[chart calendar] preset %s: range ends today, start is local midnight of the first day, end is now: %s" % (pre, z)
+            span = z["end"] - z["start"]
+            bucket = {"minute": 900, "hour": 3600 if agg == 1 else 14400, "day": 86400}[tf_]
+            urls = [u for u in (await pg.evaluate("() => window.__STUB_GT_URLS__"))[n0:] if "/ohlcv/" in u]
+            lim = min(1000, -(-span // bucket))
+            assert urls and all(("/ohlcv/%s?aggregate=%d&limit=%d&" % (tf_, agg, lim)) in u and ("before_timestamp=%d" % z["end"]) in u for u in urls), "[chart calendar] preset %s asks GT for %s aggregate %d limit %d before_timestamp=end: %s" % (pre, tf_, agg, lim, urls)
+            want_lbl = (await short(TODAY)) if ndays == 1 else (await short(first)) + " – " + (await short(TODAY))
+            assert z["lbl"] == want_lbl and want_lbl in z["px"], "[chart calendar] preset %s: pill label and price caption name the range: %s" % (pre, z)
+            assert z["title"].startswith("Your swaps on Zaexa · ") and z["title"].endswith(await pg.evaluate("(k) => zxDayLong(k)", TODAY)), "[chart calendar] list title names the range: %s" % z["title"]
+        # دو کلیک: ترتیبِ برعکس جابه‌جا می‌شود؛ روزهای میانی و دایره‌ها
+        a_, b_ = await addd(TODAY, -3), await addd(TODAY, -6)
+        await cal_pick(pg, a_, b_, apply=False)       # اول a_ (دیرتر)، بعد b_ (زودتر) → جابه‌جا
+        st = await pg.evaluate(PRE_JS)
+        assert st["st"] == [b_] and st["en"] == [a_], "[chart calendar] clicking the later day first then an earlier one swaps them: %s" % st
+        vis = await pg.evaluate("""() => { const c = document.querySelector('#baseHeroRow .zxCal'), s = c.querySelector('.zxCalD.st:not(.oth) > span'), sc = getComputedStyle(s), mid = [...c.querySelectorAll('.zxCalD.zin:not(.oth)')];
+            return {sw: sc.width, sh: sc.height, sbg: sc.backgroundImage.slice(0, 15), sco: sc.color, sfw: sc.fontWeight, mid: mid.length, mbg: mid.length ? getComputedStyle(mid[0]).backgroundColor : null, half: getComputedStyle(c.querySelector('.zxCalD.st.rg:not(.oth)')).backgroundImage.slice(0, 15)}; }""")
+        assert vis["sw"] == "32px" and vis["sh"] == "32px" and vis["sbg"].startswith("linear-gradient") and vis["sco"] == "rgb(255, 255, 255)" and vis["sfw"] == "650" and vis["mid"] == 2 and vis["mbg"] not in (None, "rgba(0, 0, 0, 0)") and vis["half"].startswith("linear-gradient"), "[chart calendar] start/end are 32px gradient circles, the 2 days between get the tinted band: %s" % vis
+        ft = await pg.evaluate(PRE_JS)
+        assert ft["ft"] == (await short(b_)) + " – " + (await short(a_)) + " · 4 days", "[chart calendar] footer text: %s" % ft
+        # یک روز: «Dec 7 · 1 day»؛ آینده غیرفعال
+        await pg.click(CAL + ' [data-d="%s"]:not(.oth)' % a_)
+        one = (await pg.evaluate(PRE_JS))["ft"]
+        assert one == (await short(a_)) + " · 1 day", "[chart calendar] a single click shows 'Dec 7 · 1 day': %s" % one
+        fut = await pg.evaluate("""() => { const c = document.querySelector('#baseHeroRow .zxCal'); const f = [...c.querySelectorAll('.zxCalD')].filter(x => x.dataset.d > zxLocalKey(new Date())); return [f.length, f.every(x => x.disabled && x.classList.contains('dis'))]; }""")
+        assert fut[0] == 0 or fut[1], "[chart calendar] future days are disabled: %s" % fut
+        # سقفِ ۹۰ روز: کلیکِ دور → پایان بریده + یادداشت
+        first_ok = "2026-09-01"
+        await pg.keyboard.press("Escape")
+        await cal_pick(pg, first_ok, TODAY, apply=False)
+        cl = await pg.evaluate("() => ({note: document.querySelector('#baseHeroRow .zxCalNote') && document.querySelector('#baseHeroRow .zxCalNote').textContent, tx: document.querySelector('#baseHeroRow .zxCalTx').innerText.replace(/\\s+/g, ' ').trim(), en: [...document.querySelectorAll('#baseHeroRow .zxCal .zxCalD.en')].map(x => x.dataset.d)})")
+        end90 = await addd(first_ok, 89)
+        assert cl["note"] == "Up to 90 days" and "90 days" in cl["tx"] and end90 in cl["en"], "[chart calendar] a range longer than 90 days is clamped to 90 and says 'Up to 90 days': %s (end should be %s)" % (cl, end90)
+        # Clear: بازگشت به نمودارِ زنده
+        await pg.click(CAL + " [data-apply]")
+        await pg.wait_for_function("() => zxDay && document.querySelector('#plot svg')", timeout=20000)
+        await pg.click("#baseHeroRow .zxTools [data-day]")
+        await pg.click(CAL + " [data-clr]")
+        await pg.wait_for_function("() => !zxDay && document.querySelector('#plot svg') && document.getElementById('pxChg').textContent.includes('1D')", timeout=20000)
+        assert await pg.evaluate("() => [document.querySelector('#baseHeroRow .zxCal').hidden, document.querySelector('#baseHeroRow [data-dl]').textContent]") == [True, "Date"], "[chart calendar] Clear returns to the live chart"
+        await pg.context.close()
+        # باریک: ۳۹۰px، تقویم داخلِ کارت می‌ماند
+        env = FbEnv(b, origin, errs)
+        pg = await open_day(env, vw=390, vh=844)
+        await pg.click("#baseHeroRow .zxTools [data-day]")
+        await pg.click(CAL + ' [data-pre="7"]')
+        nar = await pg.evaluate("""() => { const c = document.querySelector('#baseHeroRow .zxCal'), r = c.getBoundingClientRect(), card = document.querySelector('#plot').closest('.card').getBoundingClientRect(); return {l: r.left - card.left, r: card.right - r.right, w: r.width, cw: card.width, sw: document.documentElement.scrollWidth, vw: innerWidth}; }""")
+        assert nar["l"] >= 0 and nar["r"] >= 0 and nar["w"] <= 296 and nar["sw"] <= nar["vw"], "[chart calendar] at 390px the popover stays inside the card: %s" % nar
+        if shots:
+            await pg.locator("#plot").locator("xpath=ancestor::section[contains(@class,'card')]").screenshot(path=os.path.join(shots, "cal_mobile.png"))
+        await pg.context.close()
+        # صفحهٔ عریض: عکس‌ها (روشن/تیره) با بازهٔ ۶ روزه
+        for scheme in ("light", "dark"):
+            env = FbEnv(b, origin, errs)
+            env.cmc = lambda u: (200, {"candles": []})
+            pg = await env.open(hash_="#swap", vw=1440, vh=900, board=False, scheme=scheme)
+            await pg.wait_for_selector("#plot svg", timeout=20000)
+            await pg.wait_for_timeout(600)
+            await pg.click("#baseHeroRow .zxTools [data-day]")
+            t_ = await pg.evaluate("() => zxLocalKey(new Date())")
+            s6 = await pg.evaluate("(k) => zxKeyAdd(k, -6)", t_)
+            e1 = await pg.evaluate("(k) => zxKeyAdd(k, -1)", t_)
+            await cal_pick(pg, s6, e1, apply=False)
+            await pg.wait_for_timeout(300)
+            if shots:
+                await pg.locator("#plot").locator("xpath=ancestor::section[contains(@class,'card')]").screenshot(path=os.path.join(shots, "cal_%s.png" % scheme))
+            await pg.context.close()
+        print("[chart calendar] our own calendar opens under the pill (296px, card colours, radius 18) with month navigation limited to Sep 2026..now, Today/7/30/90 presets that map to the right GT config (minute/15, hour/1, hour/4, day/1, limit, before_timestamp=end), two-click ranges that swap when reversed, 32px gradient end days and a tinted band, a 90-day clamp with its note, future/earlier days disabled, Escape/outside click close without applying, Clear returns to live, and at 390px it stays inside the card")
+
+        # ---- [own explorer] ----
+        from urllib.parse import urlparse as _urlparse, parse_qs as _parse_qs
+        BS_RESET = "() => { window.__STUB_BS_REQS__ = []; window.__STUB_DAYLOG_REQS__ = []; window.__STUB_BLOCK_REQS__ = []; }"
+        V5, V6 = "0x15e511bf2ea1a0f50f25e973d57dce0d01946b6d", "0x5f3fccff3339daa9ea7d2ebc3f77017d65467132"
+        env = FbEnv(b, origin, errs)
+        pg = await open_day(env)
+        await pg.evaluate("() => { window.__STUB_BS__ = {}; }")
+        await pg.evaluate(BS_RESET)
+        info = await pick(pg, 1, 12)
+        await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 12", timeout=25000)
+        await pg.wait_for_timeout(300)
+        reqs = await pg.evaluate("() => window.__STUB_BS_REQS__")
+        qs = [_parse_qs(_urlparse(u).query) for u in reqs]
+        blk = [q for q in qs if q["module"] == ["block"]]
+        lgs = [q for q in qs if q["module"] == ["logs"]]
+        me = await pg.evaluate("() => window.__DAY.me")
+        assert all(u.startswith("https://base.blockscout.com/api?") for u in reqs), "[own explorer] requests go straight to the Base Blockscout API: %s" % reqs
+        assert sorted((q["closest"][0], q["timestamp"][0]) for q in blk) == sorted([("after", str(info["start"])), ("before", str(info["start"] + 86400))]), "[own explorer] getblocknobytime: after for the start, before for the end: %s" % blk
+        assert len(lgs) == 2 and {q["address"][0] for q in lgs} == {V5, V6} and len({q["topic0"][0] for q in lgs}) == 2, "[own explorer] one getLogs per executor (v5 and v6, each with its own topic0): %s" % lgs
+        assert all(q["topic1"][0] == "0x" + "0" * 24 + me[2:] and q["topic0_1_opr"] == ["and"] and q["fromBlock"][0].isdigit() and q["toBlock"][0].isdigit() for q in lgs), "[own explorer] topic1 is the user padded to 32 bytes, lowercase, with topic0_1_opr=and: %s" % lgs
+        counts = await pg.evaluate("() => [(window.__STUB_DAYLOG_REQS__ || []).length, (window.__STUB_BLOCK_REQS__ || []).length]")
+        assert counts == [0, 0], "[own explorer] no eth_getLogs and no getBlock on the RPC when the explorer answers (timestamps come from the logs): %s" % counts
+        s = await pg.evaluate(DAY_ST)
+        times = await pg.evaluate("() => [...document.querySelectorAll('#baseHeroRow .zxOwnRow')].map(r => r.children[0].textContent)")
+        assert s["n"] == 12 and all(re.match(r"^\d\d:\d\d$", t) for t in times) and s["own"] == 8, "[own explorer] 12 swaps, exact times, 8 circles of the chart's token: %s %s" % (s, times)
+        leak = await pg.evaluate("() => { const me = window.__DAY.me.slice(2).toLowerCase(), hit = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if ((k + localStorage.getItem(k)).toLowerCase().includes(me)) hit.push(k); } return hit; }")
+        assert leak == [], "[own explorer] the wallet address is never stored: %s" % leak
+        # کشِ بازهٔ گذشته: همان بازه دوباره، بی‌درخواستِ تازه
+        await pg.click("#baseHeroRow [data-dayx]")
+        await pg.wait_for_function("() => !zxDay && document.querySelector('#plot svg')", timeout=20000)
+        await pg.wait_for_timeout(1500)           # نمودارِ زنده خودش بازهٔ زنده‌اش را می‌خواند؛ بعد از آن می‌شماریم
+        n_bs = len(await pg.evaluate("() => window.__STUB_BS_REQS__"))
+        await cal_pick(pg, info["key"])
+        await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 12", timeout=25000)
+        assert len(await pg.evaluate("() => window.__STUB_BS_REQS__")) == n_bs, "[own explorer] a past range is cached for the session: no new explorer request"
+        # شکستِ اکسپلورر، بازه ≤۷ روز: پشتیبانِ زنجیره
+        for variant, off in (({"fail": True}, 2), ({"notJson": True}, 3), ({"status0": "Max rate limit reached"}, 4), ({"blockFail": True}, 5)):
+            await pg.evaluate("(v) => { window.__STUB_BS__ = v; window.__STUB_DAYLOG_REQS__ = []; }", variant)
+            await pick(pg, off, 6)
+            await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 6", timeout=40000)
+            nrpc = await pg.evaluate("() => window.__STUB_DAYLOG_REQS__.length")
+            assert nrpc > 0, "[own explorer] explorer failing (%s) on a one-day range falls back to the chain: %s" % (variant, nrpc)
+        # شکستِ اکسپلورر، بازه >۷ روز: «نمی‌دانم»، بی‌پشتیبان
+        today = await pg.evaluate("() => zxLocalKey(new Date())")
+        a10 = await pg.evaluate("(k) => zxKeyAdd(k, -10)", today)
+        b1 = await pg.evaluate("(k) => zxKeyAdd(k, -1)", today)
+        await pg.evaluate("() => { window.__STUB_BS__ = {status0: 'Max rate limit reached'}; window.__STUB_DAYLOG_REQS__ = []; }")
+        await pg.evaluate(DAY_SETUP, [1, 6, "wallet"])
+        await cal_pick(pg, a10, b1)
+        await pg.wait_for_function("() => /Unknown, not zero/.test(document.querySelector('#baseHeroRow .zxOwnDay').innerText)", timeout=40000)
+        t = (await pg.evaluate(DAY_ST))["text"]
+        assert "No Zaexa swaps" not in t and await pg.evaluate("() => window.__STUB_DAYLOG_REQS__.length") == 0, "[own explorer] explorer failing on a 10-day range is Unknown (no chain fallback beyond 7 days), never none: %s" % t
+        # همان بازه با اکسپلورر سالم: ۶ سواپ؛ عنوانِ بازه
+        await pg.evaluate("() => { window.__STUB_BS__ = {}; }")
+        await cal_pick(pg, a10, b1)
+        await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 6", timeout=40000)
+        head = await pg.evaluate("() => document.querySelector('#baseHeroRow .zxOwnHead span').textContent")
+        assert head.startswith("Your swaps on Zaexa · ") and " – " in head, "[own explorer] the list title names the range: %s" % head
+        # خالیِ کامل از اکسپلورر: «No records found» = جوابِ کامل
+        await pick(pg, 6, 0)
+        await pg.wait_for_function("() => /No Zaexa swaps/.test(document.querySelector('#baseHeroRow .zxOwnDay').innerText)", timeout=25000)
+        t = (await pg.evaluate(DAY_ST))["text"]
+        assert "incomplete" not in t and "Unknown" not in t, "[own explorer] 'No records found' is a complete empty answer: %s" % t
+        # ۱۰۰۰ نتیجه: ناقص
+        await pg.evaluate("() => { window.__STUB_BS__ = {pad: 1000}; }")
+        await pick(pg, 7, 3)
+        await pg.wait_for_function("() => /Only part of this day/.test(document.querySelector('#baseHeroRow .zxOwnDay').innerText)", timeout=40000)
+        await pg.context.close()
+        print("[own explorer] own swaps come from the Blockscout API straight from the browser (getblocknobytime after/before, one getLogs per executor with topic1 = padded user and topic0_1_opr=and), with times from the logs and no RPC log/block calls; past ranges are cached for the session; a failing explorer falls back to the chain for ranges up to 7 days and is Unknown beyond; 'No records found' is a complete empty answer; 1000 results are marked partial; the wallet address is never stored")
+
+        # ---- [own live markers] ----
+        env = FbEnv(b, origin, errs)
+        pg = await open_day(env)
+        LIVE_JS = """() => { const me = '0xabcdef0123456789abcdef0123456789abcdef01', Z = '0x' + '0'.repeat(40), a = t => t.native ? Z : t.address.toLowerCase();
+            const out = a(tokenOut), inn = a(tokenIn), D = chartData; window.__STUB_HEAD_TS__ = D[D.length - 1].t + 600;
+            window.__STUB_DAY__ = {user: me, swaps: [8, 30, 55].map((k, i) => ({ts: D[k].t + 120, ver: 6, aIn: '1500000000000000000', aOut: '2500000', hash: '0x' + (0xb00 + i).toString(16).padStart(64, '0'), tIn: i === 1 ? out : inn, tOut: i === 1 ? inn : out}))};
+            window.__STUB_BS__ = {}; window.__STUB_BS_REQS__ = []; window.__STUB_DAYLOG_REQS__ = []; window.__STUB_BLOCK_REQS__ = []; window.__DAY = {me};
+            account = me; paintWallet(); }"""
+        OWNC = "() => document.querySelectorAll('#plot svg circle.zxMkOwn').length"
+        OWNB = "() => { const b = document.querySelector('#baseHeroRow .zxTools [data-own]'); return [b.disabled, b.title, b.classList.contains('on'), b.getAttribute('aria-pressed')]; }"
+        assert await pg.evaluate(OWNC) == 0, "[own live markers] no own marker before a wallet is connected"
+        await pg.evaluate(LIVE_JS)
+        await pg.wait_for_function("() => document.querySelectorAll('#plot svg circle.zxMkOwn').length === 3", timeout=25000)
+        reqs = [_parse_qs(_urlparse(u).query) for u in await pg.evaluate("() => window.__STUB_BS_REQS__")]
+        lg = [q for q in reqs if q["module"] == ["logs"]]
+        assert lg and all(q["toBlock"] == ["latest"] for q in lg) and await pg.evaluate("() => [window.__STUB_DAYLOG_REQS__.length, window.__STUB_BLOCK_REQS__.length]") == [0, 0], "[own live markers] a live chart asks the explorer up to 'latest' and not the RPC: %s" % lg
+        assert await pg.evaluate(OWNB) == [False, "", True, "true"], "[own live markers] My swaps is enabled and pressed with a wallet: %s" % await pg.evaluate(OWNB)
+        assert not [u for u in await pg.evaluate("() => window.__STUB_GT_URLS__") if "/trades" in u], "[own live markers] own markers never need GT /trades"
+        n_bs = len(await pg.evaluate("() => window.__STUB_BS_REQS__"))
+        await pg.click("#baseHeroRow .zxTools [data-own]")
+        await pg.wait_for_timeout(300)
+        assert await pg.evaluate(OWNC) == 0 and (await pg.evaluate(OWNB))[2:] == [False, "false"] and await pg.evaluate("() => localStorage.getItem('zx.chartMarks')") == "off", "[own live markers] My swaps off hides the circles and stores off"
+        await pg.click("#baseHeroRow .zxTools [data-own]")
+        await pg.wait_for_function("() => document.querySelectorAll('#plot svg circle.zxMkOwn').length === 3", timeout=10000)
+        assert len(await pg.evaluate("() => window.__STUB_BS_REQS__")) == n_bs, "[own live markers] a live range is cached for 60s: turning My swaps on again asks nothing"
+        await pg.evaluate("() => { account = null; paintWallet(); }")
+        await pg.wait_for_timeout(500)
+        assert await pg.evaluate(OWNC) == 0 and (await pg.evaluate(OWNB))[:2] == [True, "Connect a wallet to see your swaps"], "[own live markers] disconnecting removes the circles and disables the pill: %s" % await pg.evaluate(OWNB)
+        await pg.context.close()
+        print("[own live markers] on a live (1D) chart, a connected wallet's own swaps from the explorer (up to 'latest', no RPC) draw as circles; My swaps off hides them and persists; a live range is cached for 60s; disconnecting removes them and disables the pill")
 
         # ---- [own day list] ----
         env = FbEnv(b, origin, errs)
@@ -27136,12 +27478,12 @@ async def check_chart_day(p, errors):
         assert any("ZZZ" in r[2] for r in head["rows"]) and all("→" in r[2] and "View tx" in r[3] for r in head["rows"]), "[own day list] amounts with symbols (an unknown token read through multicall): %s" % head["rows"][:3]
         assert s12["own"] == 8, "[own day list] the 8 buys/sells of the chart's token are drawn as own circles on the dated chart: %s" % s12
         # نشانگر خاموش
-        await pg.click("#baseHeroRow .zxTools [data-mk]")
+        await pg.click("#baseHeroRow .zxTools [data-own]")
         await pg.wait_for_timeout(300)
-        assert (await pg.evaluate(DAY_ST))["own"] == 0, "[own day list] Markers off hides the day's circles"
-        await pg.click("#baseHeroRow .zxTools [data-mk]")
+        assert (await pg.evaluate(DAY_ST))["own"] == 0, "[own day list] My swaps off hides the day's circles"
+        await pg.click("#baseHeroRow .zxTools [data-own]")
         await pg.wait_for_timeout(300)
-        assert (await pg.evaluate(DAY_ST))["own"] == 8, "[own day list] Markers on brings them back"
+        assert (await pg.evaluate(DAY_ST))["own"] == 8, "[own day list] My swaps on brings them back"
         if shots:
             await pg.locator("#plot").locator("xpath=ancestor::section[contains(@class,'card')]").screenshot(path=os.path.join(shots, "day_desktop.png"))
         # قطع/اتصالِ دوباره
@@ -27194,9 +27536,9 @@ async def check_chart_day(p, errors):
         # Solana: بی‌Date و بی‌فهرست
         await pg.evaluate("""() => { setChain('solana'); const t0 = Math.floor(Date.now() / 1000) - 3600; const d = Array.from({length: 12}, (_, i) => ({t: t0 + i * 300, c: 100 + i}));
             drawChart(d, {plotEl: $('solPlot'), msgEl: $('solChartMsg'), tipEl: $('solTip'), unitSymbol: null, tf: '1D'}); }""")
-        sol = await pg.evaluate("""() => { const c = document.getElementById('solPlot').closest('.card'); return {mk: !!c.querySelector('.zxTools [data-mk]'), day: !!c.querySelector('[data-day]'), inp: !!c.querySelector('.zxDayIn'), list: !!c.querySelector('.zxOwnDay'),
+        sol = await pg.evaluate("""() => { const c = document.getElementById('solPlot').closest('.card'); return {mk: !!c.querySelector('.zxTools [data-lg]'), own: !!c.querySelector('[data-own]'), day: !!c.querySelector('[data-day]'), inp: !!c.querySelector('.zxCal'), list: !!c.querySelector('.zxOwnDay'),
             baseVisible: !!(document.querySelector('#baseHeroRow .zxOwnDay') && document.querySelector('#baseHeroRow .zxOwnDay').offsetParent)}; }""")
-        assert sol == {"mk": True, "day": False, "inp": False, "list": False, "baseVisible": False}, "[own day list] Solana: Markers yes, no Date button and no list: %s" % sol
+        assert sol == {"mk": True, "own": False, "day": False, "inp": False, "list": False, "baseVisible": False}, "[own day list] Solana: Large trades yes, no My swaps, no Date button, no calendar and no list: %s" % sol
         await pg.context.close()
         print("[own day list] the day's swaps list (newest first, Buy/Sell/Swap, View tx) scrolls inside a 196px box so the card never grows (same height with 12 and 7 swaps); the RPC failing says \"Unknown, not zero\" and never \"No Zaexa swaps\"; a chunk that keeps failing makes it partial with the note; a refused range is halved; no wallet, wallet change and Solana behave")
 
@@ -27210,16 +27552,96 @@ async def check_chart_day(p, errors):
         lay = await pg.evaluate("""() => { const q = s => document.querySelector(s).getBoundingClientRect(), px = q('#baseHeroRow #pxNow'), tl = q('#baseHeroRow .zxTools'), tf = q('#tfs');
             return {pxB: px.bottom, tlT: tl.top, tlB: tl.bottom, tlR: tl.right, tfT: tf.top, tfL: tf.left, tfB: tf.bottom, tlL: tl.left, vw: innerWidth, sw: document.documentElement.scrollWidth}; }""")
         assert m12["mh"] == "196px" and m12["sh"] > 196 and lay["tlT"] >= lay["pxB"] - 1 and lay["sw"] <= lay["vw"], "[own day list] at 390 the list scrolls inside 196px and the pills do not overlap the price: %s %s" % (m12, lay)
-        assert lay["tlR"] <= lay["tfL"] + 1 or lay["tlB"] <= lay["tfT"] + 1 or lay["tfB"] <= lay["tlT"] + 1, "[own day list] at 390 the Markers/Date pill must not overlap the timeframe buttons: %s" % lay
+        assert lay["tlR"] <= lay["tfL"] + 1 or lay["tlB"] <= lay["tfT"] + 1 or lay["tfB"] <= lay["tlT"] + 1, "[own day list] at 390 the My swaps/Large trades/Date pill must not overlap the timeframe buttons: %s" % lay
         if shots:
             await pg.locator("#plot").locator("xpath=ancestor::section[contains(@class,'card')]").screenshot(path=os.path.join(shots, "day_mobile.png"))
         await pg.context.close()
-        print("[own day list] at 390px the same 196px box scrolls inside the card and the Markers/Date pill clears the price and the timeframe buttons")
+        print("[own day list] at 390px the same 196px box scrolls inside the card and the My swaps/Large trades/Date pill clears the price and the timeframe buttons")
     finally:
         GT_ROUTE_DEFAULT["on"] = old_route
         await b.close()
         srv.shutdown()
     assert not errs, "[chart day] console errors: %s" % errs
+
+
+async def check_gt_cooldown(p, errors):
+    """دور ۲ — GT_COOLDOWN = 20s؛ پایانِ پس‌کشیدن: نمودارِ «در دسترس نیست» و تختهٔ Flow هر کدام یک‌بار خودشان دوباره می‌خوانند."""
+    import time as _t
+    old_route = GT_ROUTE_DEFAULT["on"]
+    GT_ROUTE_DEFAULT["on"] = False
+    b = await p.chromium.launch()
+    errs = []
+    try:
+        # ---- [gt cooldown retry chart] ----
+        srv, origin = ch_serve()
+        try:
+            env = FbEnv(b, origin, errs)
+            inner = ch_gt(rows=ch_rows())
+            seen = {"n": 0, "t": _t.time()}
+
+            def gt(path):
+                # فقط پنجرهٔ اول ۶ ثانیه ۴۲۹ می‌دهد (مستقیم و پراکسی هر دو)؛ بعد از پایانِ پس‌کشیدن سالم است
+                seen["n"] += 1
+                return (429, {}) if _t.time() - seen["t"] < 6 else inner(path)
+            env.gt = gt
+            pg = await env.open(hash_="#swap", vw=1440, vh=900, board=False)
+            t0 = _t.time()
+            await pg.wait_for_function(CH_MSG_WAIT, timeout=30000)
+            st = await pg.evaluate(CH_COUNT)
+            n_msg = seen["n"]
+            assert st["msg"] == CH_ERR and st["paths"] == 0, "[gt cooldown retry chart] the first 429 ends in the usual message: %s" % st
+            await pg.wait_for_timeout(1500)
+            assert seen["n"] == n_msg and n_msg <= 8, "[gt cooldown retry chart] during the back-off not one more GT request goes out: %s %s" % (n_msg, seen["n"])
+            assert await pg.evaluate("() => GT_COOLDOWN") == 20000, "[gt cooldown retry chart] the cooldown is 20 seconds"
+            await pg.wait_for_function("() => document.querySelectorAll('#plot svg path').length >= 2", timeout=45000)
+            dt = _t.time() - t0
+            st = await pg.evaluate(CH_COUNT)
+            assert 15 <= dt <= 40 and seen["n"] > n_msg and st["msg"] == "", "[gt cooldown retry chart] when the cooldown ends the chart reloads itself once and draws (after %.1fs): %s" % (dt, st)
+            await pg.context.close()
+        finally:
+            srv.shutdown()
+        print("[gt cooldown retry chart] a swap chart that showed 'unavailable' because GeckoTerminal answered 429 sends no request during the 20s back-off and reloads itself once when it ends")
+
+        # ---- [flow busy retry] ----
+        GT_ROUTE_DEFAULT["on"] = True          # تابلو: پراکسی-اول (همان قراردادِ بقیهٔ کاوشگرهای Flow)
+        srv, origin = fb_serve()
+        try:
+            env = FbEnv(b, origin, errs)
+            prow, toks, pls, mk, pools = fb_fixture()
+            env.pairs["body"] = {"store": True, "rows": prow}
+            inner = fb_gt_for(toks, pls)
+            seen = {"n": 0, "t": _t.time()}
+
+            def gt2(path):
+                seen["n"] += 1
+                return (429, {}) if _t.time() - seen["t"] < 6 else inner(path)
+            env.gt = gt2
+            # پراکسی ۴۲۹ می‌دهد و مسیرِ مستقیمِ درون‌صفحه (استاب) هم «قطع» است؛ بعد از دیدنِ خطِ busy قطعی برداشته می‌شود
+            pg = await env.open(init=["window.__STUB_GT_DOWN__ = true;"])
+            await fb_wait_rows(pg, 4, timeout=30000)
+            await pg.wait_for_selector("#flowBody .fbBusy", timeout=15000)
+            await pg.evaluate("() => { window.__STUB_GT_DOWN__ = false; }")
+            busy = await pg.evaluate("""() => { const e = document.querySelector('#flowBody .fbBusy'), t = document.querySelector('#flowBody table'); return {t: e.textContent, above: !!(e.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING), cls: e.className}; }""")
+            rows = await pg.evaluate(FB_TBL_JS)
+            assert busy["t"] == "Market data is busy — retrying in 20s" and busy["above"], "[flow busy retry] one busy line above the table: %s" % busy
+            assert all(r["net"] == "—" and r["bs"] == "— / —" for r in rows), "[flow busy retry] the cells stay dashes while backing off: %s" % rows
+            n_busy = len(await pg.evaluate("() => window.__STUB_GT_URLS__"))
+            t_busy = _t.time()
+            await pg.wait_for_function("() => !document.querySelector('#flowBody .fbBusy')", timeout=45000)
+            dt = _t.time() - t_busy
+            await pg.wait_for_timeout(800)
+            urls = (await pg.evaluate("() => window.__STUB_GT_URLS__"))[n_busy:]
+            txt = await pg.inner_text("#flowBody")
+            # تازه‌سازیِ خودکارِ تابلو هر ۶۰ ثانیه است؛ بازخوانی در ~۲۰ ثانیه فقط از پایانِ پس‌کشیدن می‌آید
+            assert 12 <= dt <= 32 and [u for u in urls if "/tokens/multi/" in u or "/pools/multi/" in u] and "Market data is busy" not in txt, "[flow busy retry] when the cooldown ends (%.1fs) the board asks for its data again and the busy line goes: %s" % (dt, urls)
+            await pg.context.close()
+        finally:
+            srv.shutdown()
+        print("[flow busy retry] while GeckoTerminal is backing off the Flow board shows one 'Market data is busy — retrying in 20s' line above the table (cells stay dashes), and re-requests its data once when the cooldown ends")
+    finally:
+        GT_ROUTE_DEFAULT["on"] = old_route
+        await b.close()
+    assert not errs, "[gt cooldown] console errors: %s" % errs
 
 
 def rh_gt_swap():

@@ -836,7 +836,37 @@ main:has(>#view-flow.on.fbOn){max-width:1360px}
 .zxTools button.on{background:var(--card);color:var(--tx);font-weight:620;box-shadow:var(--shs)}
 .zxTools svg{flex:none}
 .zxTools [data-dayx]{font-size:11px;line-height:1;padding:2px 3px;margin-right:-4px;color:var(--tx3);cursor:pointer}
-.zxTools .zxDayIn{position:absolute;left:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0}
+.zxTools button:disabled{opacity:.5;cursor:default}
+.zxTools{flex-wrap:wrap;max-width:100%}
+@media(max-width:480px){.zxTools button{padding:6px 9px;gap:5px;font-size:12px}}
+/* دور ۲ — تقویمِ خودمان زیرِ دکمهٔ Date (فقط متغیرهای تمِ موجود: روشن/تیره خودکار) */
+.zxCal{position:absolute;left:0;top:calc(100% + 8px);z-index:30;width:296px;max-width:calc(100vw - 32px);box-sizing:border-box;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--sh);padding:14px;color:var(--tx)}
+.zxCal[hidden]{display:none}
+:where(.zxCal button){font:inherit;cursor:pointer}
+.zxCalHd{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.zxCalHd b{font-size:13.5px;font-weight:650}
+.zxCalHd button{width:30px;height:30px;border-radius:50%;background:var(--card2);color:var(--tx2);font-size:16px;line-height:1;display:grid;place-items:center;padding:0}
+.zxCalHd button:disabled{opacity:.4;cursor:default}
+.zxCalPre{display:flex;background:var(--card2);padding:3px;border-radius:999px;margin-bottom:10px;gap:2px}
+.zxCalPre button{flex:1;padding:5px 4px;border-radius:999px;font-size:12px;color:var(--tx2);white-space:nowrap}
+.zxCalPre button:hover{background:var(--card);color:var(--tx)}
+.zxCalGrid{display:grid;grid-template-columns:repeat(7,1fr)}
+.zxCalW{font-size:11px;color:var(--tx3);text-align:center;padding:4px 0}
+.zxCal .zxCalD{height:34px;padding:0;gap:0;background:none;border:0;border-radius:0;color:var(--tx);font-size:12.5px;position:relative;display:grid;place-items:center;transition:none}
+.zxCalD>span{position:relative;z-index:1;width:32px;height:32px;border-radius:50%;display:grid;place-items:center}
+.zxCalD.oth{color:var(--tx3);opacity:.45}
+.zxCalD.dis{color:var(--tx3);opacity:.45;cursor:default}
+.zxCalD.tod>span{font-weight:700;color:var(--acc)}
+.zxCalD.zin{background:color-mix(in srgb,var(--acc) 12%,transparent)}
+.zxCalD.st>span,.zxCalD.en>span{background:var(--grad);color:#fff;font-weight:650}
+.zxCalD.st.rg{background:linear-gradient(90deg,transparent 50%,color-mix(in srgb,var(--acc) 12%,transparent) 50%)}
+.zxCalD.en.rg{background:linear-gradient(90deg,color-mix(in srgb,var(--acc) 12%,transparent) 50%,transparent 50%)}
+.zxCalFt{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+.zxCalTx{flex:1;font-size:12px;color:var(--tx3);min-width:0}
+.zxCalNote{margin-top:2px}
+.zxCalFt button{padding:7px 14px;border-radius:999px;font-size:12.5px;font-weight:620;background:var(--card2);color:var(--tx2)}
+.zxCalFt button[data-apply]{background:var(--grad);color:#fff}
+.tipbox .tipMarks{max-height:132px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 /* ۹ دسامبر — فهرستِ سواپ‌های خودِ کاربر در روزِ انتخابی؛ ارتفاعِ کارت با تعدادِ سواپ‌ها بزرگ نمی‌شود (فقط خودِ ردیف‌ها اسکرول می‌خورند) */
 .zxOwnDay{margin:4px 22px 18px;border-top:1px solid var(--line);padding-top:12px}
 .zxOwnDay[hidden]{display:none}
@@ -5553,8 +5583,15 @@ function gtcPut(url,entry){
 
    خطای این حالت پرچم `gtBackoff` می‌گیرد تا فراخوان‌ها بدانند «سرویس در
    دسترس نیست»، نه «این آدرس خاص مشکل دارد». */
-const GT_FAIL_LIMIT=3,GT_COOLDOWN=60000;
-let gtFails=0,gtCoolUntil=0;
+const GT_FAIL_LIMIT=3,GT_COOLDOWN=20000;
+let gtFails=0,gtCoolUntil=0,gtCoolTimer=null,gtChartWait=false,gtAutoRun=false;
+/* دور ۲ — پایانِ پس‌کشیدنِ GT: (الف) نمودارِ سواپی که به‌خاطر همین پس‌کشیدن «در دسترس نیست» نشان می‌داد، یک‌بار خودش دوباره بار می‌شود؛
+   (ب) تختهٔ Flow داده‌اش را یک‌بار دوباره می‌خواهد. هیچ حلقه‌ای: هر دو فقط یک‌بار به‌ازای هر پایانِ پس‌کشیدن. */
+function gtCoolDone(){
+  gtCoolTimer=null;
+  try{if(gtChartWait){gtChartWait=false;gtAutoRun=true;loadChart();}}catch{}
+  try{if(fbOn&&fbData&&!fbData.gtOk)fbRender(true);}catch{}
+}
 function gtBackoffError(msg){
   const e=new Error(msg);e.gtBackoff=true;return e;
 }
@@ -5659,6 +5696,7 @@ function gtJson(url,opts){
         /exhausted retries/i.test(String((e&&e.message)||""));
       if(transport||++gtFails>=GT_FAIL_LIMIT){
         gtFails=0;gtCoolUntil=Date.now()+GT_COOLDOWN;
+        clearTimeout(gtCoolTimer);gtCoolTimer=setTimeout(gtCoolDone,GT_COOLDOWN+100);
         throw gtBackoffError("gt: backing off after repeated failures");
       }
       throw e;
@@ -5822,11 +5860,11 @@ function chartMsg(t,opts){
 
 let chartTries=0,chartRetry=null,chartKey="";
 async function loadChart(){
-  const seq=++chartSeq;
+  const seq=++chartSeq,auto=gtAutoRun;gtAutoRun=false;gtChartWait=false;
   if(!tokenIn||!tokenOut)return;
   // شمارنده‌ی تلاش به همین جفت و همین بازه تعلق دارد، نه به کل جلسه
   const dated=!!zxDay&&zxDayOkNow();   // ۹ دسامبر — روزِ انتخابی: پیکربندیِ 1D با before_timestamp (TFS دست‌نخورده)
-  const key=`${tokenIn.symbol}>${tokenOut.symbol}>${timeframe}${dated?">"+zxDay.key:""}`;
+  const key=`${tokenIn.symbol}>${tokenOut.symbol}>${timeframe}${dated?">"+zxDay.s+"|"+zxDay.e:""}`;
   if(key!==chartKey){chartKey=key;chartTries=0;clearTimeout(chartRetry);}
   panel("pairName").textContent=`${tokenOut.symbol} / ${tokenIn.symbol}`;
   // آمار به توکن خروجی گره خورده و هر جا جفت عوض شود loadChart صدا زده
@@ -5835,23 +5873,24 @@ async function loadChart(){
   chartMsg("Loading price history…");
   panel("pxNow").textContent="—";panel("pxChg").textContent="";
   try{
-    const data=await pairSeries(tokenIn,tokenOut,dated?Object.assign({},TFS["1D"],{before:zxDay.end}):TFS[timeframe]);
+    const rcfg=dated?zxRangeCfg(zxDay):null;
+    const data=await pairSeries(tokenIn,tokenOut,dated?rcfg:TFS[timeframe]);
     if(seq!==chartSeq)return;
-    if(!data||data.length<2){chartMsg(dated?"Price history for this day is unavailable.":"Not enough price history for this pair yet.");return;}
+    if(!data||data.length<2){chartMsg(dated?"Price history for this range is unavailable.":"Not enough price history for this pair yet.");return;}
     chartData=data;
     panel("chartMsg").style.display="none";
-    if(dated){data.dated=true;data.trades=ownDayTrades();drawChart(data,{tf:"1D"});ownDayRender();}
-    else{drawChart(data);chartMarks(data,panel("plot"));}
+    if(dated){data.dated=true;data.own=ownMarks();drawChart(data,{tf:rcfg.key,fmt:rcfg.fmt});ownRender();}
+    else{drawChart(data);chartMarks(data,panel("plot"));ownEnsure(data);}
     const first=data[0].c,last=data[data.length-1].c;
     panel("pxNow").textContent=fmtPx(last)+" "+tokenIn.symbol;
     const ch=((last-first)/first)*100;
     const el=panel("pxChg");
     el.className="chg mono "+(ch>=0?"up":"down");
-    el.textContent=(ch>=0?"▲ ":"▼ ")+Math.abs(ch).toFixed(2)+"%  ·  "+(dated?zxDayShort(zxDay.key):timeframe);
+    el.textContent=(ch>=0?"▲ ":"▼ ")+Math.abs(ch).toFixed(2)+"%  ·  "+(dated?zxRangeShort(zxDay.s,zxDay.e):timeframe);
     chartTries=0;
   }catch(e){
     if(seq!==chartSeq)return;
-    if(dated){chartMsg("Price history for this day is unavailable.");return;}   // CMC تاریخ ندارد؛ تلاشِ دوباره‌ی خودکار هم نه
+    if(dated){chartMsg("Price history for this range is unavailable.");return;}   // CMC تاریخ ندارد؛ تلاشِ دوباره‌ی خودکار هم نه
     /* جابه‌جاکردن توکن ورودی و خروجی نمودار را «درست» نمی‌کرد؛ فقط باعث
        یک تلاش دوباره می‌شد و آن تلاش معمولاً جواب می‌داد. یعنی شکست گذرا
        بود و ما کاربر را وادار می‌کردیم دستی دوباره تلاش کند. حالا خودمان
@@ -5860,10 +5899,11 @@ async function loadChart(){
       chartTries++;
       chartMsg("Loading price history…");
       clearTimeout(chartRetry);
-      chartRetry=setTimeout(()=>{if(seq===chartSeq)loadChart();},1400*chartTries);
+      chartRetry=setTimeout(()=>{if(seq===chartSeq){gtAutoRun=auto;loadChart();}},1400*chartTries);
       return;
     }
     chartMsg("Price history is unavailable right now. Quotes and routing below are live and unaffected.");
+    if(rateLimited(e)&&!auto)gtChartWait=true;   // دور ۲ — با پایانِ پس‌کشیدنِ GT یک‌بار خودکار دوباره بار می‌شود
   }
 }
 function fmtPx(n){
@@ -5879,6 +5919,9 @@ function chartModeSet(m){try{localStorage.setItem("zx.chartMode",m);}catch{}}
 /* ۹ دسامبر — نشانگرها روشن/خاموش: zx.chartMarks؛ «off» = خاموش، هر چیزِ دیگر یا نبودن = روشن. هر دسترسی در try */
 function chartMarksPref(){try{return localStorage.getItem("zx.chartMarks")!=="off";}catch{return true;}}
 function chartMarksSet(on){try{localStorage.setItem("zx.chartMarks",on?"on":"off");}catch{}}
+/* دور ۲ — «Large trades»: zx.chartLarge؛ پیش‌فرض خاموش ("on" = روشن). هر دسترسی در try */
+function chartLargePref(){try{return localStorage.getItem("zx.chartLarge")==="on";}catch{return false;}}
+function chartLargeSet(on){try{localStorage.setItem("zx.chartLarge",on?"on":"off");}catch{}}
 const hasOhlc=data=>data.some(p=>isFinite(p.o)&&isFinite(p.h)&&isFinite(p.l));
 function chartModeUi(host,has,mode){
   const card=host.closest(".card"),top=card&&card.querySelector(".chartTop");
@@ -5962,7 +6005,7 @@ function drawChart(data,opts){
     tx.setAttribute("y",H-5);tx.setAttribute("font-size","11");
     tx.setAttribute("fill","var(--tx3)");
     tx.setAttribute("text-anchor",k===0?"start":k===2?"end":"middle");
-    tx.textContent=new Date(data[i].t*1000).toLocaleString("en-US",TFS[tf].fmt);
+    tx.textContent=new Date(data[i].t*1000).toLocaleString("en-US",o.fmt||TFS[tf].fmt);
     svg.appendChild(tx);
   });
 
@@ -5999,48 +6042,65 @@ function drawChart(data,opts){
     svg.appendChild(line);
   }
 
-  /* نشانگرها (فقط ۱H و ۱D): معاملهٔ بزرگ = مثلث، معاملهٔ خودِ کیف = دایرهٔ توخالی، «Pool created» = خطِ چین.
-     قیمت و درصدِ سرصفحه را هرگز عوض نمی‌کنند. حداکثر ۴۰ نشانگر؛ بیشتر شد، بزرگ‌ترین‌ها می‌مانند. */
-  const slotMarks=[];
-  if(marksOn&&(tf==="1H"||tf==="1D")&&data.length>1){
-    const t0=data[0].t,tN=data[data.length-1].t,dt=(tN-t0)/(data.length-1);
-    const slotOf=ts=>{if(!(ts>=t0&&ts<tN+dt))return -1;let i=0;while(i+1<data.length&&data[i+1].t<=ts)i++;return i;};
-    /* ۹ دسامبر — حالتِ خط: رأسِ i-ام زمانِ بسته‌شدنِ سطل (t+dt) را نشان می‌دهد؛ نشانگر روی خودِ خط، به نسبتِ زمان بین دو رأسِ همسایه
-       (نه روی رأسِ سطل). در حالتِ شمع همان هندسه‌ی قبلی می‌ماند. */
-    const lineAt=ts=>{
-      const n=data.length,vt=i=>data[i].t+dt;
-      const c=Math.min(Math.max(ts,vt(0)),vt(n-1));
-      let i=0;while(i<n-2&&vt(i+1)<=c)i++;
-      const f=Math.min(1,Math.max(0,(c-vt(i))/((vt(i+1)-vt(i))||1)));
-      return{x:X(i)+(X(i+1)-X(i))*f,y:Y(data[i].c+(data[i+1].c-data[i].c)*f)};
-    };
-    const m=data.meta;
-    if(data.trades&&data.trades.length){
-      let me="";
-      try{me=data.dated?((typeof ownDayS!=="undefined"&&ownDayS&&ownDayS.acct)||""):m&&m.lower?(typeof account==="string"?account.toLowerCase():""):(solAccount&&solAccount.address||"");}catch{}
-      const cand=[];
-      for(const t of data.trades){
-        const i=slotOf(t.ts);if(i<0)continue;
-        if(t.usd>=LG_MIN)cand.push({i,ts:t.ts,kind:"lg",buy:t.buy,usd:t.usd});
-        if(me&&t.who&&t.who===me)cand.push({i,ts:t.ts,kind:"own",buy:t.buy,usd:t.usd});
+  /* نشانگرها: «My swaps» = دایرهٔ توخالی (data.own از اکسپلورر/زنجیره؛ فقط نمودارِ نمای سواپ)، «Large trades» = مثلث (معامله‌های ≥ LG_MIN از GT)
+     و «Pool created» = خطِ چین (به Large trades بسته است). قیمت و درصدِ سرصفحه را هرگز عوض نمی‌کنند.
+     هندسه (هر دو حالتِ خط و شمع یکی است): معامله می‌رود در slotِ i با data[i].t <= ts < data[i].t+dt (آخرین slot تا «حالا» باز است)،
+     x = X(i). شمع: خرید زیرِ کفِ slot و فروش بالای سقفِ slot (۹px)؛ خط: همان قاعده با close به‌جای سقف/کف. در هر slot از هر نوع حداکثر یک نشانگر
+     (تعداد در tooltip). */
+  const slotMarks=[],ownOn=marksOn&&Array.isArray(data.own)&&data.own.length>0,lgOn=chartLargePref()&&!data.dated;
+  if(data.length>1&&(ownOn||lgOn)){
+    const slotOf=ts=>{if(!(ts>=data[0].t))return -1;let i=0;while(i+1<data.length&&data[i+1].t<=ts)i++;return i;};
+    const bins=new Map(),bin=i=>{let b=bins.get(i);if(!b){b={lgBuy:[],lgSell:[],ownBuy:[],ownSell:[]};bins.set(i,b);}return b;};
+    if(lgOn&&data.trades){
+      const lg=data.trades.filter(t=>t.usd>=LG_MIN&&(t.buy||t.sell));
+      lg.sort((a,b)=>b.usd-a.usd);
+      for(const t of lg.slice(0,200)){const i=slotOf(t.ts);if(i>=0)bin(i)[t.buy?"lgBuy":"lgSell"].push(t);}
+    }
+    if(ownOn){
+      for(const t of data.own){const i=slotOf(t.ts);if(i>=0&&(t.buy||t.sell))bin(i)[t.buy?"ownBuy":"ownSell"].push(t);}
+    }
+    const hmOf=ts=>new Date(ts*1000).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",hour12:false});
+    const tri=(x,y,buy,cls)=>mk("polygon",{class:"zxMk zxMkLg",points:buy?`${x},${y-4} ${x-4},${y+3} ${x+4},${y+3}`:`${x},${y+4} ${x-4},${y-3} ${x+4},${y-3}`,fill:buy?"var(--pos)":"var(--neg)"});
+    const MAXMK=300;
+    let drawn=0;
+    for(const [i,b] of [...bins.entries()].sort((a,c)=>a[0]-c[0])){
+      if(drawn>=MAXMK)break;
+      const d=data[i],x=X(i),yH=Y(hiOf(d)),yL=Y(loOf(d)),yC=Y(d.c),cl=v=>Math.max(6,Math.min(H-6,v));
+      const ownAny=b.ownBuy.length||b.ownSell.length,lines=[];
+      const sum=(arr,txt)=>{if(arr.length>1)lines.push(txt+" ×"+arr.length);};
+      // Large trades: خرید زیرِ slot و فروش بالای آن؛ اگر دایرهٔ خودی در همان طرف باشد، مثلث دورتر می‌نشیند
+      if(b.lgBuy.length){
+        const off=candles?(b.ownBuy.length?22:9):(ownAny?15:9);
+        svg.appendChild(tri(x,cl((candles?yL:yC)+off),true));drawn++;
+        sum(b.lgBuy,"Large buys");
+        for(const t of b.lgBuy)lines.push("Large buy "+fmtBig(t.usd));
       }
-      cand.sort((a,b)=>b.usd-a.usd);
-      for(const k of cand.slice(0,40)){
-        const d=data[k.i],lp=candles?null:lineAt(k.ts),x=lp?lp.x:X(k.i);
-        const si=lp?Math.max(0,Math.min(data.length-1,Math.round(((x-PL)/xs)*(data.length-1)))):k.i;
-        const line=(slotMarks[si]=slotMarks[si]||[]);
-        if(k.kind==="lg"){
-          const ref=lp?lp.y:(k.buy?Y(hiOf(d)):Y(loOf(d))),y=k.buy?ref-9:ref+9;
-          const pts=k.buy?`${x},${y-4} ${x-4},${y+3} ${x+4},${y+3}`:`${x},${y+4} ${x-4},${y-3} ${x+4},${y-3}`;
-          svg.appendChild(mk("polygon",{class:"zxMk zxMkLg",points:pts,fill:k.buy?"var(--pos)":"var(--neg)"}));
-          line.push((k.buy?"Large buy ":"Large sell ")+fmtBig(k.usd));
-        }else{
-          svg.appendChild(mk("circle",{class:"zxMk zxMkOwn",cx:x,cy:lp?lp.y:Y(d.c),r:"5.5",fill:"none",stroke:"var(--tx)","stroke-width":"1.5"}));
-          line.push(k.buy?"Your buy":"Your sell");
+      if(b.lgSell.length){
+        const off=candles?(b.ownSell.length?22:9):(ownAny?15:9);
+        svg.appendChild(tri(x,cl((candles?yH:yC)-off),false));drawn++;
+        sum(b.lgSell,"Large sells");
+        for(const t of b.lgSell)lines.push("Large sell "+fmtBig(t.usd));
+      }
+      const own=(arr,y,txt)=>{
+        if(!arr.length)return;
+        svg.appendChild(mk("circle",{class:"zxMk zxMkOwn",cx:x,cy:cl(y),r:"5.5",fill:"none",stroke:"var(--tx)","stroke-width":"1.5"}));drawn++;
+        sum(arr,"Your "+txt+"s");
+        for(const t of arr)lines.push("Your "+txt+" · "+hmOf(t.ts));
+      };
+      if(candles){own(b.ownBuy,yL+9,"buy");own(b.ownSell,yH-9,"sell");}
+      else{
+        // خط: یک دایره روی رأسِ slot (اگر هم خرید و هم فروش بود، همان یکی)؛ متنِ tooltip مثلِ شمع
+        if(ownAny){
+          svg.appendChild(mk("circle",{class:"zxMk zxMkOwn",cx:x,cy:yC,r:"5.5",fill:"none",stroke:"var(--tx)","stroke-width":"1.5"}));drawn++;
+          for(const [arr,txt] of [[b.ownBuy,"buy"],[b.ownSell,"sell"]]){
+            sum(arr,"Your "+txt+"s");
+            for(const t of arr)lines.push("Your "+txt+" · "+hmOf(t.ts));
+          }
         }
       }
+      slotMarks[i]=lines.slice(0,60);
     }
-    const pc=m&&poolMeta.get(m.pool);
+    const m=data.meta,pc=lgOn&&(tf==="1H"||tf==="1D")&&m&&poolMeta.get(m.pool),t0=data[0].t,tN=data[data.length-1].t,dt=(tN-t0)/(data.length-1);
     if(pc&&isFinite(pc)){
       const ts=pc/1000;
       if(ts>=t0&&ts<tN+dt){
@@ -6077,28 +6137,44 @@ function drawChart(data,opts){
     tip.style.opacity="1";
     tip.style.left=(x/W*r.width)+"px";
     tip.style.top=(y/H*r.height)+"px";
-    let h=`<b class="mono">${fmtPx(d.c)}${unit}</b><span class="tl">${new Date(d.t*1000).toLocaleString("en-US",TFS[tf].fmt)}</span>`;
+    let h=`<b class="mono">${fmtPx(d.c)}${unit}</b><span class="tl">${new Date(d.t*1000).toLocaleString("en-US",o.fmt||TFS[tf].fmt)}</span>`;
     if(candles&&isFinite(d.o)&&isFinite(d.h)&&isFinite(d.l))
       h+=d.hlEst
         ?`<span class="tl mono">O ${fmtPx(d.o)} · H ≈ ${fmtPx(d.h)}</span><span class="tl mono">L ≈ ${fmtPx(d.l)} · C ${fmtPx(d.c)}</span>`   // h/l تخمینی (جفتِ بی‌استیبل)
         :`<span class="tl mono">O ${fmtPx(d.o)} · H ${fmtPx(d.h)}</span><span class="tl mono">L ${fmtPx(d.l)} · C ${fmtPx(d.c)}</span>`;
     if(isFinite(d.v)&&d.v>0)h+=`<span class="tl">Vol ${fmtBig(d.v)}</span>`;
-    for(const m of slotMarks[i]||[])h+=`<span class="tl">${esc(m)}</span>`;
+    const ml=slotMarks[i]||[];
+    if(ml.length)h+=`<div class="tipMarks">${ml.map(m=>`<span class="tl">${esc(m)}</span>`).join("")}</div>`;
     tip.innerHTML=h;
+    // فهرستِ نشانگرها اگر از ۱۳۲px بیشتر شد اسکرول‌شدنی است: tooltip پوینتر می‌گیرد و تا وقتی ماوس رویش است باز می‌ماند
+    const tm=tip.querySelector(".tipMarks"),scroll=!!tm&&tm.scrollHeight>tm.clientHeight+1;
+    tip.style.pointerEvents=scroll?"auto":"";
+    tip.style.transform="";
+    // کل جعبه داخلِ کارت بماند (چپ/راست/بالا/پایین)
+    const cardEl=host.closest(".card")||host,cr=cardEl.getBoundingClientRect(),tr=tip.getBoundingClientRect();
+    let dx=0,dy=0;
+    if(tr.right>cr.right-4)dx=cr.right-4-tr.right;
+    if(tr.left+dx<cr.left+4)dx=cr.left+4-tr.left;
+    if(tr.top<cr.top+4)dy=cr.top+4-tr.top;
+    if(tr.bottom+dy>cr.bottom-4)dy=cr.bottom-4-tr.bottom;
+    if(dx)tip.style.left=((x/W*r.width)+dx)+"px";
+    if(dy)tip.style.top=((y/H*r.height)+dy)+"px";
   };
-  const hide=()=>{cross.setAttribute("opacity","0");dot.setAttribute("opacity","0");tip.style.opacity="0";};
+  const hide=()=>{cross.setAttribute("opacity","0");dot.setAttribute("opacity","0");tip.style.opacity="0";tip.style.pointerEvents="";};
+  const leave=ev=>{const n=ev.relatedTarget;if(n&&n.nodeType===1&&(tip.contains(n)||svg.contains(n)))return;hide();};
   svg.addEventListener("pointermove",show);
   svg.addEventListener("pointerdown",show);
-  svg.addEventListener("pointerleave",hide);
+  svg.addEventListener("pointerleave",leave);
   svg.addEventListener("pointercancel",hide);
+  tip.onpointerleave=leave;
   host.appendChild(svg);
 }
 /* ۸ دسامبر — نشانگرهای معامله برای نمودارهایی که از OHLCV کشیده شده‌اند: یک‌بار معامله‌های استخر (بی‌پراکسی)،
    هر شکستی بی‌صدا؛ نمودارِ ساخته‌شده از معامله‌ها همان فهرست را دارد و درخواستِ دوم نمی‌زند. */
 async function chartMarks(data,host){
   const z=host&&host._zx;
-  if(!chartMarksPref())return;     // ۹ دسامبر — نشانگر خاموش: هیچ درخواستی نمی‌رود
-  if(data&&data.dated)return;      // روزِ انتخابی: معامله‌های خودِ کاربر از زنجیره، نه /trades
+  if(!chartLargePref())return;     // دور ۲ — «Large trades» خاموش (پیش‌فرض): هیچ درخواستِ /trades نمی‌رود
+  if(data&&data.dated)return;      // بازهٔ تاریخ: معاملهٔ بزرگ نشان داده نمی‌شود
   if(!z||z.data!==data||!data.meta||data.trades)return;
   const tf=(z.opts&&z.opts.tf)||timeframe;
   if(tf!=="1H"&&tf!=="1D")return;
@@ -6110,46 +6186,72 @@ async function chartMarks(data,host){
 }
 
 /* ---------------------------------------------------------------------
-   ۹ دسامبر — ابزارکِ نمودار: «Markers» (همه‌ی نمودارهای drawChart) و «Date» (فقط نمودارِ نمای سواپِ Base/Robinhood)
-   و فهرستِ سواپ‌های خودِ کاربر در آن روز. هیچ‌چیز ماندگار نیست: آدرسِ کیف‌پول نه در localStorage می‌رود، نه در /ev، نه در لاگ؛
-   فقط کشِ درون‌حافظه با کلیدِ زنجیره|کاربر|روز. «نمی‌دانم» هرگز شبیهِ «هیچ» نمی‌شود.
+   ۹ دسامبر (دور ۲: ۱۰ دسامبر) — ابزارکِ نمودار: «My swaps» و «Large trades» (همه‌ی نمودارهای drawChart؛ My swaps فقط روی نمودارِ
+   نمای سواپِ Base/Robinhood) و «Date» (بازه‌ی روزها با تقویمِ خودمان) + فهرستِ سواپ‌های خودِ کاربر در آن بازه.
+   سواپ‌های خودِ کاربر از اکسپلورر (Blockscout) خوانده می‌شوند، با پشتیبانِ زنجیره (≤۷ روز). هیچ‌چیز ماندگار نیست:
+   آدرسِ کیف‌پول نه در localStorage می‌رود، نه در /ev، نه در لاگ؛ فقط کشِ درون‌حافظه. «نمی‌دانم» هرگز شبیهِ «هیچ» نمی‌شود.
    --------------------------------------------------------------------- */
-let zxDay=null,ownDayS=null,ownDaySeq=0;   // zxDay={key,start,end}؛ ownDayS={key,acct,status,swaps,partial}
-const ownDayCache=new Map();
-const ZX_ICON_MK='<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M12 4l9.5 16.5h-19z"/></svg>';
+let zxDay=null,ownS=null,ownSeq=0,zxCal=null;   // zxDay={s,e,start,end,live}؛ ownS={key,acct,status,swaps,partial,data}
+const ownCache=new Map();
+const ZX_ICON_OWN='<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><circle cx="12" cy="12" r="7"/></svg>';
+const ZX_ICON_LG='<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M12 4l9.5 16.5h-19z"/></svg>';
 const ZX_ICON_CAL='<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>';
+const ZX_MIN_DAY="2026-09-01",ZX_MAX_SPAN=90;
 const zxPad=n=>String(n).padStart(2,"0");
 const zxLocalKey=d=>d.getFullYear()+"-"+zxPad(d.getMonth()+1)+"-"+zxPad(d.getDate());
 function zxDayDate(key){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(key);return m?new Date(+m[1],+m[2]-1,+m[3],12):null;}
+const zxKeyAdd=(key,n)=>{const d=zxDayDate(key);d.setDate(d.getDate()+n);return zxLocalKey(d);};
+const zxKeyDiff=(a,b)=>Math.round((zxDayDate(b)-zxDayDate(a))/86400000);
 const zxDayShort=key=>{const d=zxDayDate(key);return d?d.toLocaleDateString("en-US",{month:"short",day:"numeric"}):key;};
 const zxDayLong=key=>{const d=zxDayDate(key);return d?d.toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"}):key;};
+const zxRangeShort=(s,e)=>s===e?zxDayShort(s):zxDayShort(s)+" – "+zxDayShort(e);
+const zxRangeLong=(s,e)=>s===e?zxDayLong(s):(s.slice(0,4)===e.slice(0,4)?zxDayShort(s)+" – "+zxDayLong(e):zxDayLong(s)+" – "+zxDayLong(e));
 const zxDayOkNow=()=>!tokenPage&&(activeChain==="base"||activeChain==="robinhood");
+const zxAcct=()=>(typeof account==="string"&&account)?account.toLowerCase():"";
+/* بازه‌ی روزها → پیکربندیِ GT: ≤۱ روز دقیقه/۱۵، ≤۷ روز ساعت/۱، ≤۳۱ روز ساعت/۴، بیشتر روز/۱؛ همیشه before_timestamp؛ سقفِ limit = ۱۰۰۰ */
+function zxRangeCfg(d){
+  const span=d.end-d.start;
+  let tf,agg,bucket,fmt,key;
+  if(span<=86400){tf="minute";agg=15;bucket=900;fmt=TFS["1D"].fmt;key="1D";}
+  else if(span<=7*86400){tf="hour";agg=1;bucket=3600;fmt=TFS["1W"].fmt;key="1W";}
+  else if(span<=31*86400){tf="hour";agg=4;bucket=14400;fmt=TFS["1M"].fmt;key="1M";}
+  else{tf="day";agg=1;bucket=86400;fmt={month:"short",day:"numeric"};key="1M";}
+  return{tf,agg,key,fmt,limit:Math.min(1000,Math.max(2,Math.ceil(span/bucket))),before:d.end};
+}
 function chartToolsUi(host,top){
   const first=top.firstElementChild;
   if(!first)return;
   let t=first.querySelector(":scope>.zxTools");
   if(!t){
+    const swap=host.id==="plot";
     t=document.createElement("div");t.className="zxTools";t.setAttribute("role","group");t.setAttribute("aria-label","Chart options");
-    t.innerHTML='<button type="button" data-mk>'+ZX_ICON_MK+'<span>Markers</span></button>'+
-      (host.id==="plot"?'<button type="button" data-day>'+ZX_ICON_CAL+'<span data-dl>Date</span>'+
+    t.innerHTML=(swap?'<button type="button" data-own>'+ZX_ICON_OWN+'<span>My swaps</span></button>':"")+
+      '<button type="button" data-lg>'+ZX_ICON_LG+'<span>Large trades</span></button>'+
+      (swap?'<button type="button" data-day>'+ZX_ICON_CAL+'<span data-dl>Date</span>'+
         '<span data-dayx role="button" tabindex="0" aria-label="Back to live chart" hidden>✕</span></button>'+
-        '<input type="date" class="zxDayIn" tabindex="-1" aria-hidden="true">':"");
+        '<div class="zxCal" hidden role="dialog" aria-label="Choose dates"></div>':"");
     first.appendChild(t);
-    const back=()=>{zxDayClear();loadChart();};
+    const back=()=>{zxCalClose();zxDayClear();loadChart();};
     t.addEventListener("click",ev=>{
       if(ev.target.closest("[data-dayx]")){ev.preventDefault();ev.stopPropagation();back();return;}
-      if(ev.target.closest("button[data-mk]")){
+      const own=ev.target.closest("button[data-own]");
+      if(own){
+        if(own.disabled)return;
         chartMarksSet(!chartMarksPref());
+        const z=host._zx;if(z){drawChart(z.data,z.opts);ownEnsure();}
+        return;
+      }
+      if(ev.target.closest("button[data-lg]")){
+        chartLargeSet(!chartLargePref());
         const z=host._zx;if(z){drawChart(z.data,z.opts);chartMarks(z.data,host);}
         return;
       }
-      if(ev.target.closest("button[data-day]"))zxDayPick(t);
+      if(ev.target.closest("button[data-day]")){if(zxCal)zxCalClose();else zxCalOpen(t);return;}
+      zxCalClick(ev);
     });
     t.addEventListener("keydown",ev=>{
       if((ev.key==="Enter"||ev.key===" ")&&ev.target.closest&&ev.target.closest("[data-dayx]")){ev.preventDefault();ev.stopPropagation();back();}
     });
-    const inp=t.querySelector(".zxDayIn");
-    if(inp)inp.addEventListener("change",()=>{if(inp.value)zxDaySet(inp.value);});
   }
   zxToolsSync(host);
 }
@@ -6157,37 +6259,128 @@ function zxToolsSync(host){
   host=host||$("plot");
   const card=host&&host.closest(".card"),t=card&&card.querySelector(".zxTools");
   if(!t)return;
-  const on=chartMarksPref(),mb=t.querySelector("[data-mk]");
-  mb.classList.toggle("on",on);mb.setAttribute("aria-pressed",String(on));
+  const ob=t.querySelector("[data-own]");
+  if(ob){
+    const on=chartMarksPref(),has=!!zxAcct();
+    ob.classList.toggle("on",on&&has);ob.setAttribute("aria-pressed",String(on&&has));
+    ob.disabled=!has;ob.title=has?"":"Connect a wallet to see your swaps";
+  }
+  const lb=t.querySelector("[data-lg]"),lon=chartLargePref();
+  lb.classList.toggle("on",lon);lb.setAttribute("aria-pressed",String(lon));
   const db=t.querySelector("[data-day]");
   if(db){
     const d=!!zxDay&&zxDayOkNow();
     db.classList.toggle("on",d);db.setAttribute("aria-pressed",String(d));
-    db.querySelector("[data-dl]").textContent=d?zxDayShort(zxDay.key):"Date";
+    db.querySelector("[data-dl]").textContent=d?zxRangeShort(zxDay.s,zxDay.e):"Date";
     db.querySelector("[data-dayx]").hidden=!d;
   }
 }
-function zxDayPick(t){
-  const inp=t.querySelector(".zxDayIn");
-  if(!inp)return;
-  inp.min="2026-09-01";inp.max=zxLocalKey(new Date());
-  if(zxDay)inp.value=zxDay.key;
-  try{inp.showPicker();}catch{try{inp.click();}catch{}}
+/* ---- تقویمِ خودمان (بازه‌ی روز: کلیکِ اول شروع، کلیکِ دوم پایان؛ حداکثر ۹۰ روز) ---- */
+function zxCalOpen(t){
+  const el=t.querySelector(".zxCal");
+  if(!el)return;
+  const today=zxLocalKey(new Date()),ref=zxDay?zxDay.e:today,d=zxDayDate(ref);
+  zxCal={t,el,y:d.getFullYear(),m:d.getMonth(),a:zxDay?zxDay.s:null,b:zxDay?zxDay.e:null,note:false};
+  el.hidden=false;
+  zxCalRender();
+  document.addEventListener("pointerdown",zxCalOutside,true);
+  document.addEventListener("keydown",zxCalKey,true);
 }
-function zxDaySet(key){
+function zxCalClose(){
+  if(!zxCal)return;
+  zxCal.el.hidden=true;zxCal.el.textContent="";zxCal=null;
+  document.removeEventListener("pointerdown",zxCalOutside,true);
+  document.removeEventListener("keydown",zxCalKey,true);
+}
+function zxCalOutside(ev){if(zxCal&&!zxCal.t.contains(ev.target))zxCalClose();}
+function zxCalKey(ev){if(ev.key==="Escape"&&zxCal){ev.stopPropagation();zxCalClose();}}
+function zxCalRender(){
+  const c=zxCal;if(!c)return;
+  const today=zxLocalKey(new Date()),ty=+today.slice(0,4),tm=+today.slice(5,7)-1;
+  const lo=c.a&&c.b&&c.b<c.a?c.b:c.a,hi=c.a&&c.b?(c.b<c.a?c.a:c.b):null,range=!!(lo&&hi&&lo!==hi);
+  const vi=c.y*12+c.m,minI=2026*12+8,maxI=ty*12+tm;
+  const first=new Date(c.y,c.m,1),dim=new Date(c.y,c.m+1,0).getDate(),lead=first.getDay(),total=Math.ceil((lead+dim)/7)*7;
+  let h='<div class="zxCalHd"><button type="button" data-cn="-1" aria-label="Previous month"'+(vi<=minI?" disabled":"")+'>‹</button><b>'+
+    esc(first.toLocaleDateString("en-US",{month:"long",year:"numeric"}))+'</b><button type="button" data-cn="1" aria-label="Next month"'+(vi>=maxI?" disabled":"")+'>›</button></div>'+
+    '<div class="zxCalPre"><button type="button" data-pre="1">Today</button><button type="button" data-pre="7">7 days</button><button type="button" data-pre="30">30 days</button><button type="button" data-pre="90">90 days</button></div>'+
+    '<div class="zxCalGrid">'+["Su","Mo","Tu","We","Th","Fr","Sa"].map(x=>'<span class="zxCalW">'+x+'</span>').join("");
+  for(let i=0;i<total;i++){
+    const d=new Date(c.y,c.m,1-lead+i,12),k=zxLocalKey(d),dis=k<ZX_MIN_DAY||k>today;
+    const cls=["zxCalD"];
+    if(d.getMonth()!==c.m)cls.push("oth");
+    if(dis)cls.push("dis");
+    if(k===today)cls.push("tod");
+    if(lo&&k===lo)cls.push("st");
+    if(hi&&k===hi)cls.push("en");
+    if(range){if(k===lo)cls.push("rg");else if(k===hi)cls.push("rg");else if(k>lo&&k<hi)cls.push("zin");}
+    h+='<button type="button" class="'+cls.join(" ")+'" data-d="'+k+'"'+(dis?" disabled":"")+'><span>'+d.getDate()+'</span></button>';
+  }
+  h+='</div>';
+  let txt="";
+  if(lo){const n=zxKeyDiff(lo,hi||lo)+1;txt=(hi&&hi!==lo?zxRangeShort(lo,hi):zxDayShort(lo))+" · "+n+(n===1?" day":" days");}
+  h+='<div class="zxCalFt"><div class="zxCalTx">'+esc(txt)+(c.note?'<div class="zxCalNote">Up to '+ZX_MAX_SPAN+' days</div>':"")+'</div>'+
+    '<button type="button" data-clr>Clear</button><button type="button" data-apply>Apply</button></div>';
+  c.el.innerHTML=h;
+  // عرض: min(296px، پهنای داخلیِ کارت) و کاملاً داخلِ کارت
+  const card=c.t.closest(".card");
+  if(card){
+    c.el.style.width=Math.min(296,card.clientWidth-16)+"px";c.el.style.left="0px";
+    const cr=card.getBoundingClientRect(),pr=c.el.getBoundingClientRect();
+    let dx=0;
+    if(pr.right>cr.right-8)dx=cr.right-8-pr.right;
+    if(pr.left+dx<cr.left+8)dx=cr.left+8-pr.left;
+    c.el.style.left=dx+"px";
+  }
+}
+function zxCalClick(ev){
+  const c=zxCal;if(!c||!c.el.contains(ev.target))return;
+  const cn=ev.target.closest("[data-cn]"),pre=ev.target.closest("[data-pre]"),dy=ev.target.closest("[data-d]");
+  const today=zxLocalKey(new Date());
+  if(cn){
+    if(cn.disabled)return;
+    const d=new Date(c.y,c.m+(+cn.dataset.cn),1);c.y=d.getFullYear();c.m=d.getMonth();zxCalRender();return;
+  }
+  if(pre){
+    const n=+pre.dataset.pre;let s=zxKeyAdd(today,-(n-1));if(s<ZX_MIN_DAY)s=ZX_MIN_DAY;
+    c.a=s;c.b=today;c.note=false;const d=zxDayDate(today);c.y=d.getFullYear();c.m=d.getMonth();zxCalRender();return;
+  }
+  if(dy){
+    if(dy.disabled)return;
+    const k=dy.dataset.d;
+    if(!c.a||c.b){c.a=k;c.b=null;c.note=false;}
+    else{
+      let s=c.a,e=k;if(e<s){const x=s;s=e;e=x;}
+      c.note=false;
+      if(zxKeyDiff(s,e)+1>ZX_MAX_SPAN){e=zxKeyAdd(s,ZX_MAX_SPAN-1);c.note=true;}
+      c.a=s;c.b=e;
+    }
+    zxCalRender();return;
+  }
+  if(ev.target.closest("[data-clr]")){zxCalClose();zxDayClear();loadChart();return;}
+  if(ev.target.closest("[data-apply]")){
+    if(!c.a){zxCalClose();return;}
+    let s=c.a,e=c.b||c.a;if(e<s){const x=s;s=e;e=x;}
+    zxCalClose();zxRangeSet(s,e);
+  }
+}
+/* بازه‌ی روز → حالتِ نمودار: شروع = نیمه‌شبِ محلیِ روزِ اول، پایان = min(نیمه‌شبِ بعد از روزِ آخر، حالا) */
+function zxRangeSet(s,e){
   if(!zxDayOkNow())return;
-  const d=zxDayDate(String(key||""));
-  if(!d)return;
-  if(key<"2026-09-01"||key>zxLocalKey(new Date()))return;
-  const start=Math.floor(new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime()/1000),now=Math.floor(Date.now()/1000);
-  zxDay={key,start,end:Math.min(start+86400,now)};
+  const ds=zxDayDate(s),de=zxDayDate(e);
+  if(!ds||!de)return;
+  if(s>e){const x=s;s=e;e=x;}
+  if(s<ZX_MIN_DAY||e>zxLocalKey(new Date())||zxKeyDiff(s,e)+1>ZX_MAX_SPAN)return;
+  const a=zxDayDate(s),b=zxDayDate(e);
+  const start=Math.floor(new Date(a.getFullYear(),a.getMonth(),a.getDate()).getTime()/1000);
+  const after=Math.floor(new Date(b.getFullYear(),b.getMonth(),b.getDate()+1).getTime()/1000),now=Math.floor(Date.now()/1000);
+  zxDay={s,e,start,end:Math.min(after,now),live:after>now};
   zxToolsSync();
-  loadChart();ownDayLoad();
+  loadChart();ownEnsure();
 }
 function zxDayClear(){
   if(!zxDay)return;
-  zxDay=null;ownDaySeq++;ownDayS=null;
-  zxToolsSync();ownDayRender();
+  zxDay=null;ownSeq++;ownS=null;
+  zxToolsSync();ownRender();
 }
 function ownDayEnsure(note){
   if(note.parentNode.querySelector(":scope>.zxOwnDay"))return;
@@ -6206,51 +6399,65 @@ function ownDaySide(w){
   if(zxTokKey(w.tIn)===o)return "sell";
   return null;
 }
-function ownDayTrades(){
-  const s=ownDayS;
+function ownMarks(){
+  const s=ownS;
   if(!s||s.status!=="ok")return [];
   const out=[];
-  for(const w of s.swaps){const k=ownDaySide(w);if(k)out.push({ts:w.ts,px:NaN,usd:0,buy:k==="buy",sell:k==="sell",who:s.acct});}
+  for(const w of s.swaps){const k=ownDaySide(w);if(k)out.push({ts:w.ts,buy:k==="buy",sell:k==="sell"});}
   return out;
 }
-/* دادهٔ تازه رسید (یا کیف عوض شد): معامله‌های روی نمودارِ فعلی را جایگزین کن و دوباره بکش */
-function ownDayApply(){
+/* دادهٔ تازه رسید (یا کیف عوض شد): نشانگرهای نمودارِ فعلی را جایگزین کن و دوباره بکش */
+function ownApply(){
   const host=$("plot"),z=host&&host._zx;
-  if(z&&z.data&&z.data.dated){z.data.trades=ownDayTrades();drawChart(z.data,z.opts);}
+  if(!z||!z.data)return;
+  if(ownS&&ownS.data){if(z.data!==ownS.data)return;}
+  else if(!z.data.dated)return;
+  z.data.own=ownMarks();drawChart(z.data,z.opts);
 }
-async function ownDayLoad(){
-  const day=zxDay;
-  if(!day)return;
-  const seq=++ownDaySeq,acct=(typeof account==="string"&&account)?account.toLowerCase():"";
-  ownDayS={key:day.key,acct,status:acct?"loading":"nowallet",swaps:[],partial:false};
-  ownDayRender();ownDayApply();
+function zxDayRange(){return{start:zxDay.start,end:zxDay.end,live:zxDay.live,key:zxDay.s+"|"+zxDay.e};}
+/* هر جا که نمودار/کیف/ترجیح عوض می‌شود: اگر بازه‌ی لازم همان است که داریم هیچ؛ وگرنه بخوان */
+function ownEnsure(dataArg){
+  const host=$("plot"),z=host&&host._zx,data=dataArg||(z&&z.data);
+  if(!host||!zxDayOkNow())return;
+  let range=null,tie=null;
+  if(zxDay)range=zxDayRange();
+  else if(data&&chartMarksPref()&&data.length>1){range={start:data[0].t,end:Math.floor(Date.now()/1000),live:true,key:"live|"+data[0].t};tie=data;}
+  if(!range){if(ownS&&!zxDay){ownS=null;if(data)data.own=[];}return;}
+  const acct=zxAcct();
+  if(ownS&&ownS.key===range.key&&ownS.acct===acct&&ownS.data===tie&&ownS.status!=="fail")return;
+  ownLoad(range,tie);
+}
+async function ownLoad(range,data){
+  const seq=++ownSeq,acct=zxAcct();
+  ownS={key:range.key,acct,status:acct?"loading":"nowallet",swaps:[],partial:false,data:data||null};
+  const me=ownS;
+  ownRender();ownApply();
   if(!acct)return;
   try{
-    const r=await ownDayRead(acct,day);
-    if(seq!==ownDaySeq)return;
-    ownDayS.status="ok";ownDayS.swaps=r.swaps;ownDayS.partial=!!r.partial;
+    const r=await ownRangeRead(acct,range);
+    if(seq!==ownSeq)return;
+    me.status="ok";me.swaps=r.swaps;me.partial=!!r.partial;
   }catch{
-    if(seq!==ownDaySeq)return;
-    ownDayS.status="fail";
+    if(seq!==ownSeq)return;
+    me.status="fail";
   }
-  ownDayRender();ownDayApply();
+  ownRender();ownApply();
 }
-/* اتصال/قطع/عوض‌شدنِ حساب از paintWallet: اگر روزی انتخاب شده، دوباره بخوان */
-function ownDayWallet(){
-  if(!zxDay)return;
-  const acct=(typeof account==="string"&&account)?account.toLowerCase():"";
-  if(ownDayS&&ownDayS.acct===acct&&ownDayS.key===zxDay.key)return;
-  ownDayLoad();
+/* اتصال/قطع/عوض‌شدنِ حساب از paintWallet */
+function ownWallet(){
+  zxToolsSync();
+  if(ownS&&ownS.acct===zxAcct())return;
+  ownEnsure();
 }
-function ownDayRender(){
+function ownRender(){
   const host=$("plot"),card=host&&host.closest(".card"),el=card&&card.querySelector(":scope>.zxOwnDay");
   if(!el)return;
-  const on=!!zxDay&&zxDayOkNow()&&!!ownDayS;
+  const on=!!zxDay&&zxDayOkNow()&&!!ownS&&ownS.key===zxDay.s+"|"+zxDay.e;
   el.hidden=!on;
   if(!on){el.textContent="";return;}
-  const s=ownDayS,ok=s.status==="ok";
+  const s=ownS,ok=s.status==="ok";
   const rows=ok?s.swaps.slice().sort((a,b)=>b.ts-a.ts):[];
-  let h='<div class="zxOwnHead"><span>Your swaps on Zaexa · '+esc(zxDayLong(zxDay.key))+'</span><span class="mono zxOwnCnt">'+
+  let h='<div class="zxOwnHead"><span>Your swaps on Zaexa · '+esc(zxRangeLong(zxDay.s,zxDay.e))+'</span><span class="mono zxOwnCnt">'+
     (ok?rows.length+(rows.length===1?" swap":" swaps"):"")+'</span></div>';
   if(s.status==="nowallet")h+='<div class="zxOwnMsg">Connect a wallet to see your swaps on this day.</div>';
   else if(s.status==="loading")h+='<div class="zxOwnMsg">Reading your swaps from the chain…</div>';
@@ -6258,10 +6465,12 @@ function ownDayRender(){
   else{
     if(!rows.length&&!s.partial)h+='<div class="zxOwnMsg">No Zaexa swaps from this wallet on this day.</div>';
     if(rows.length){
+      const multi=zxDay.s!==zxDay.e;
       h+='<div class="zxOwnRows">'+rows.map(w=>{
-        const k=ownDaySide(w),hm=new Date(w.ts*1000).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",hour12:false});
+        const k=ownDaySide(w),dt=new Date(w.ts*1000),hm=dt.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",hour12:false});
+        const when=multi?dt.toLocaleDateString("en-US",{month:"short",day:"numeric"})+" "+hm:hm;
         const side=k==="buy"?'<span class="zxOwnSide" style="color:var(--pos)">Buy</span>':k==="sell"?'<span class="zxOwnSide" style="color:var(--neg)">Sell</span>':'<span style="color:var(--tx2)">Swap</span>';
-        return '<div class="zxOwnRow"><span class="mono">'+(w.approx?"~":"")+hm+'</span>'+side+'<span class="mono">'+esc(w.txt)+'</span>'+
+        return '<div class="zxOwnRow"><span class="mono">'+(w.approx?"~":"")+esc(when)+'</span>'+side+'<span class="mono">'+esc(w.txt)+'</span>'+
           '<a href="'+esc(CHAIN.explorer+"/tx/"+w.hash)+'" target="_blank" rel="noopener">View tx ↗</a></div>';
       }).join("")+'</div>';
     }
@@ -6403,14 +6612,67 @@ async function ownDayTokens(addrs){
   }
   return m;
 }
-async function ownDayRead(acct,day){
-  const ck=CHAIN.id+"|"+acct+"|"+day.key;
-  if(ownDayCache.has(ck))return ownDayCache.get(ck);
+/* خواندنِ سواپ‌های کاربر برای یک بازه: اول اکسپلورر (Blockscout، مستقیم از مرورگر)؛ اگر نشد و بازه ≤۷ روز بود، زنجیره.
+   «هیچ» فقط وقتی گفته می‌شود که یک منبع کامل جواب داده باشد. range={start,end,live,key} (ثانیهٔ یونیکس) */
+const OWN_BS={8453:"https://base.blockscout.com/api",4663:"https://robinhoodchain.blockscout.com/api"};
+const OWN_FALLBACK_MAX=7*86400;
+async function ownDayFinish(kept,partial){
+  const toks=await ownDayTokens([...new Set(kept.flatMap(e=>[e.tIn,e.tOut]))]);
+  const part=(a,amt)=>{
+    const t=toks.get(a);
+    return t?fmt(amt,t.dec)+" "+t.sym:"— "+shortAddr(a);
+  };
+  const swaps=kept.map(e=>({hash:e.hash,ts:e.ts,approx:!!e.approx,tIn:e.tIn,tOut:e.tOut,txt:part(e.tIn,e.aIn)+" → "+part(e.tOut,e.aOut)}));
+  return{swaps,partial};
+}
+async function bsCall(params){
+  const base=OWN_BS[CHAIN.id];
+  if(!base)throw new Error("no explorer");
+  const url=base+"?"+Object.entries(params).map(([k,v])=>k+"="+encodeURIComponent(v)).join("&");
+  const r=await withTimeout(fetch(url,{headers:{accept:"application/json"}}),12000);
+  if(!r.ok)throw new Error("explorer http "+r.status);
+  let j;
+  try{j=await r.json();}catch{throw new Error("explorer not json");}
+  if(!j||typeof j!=="object")throw new Error("explorer bad body");
+  return j;
+}
+async function blockByTime(ts,closest){
+  const j=await bsCall({module:"block",action:"getblocknobytime",timestamp:ts,closest});
+  const n=Number(j.result&&typeof j.result==="object"?j.result.blockNumber:j.result);
+  if(j.status!=="1"||!Number.isInteger(n)||n<0)throw new Error("explorer block lookup failed");
+  return n;
+}
+async function ownExplorerRead(acct,range){
+  const execs=OWN_EXECS[CHAIN.id];
+  if(!execs||!E)throw new Error("unsupported chain");
+  const fromBlock=await blockByTime(range.start,"after");
+  const toBlock=range.live?"latest":await blockByTime(range.end,"before");
+  const user="0x"+"0".repeat(24)+acct.slice(2).toLowerCase();
+  let partial=false;
+  const evs=[];
+  const parts=await Promise.all(execs.map(async([addr,ver])=>{
+    const j=await bsCall({module:"logs",action:"getLogs",address:addr,topic0:E.id(OWN_SIG[ver]),topic1:user,topic0_1_opr:"and",fromBlock,toBlock});
+    if(j.status==="0"&&/no records found/i.test(String(j.message||"")))return[ver,[]];
+    if(j.status!=="1"||!Array.isArray(j.result))throw new Error("explorer logs failed");
+    return[ver,j.result];
+  }));
+  for(const[ver,list]of parts){
+    if(list.length>=1000)partial=true;
+    for(const lg of list){
+      const ev=ownDayDecode(lg,ver),ts=Number(lg&&lg.timeStamp);
+      if(!ev||!isFinite(ts)||ts<=0){partial=true;continue;}
+      if(ts<range.start||ts>=range.end+(range.live?86400:0))continue;
+      evs.push(Object.assign(ev,{hash:String(lg.transactionHash),ts,approx:false}));
+    }
+  }
+  return ownDayFinish(evs,partial);
+}
+async function ownChainRead(acct,range){
   const execs=OWN_EXECS[CHAIN.id];
   if(!execs||!E)throw new Error("unsupported chain");
   const res=ownBlockResolver();
-  const bs=await res.at(day.start),be=await res.at(day.end);
-  const m1=30+Math.ceil(Math.abs(bs.t-day.start)/res.avg),m2=30+Math.ceil(Math.abs(be.t-day.end)/res.avg);
+  const bs=await res.at(range.start),be=await res.at(range.end);
+  const m1=30+Math.ceil(Math.abs(bs.t-range.start)/res.avg),m2=30+Math.ceil(Math.abs(be.t-range.end)/res.avg);
   const fromBlock=Math.max(0,bs.n-m1),toBlock=Math.min(res.head.n,be.n+m2);
   const topics0=[...new Set(execs.map(([,v])=>E.id(OWN_SIG[v])))];
   const verOf=new Map(execs.map(([a,v])=>[a,v]));
@@ -6435,15 +6697,20 @@ async function ownDayRead(acct,day){
   await Promise.all([mw(),mw()]);
   const span=(be.n-bs.n)||1;
   const tsOf=n=>meas.has(n)?{ts:meas.get(n),approx:false}:{ts:Math.round(bs.t+(n-bs.n)*(be.t-bs.t)/span),approx:true};
-  const kept=evs.map(e=>Object.assign(e,tsOf(e.block))).filter(e=>e.ts>=day.start&&e.ts<day.end);
-  const toks=await ownDayTokens([...new Set(kept.flatMap(e=>[e.tIn,e.tOut]))]);
-  const part=(a,amt)=>{
-    const t=toks.get(a);
-    return t?fmt(amt,t.dec)+" "+t.sym:"— "+shortAddr(a);
-  };
-  const swaps=kept.map(e=>({hash:e.hash,ts:e.ts,approx:e.approx,tIn:e.tIn,tOut:e.tOut,txt:part(e.tIn,e.aIn)+" → "+part(e.tOut,e.aOut)}));
-  const out={swaps,partial};
-  ownDayCache.set(ck,out);
+  const kept=evs.map(e=>Object.assign(e,tsOf(e.block))).filter(e=>e.ts>=range.start&&e.ts<range.end);
+  return ownDayFinish(kept,partial);
+}
+async function ownRangeRead(acct,range){
+  const ck=CHAIN.id+"|"+acct+"|"+range.start+"|"+(range.live?"live":range.end);
+  const hit=ownCache.get(ck);
+  if(hit&&(!range.live||Date.now()-hit.at<60000))return hit.v;
+  let out;
+  try{out=await ownExplorerRead(acct,range);}
+  catch(e){
+    if(range.end-range.start>OWN_FALLBACK_MAX)throw e;
+    out=await ownChainRead(acct,range);
+  }
+  ownCache.set(ck,{at:Date.now(),v:out});
   return out;
 }
 
@@ -10892,7 +11159,7 @@ function fbPaint(){
   const body=$("flowBody"),d=fbData;
   if(!d||!fbOn)return;
   const w=fbPref.w,now=Date.now(),est=d.set==="est",rh=d.chain==="robinhood";
-  let h=fbHead(d)+(fbErr?note("err",esc(fbErr)):"");
+  let h=fbHead(d)+(fbErr?note("err",esc(fbErr)):"")+(!d.gtOk&&now<gtCoolUntil?`<div class="fnote fbBusy">Market data is busy — retrying in ${Math.round(GT_COOLDOWN/1000)}s</div>`:"");
   fbShown=[];
   if(!d.pairsOk){
     h+=`<div class="fbMsg">${est?"Established tokens":"New pairs"} could not be loaded. Activity is unknown, not zero.</div>`;
@@ -12298,7 +12565,7 @@ async function switchNetwork(){
 }
 function paintWallet(){
   try{savedWatchOwnerSync();}catch{}   // مالکِ دیده‌بان از وضعیتِ کیف‌پول: اتصال/قطع/accountsChanged همه از اینجا رد می‌شوند
-  try{ownDayWallet();}catch{}          // ۹ دسامبر — روزِ انتخابی + تغییرِ کیف‌پول → فهرستِ سواپ‌ها دوباره خوانده می‌شود
+  try{ownWallet();}catch{}          // ۹ دسامبر — روزِ انتخابی + تغییرِ کیف‌پول → فهرستِ سواپ‌ها دوباره خوانده می‌شود
   const b=$("connectBtn"),addr=$("walletAddr");
   // روی /app با زنجیره‌ی Solana، این دکمه کیف‌پولِ سولانا را نشان می‌دهد —
   // کیف‌پولِ Base (account) دست‌نخورده در پس‌زمینه می‌ماند، فقط پنهان است.
@@ -16111,7 +16378,7 @@ function applyTheme(){document.documentElement.setAttribute("data-theme",theme);
   $("themeBtn").setAttribute("aria-label",theme==="dark"?"Switch to light mode":"Switch to dark mode");
   $("themeBtn").title=$("themeBtn").getAttribute("aria-label");
   $("themeBtn").setAttribute("aria-checked",String(theme==="dark"));
-  if(chartData&&panel("plot").querySelector("svg"))drawChart(chartData,chartData.dated?{tf:"1D"}:undefined);}
+  if(chartData&&panel("plot").querySelector("svg"))drawChart(chartData,chartData.dated?(panel("plot")._zx||{}).opts:undefined);}
 
 /* ۲۷ نوامبر — برچسب و لینکِ «Contract» در فوتر با زنجیره‌ی فعال یکی است.
    Base و Solana: قراردادِ Base روی BaseScan (روی Solana همین امروز هم همین لینک بود؛ قراردادِ جدایی ندارد پس ردیف پنهان نمی‌شود).
@@ -16362,7 +16629,7 @@ $("copyAddrBtn").onclick=(e)=>{
     if($("srcPop").classList.contains("on"))closeSrcMenu(true);});
   let rt=null;
   addEventListener("resize",()=>{clearTimeout(rt);
-    rt=setTimeout(()=>{if(chartData&&panel("plot").querySelector("svg"))drawChart(chartData,chartData.dated?{tf:"1D"}:undefined);paintSrc();},180);});
+    rt=setTimeout(()=>{if(chartData&&panel("plot").querySelector("svg"))drawChart(chartData,chartData.dated?(panel("plot")._zx||{}).opts:undefined);paintSrc();},180);});
 }
 
 /* ۱۸ اکتبر — [first-visit tour]. تورِ شش‌قدمی با لکه‌ی نور (یک div با box-shadow) و کارتِ راهنما.

@@ -291,7 +291,7 @@
     return (d.swaps || []).map((s, i) => {
       const ver = s.ver || 6, exec = s.exec || (rh ? OWN_EXEC_RH : ver === 5 ? OWN_EXEC_V5 : OWN_EXEC_V6);
       const data = "0x" + w32(s.aIn) + w32(s.aOut) + w32(0) + (ver === 6 ? "0".repeat(24) + String(s.tIn).toLowerCase().slice(2) : "");
-      return { address: exec, blockNumber: HEAD_N - Math.round((headTs() - s.ts) / 2), index: i,
+      return { address: exec, ts: s.ts, blockNumber: HEAD_N - Math.round((headTs() - s.ts) / 2), index: i,
         transactionHash: s.hash || "0x" + (i + 1).toString(16).padStart(64, "0"),
         topics: [fakeId(ver === 5 ? OWN_SIG_V5 : OWN_SIG_V6), t32(d.user), t32(s.tIn), t32(s.tOut)], data };
     });
@@ -448,6 +448,33 @@
       const who = u.split("/v4/keys/")[1].toLowerCase();
       const keys = (window.__STUB_V4_KEYS__ || {})[who] || [];
       return { ok: true, status: 200, json: async () => ({ keys, indexed: true }) };
+    }
+    /* دور ۲ — Blockscout (etherscan-سازگار) برای «My swaps»: فقط وقتی window.__STUB_BS__ = {} باشد جواب می‌دهد؛ وگرنه شبکه «قطع» است
+       (پس مسیرِ پشتیبانِ زنجیره اجرا می‌شود). کلیدها: fail (خطای شبکه)، notJson، status0 (پیامِ دیگر)، blockFail، pad (تعدادِ لاگِ تکراری برای سقفِ ۱۰۰۰). */
+    const bsm = /^https:\/\/(base|robinhoodchain)\.blockscout\.com\/api\?(.*)$/.exec(u);
+    if (bsm) {
+      const bs = window.__STUB_BS__;
+      (window.__STUB_BS_REQS__ = window.__STUB_BS_REQS__ || []).push(u);
+      if (!bs || bs.fail) throw new TypeError("Failed to fetch");
+      if (bs.notJson) return { ok: true, status: 200, json: async () => { throw new SyntaxError("Unexpected token <"); } };
+      const q = Object.fromEntries(new URLSearchParams(bsm[2]));
+      const good = body => ({ ok: true, status: 200, json: async () => body });
+      if (q.module === "block" && q.action === "getblocknobytime") {
+        if (bs.blockFail) return good({ status: "0", message: "Error", result: null });
+        const n = HEAD_N - Math.round((headTs() - Number(q.timestamp)) / 2);
+        return good({ status: "1", message: "OK", result: { blockNumber: String(Math.max(0, Math.min(HEAD_N, n))) } });
+      }
+      if (q.module === "logs" && q.action === "getLogs") {
+        if (bs.status0) return good({ status: "0", message: bs.status0, result: [] });
+        const dd = window.__STUB_DAY__ || { user: "", swaps: [] };
+        const to = q.toBlock === "latest" ? Infinity : Number(q.toBlock), from = Number(q.fromBlock);
+        const logs = dayLogs(dd, bsm[1] === "robinhoodchain" ? RH_RPC : "https://base").filter(l => l.address === q.address.toLowerCase() && l.topics[0] === q.topic0 && l.topics[1] === q.topic1 && l.blockNumber >= from && l.blockNumber <= to);
+        let out = logs.map(l => ({ address: l.address, blockNumber: "0x" + l.blockNumber.toString(16), timeStamp: "0x" + l.ts.toString(16), transactionHash: l.transactionHash, topics: l.topics, data: l.data }));
+        if (bs.pad && out.length) { const o0 = out[0]; out = Array.from({ length: bs.pad }, () => o0); }
+        if (!out.length) return good({ status: "0", message: "No records found", result: [] });
+        return good({ status: "1", message: "OK", result: out });
+      }
+      return good({ status: "0", message: "NOTOK", result: null });
     }
     if (!u.includes("api.geckoterminal.com")) {
       if (realFetch) return realFetch(url, opts);
