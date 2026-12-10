@@ -449,32 +449,43 @@
       const keys = (window.__STUB_V4_KEYS__ || {})[who] || [];
       return { ok: true, status: 200, json: async () => ({ keys, indexed: true }) };
     }
-    /* دور ۲ — Blockscout (etherscan-سازگار) برای «My swaps»: فقط وقتی window.__STUB_BS__ = {} باشد جواب می‌دهد؛ وگرنه شبکه «قطع» است
-       (پس مسیرِ پشتیبانِ زنجیره اجرا می‌شود). کلیدها: fail (خطای شبکه)، notJson، status0 (پیامِ دیگر)، blockFail، pad (تعدادِ لاگِ تکراری برای سقفِ ۱۰۰۰). */
-    const bsm = /^https:\/\/(base|robinhoodchain)\.blockscout\.com\/api\?(.*)$/.exec(u);
+    /* دور ۳ — Blockscout REST v2 برای «My swaps» (شکلِ واقعی که روی zaexa.com اندازه‌گرفته شد): فقط وقتی window.__STUB_BS__ = {} باشد جواب می‌دهد؛
+       وگرنه شبکه «قطع» است (مسیرِ پشتیبانِ زنجیره). کلیدها: fail (خطای شبکه)، notJson، rate:{reset} (همه‌ی درخواست‌ها ۴۲۹ با x-ratelimit-reset)،
+       rateFirst:{reset} (فقط اولین درخواست ۴۲۹)، pageSize (پیش‌فرض ۵۰)، noise (تعدادِ تراکنشِ نامربوط وسطِ فهرست)، failed (تعدادِ تراکنشِ ناموفق به اجراکننده)، logsFail (لاگِ تراکنش ۵۰۰). */
+    const bsm = /^https:\/\/(base|robinhoodchain)\.blockscout\.com\/api\/v2(\/[^?]*)(?:\?(.*))?$/.exec(u);
     if (bsm) {
       const bs = window.__STUB_BS__;
       (window.__STUB_BS_REQS__ = window.__STUB_BS_REQS__ || []).push(u);
       if (!bs || bs.fail) throw new TypeError("Failed to fetch");
-      if (bs.notJson) return { ok: true, status: 200, json: async () => { throw new SyntaxError("Unexpected token <"); } };
-      const q = Object.fromEntries(new URLSearchParams(bsm[2]));
-      const good = body => ({ ok: true, status: 200, json: async () => body });
-      if (q.module === "block" && q.action === "getblocknobytime") {
-        if (bs.blockFail) return good({ status: "0", message: "Error", result: null });
-        const n = HEAD_N - Math.round((headTs() - Number(q.timestamp)) / 2);
-        return good({ status: "1", message: "OK", result: { blockNumber: String(Math.max(0, Math.min(HEAD_N, n))) } });
+      const good = body => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => body });
+      const r429 = reset => ({ ok: false, status: 429, headers: { get: k => String(k).toLowerCase() === "x-ratelimit-reset" ? String(reset) : null }, json: async () => ({ message: "Too many requests" }) });
+      if (bs.rate) return r429(bs.rate.reset);
+      if (bs.rateFirst && !bs.__rated) { bs.__rated = true; return r429(bs.rateFirst.reset); }
+      if (bs.notJson) return { ok: true, status: 200, headers: { get: () => null }, json: async () => { throw new SyntaxError("Unexpected token <"); } };
+      const q = Object.fromEntries(new URLSearchParams(bsm[3] || ""));
+      const dd = window.__STUB_DAY__ || { user: "", swaps: [] };
+      const logs = dayLogs(dd, bsm[1] === "robinhoodchain" ? RH_RPC : "https://base");
+      const iso = ts => new Date(ts * 1000).toISOString().replace(".000Z", ".000000Z");
+      let m;
+      if ((m = /^\/addresses\/(0x[0-9a-fA-F]{40})\/transactions$/.exec(bsm[2]))) {
+        if (q.filter !== "from") return good({ items: [], next_page_params: null });
+        let items = m[1].toLowerCase() === String(dd.user).toLowerCase() ? logs.map(l => ({ hash: l.transactionHash, method: "executeSwap", to: { hash: l.address }, timestamp: iso(l.ts), result: "success", status: "ok", block_number: l.blockNumber, _ts: l.ts })) : [];
+        for (let i = 0; i < (bs.noise || 0); i++) items.push({ hash: "0x" + (0xe00 + i).toString(16).padStart(64, "0"), method: "transfer", to: { hash: "0x" + "ee".repeat(20) }, timestamp: iso(Math.max(...items.map(x => x._ts), 0) - 10 - i), result: "success", status: "ok", block_number: 1, _ts: Math.max(...items.map(x => x._ts), 0) - 10 - i });
+        for (let i = 0; i < (bs.failed || 0); i++) items.push({ hash: "0x" + (0xf00 + i).toString(16).padStart(64, "0"), method: "executeSwap", to: { hash: logs.length ? logs[0].address : "0x" + "ee".repeat(20) }, timestamp: iso(Math.max(...items.map(x => x._ts), 0) + 1), result: "error", status: "error", block_number: 1, _ts: Math.max(...items.map(x => x._ts), 0) + 1 });   // تراکنشِ ناموفق به اجراکننده: نباید خوانده شود
+        items.sort((a, b) => b._ts - a._ts);
+        const size = bs.pageSize || 50, off = q.index ? Number(q.index) : 0, page = items.slice(off, off + size).map(x => { const y = Object.assign({}, x); delete y._ts; return y; });
+        const more = off + size < items.length;
+        return good({ items: page, next_page_params: more ? { block_number: page[page.length - 1].block_number, index: off + size, items_count: off + size } : null });
       }
-      if (q.module === "logs" && q.action === "getLogs") {
-        if (bs.status0) return good({ status: "0", message: bs.status0, result: [] });
-        const dd = window.__STUB_DAY__ || { user: "", swaps: [] };
-        const to = q.toBlock === "latest" ? Infinity : Number(q.toBlock), from = Number(q.fromBlock);
-        const logs = dayLogs(dd, bsm[1] === "robinhoodchain" ? RH_RPC : "https://base").filter(l => l.address === q.address.toLowerCase() && l.topics[0] === q.topic0 && l.topics[1] === q.topic1 && l.blockNumber >= from && l.blockNumber <= to);
-        let out = logs.map(l => ({ address: l.address, blockNumber: "0x" + l.blockNumber.toString(16), timeStamp: "0x" + l.ts.toString(16), transactionHash: l.transactionHash, topics: l.topics, data: l.data }));
-        if (bs.pad && out.length) { const o0 = out[0]; out = Array.from({ length: bs.pad }, () => o0); }
-        if (!out.length) return good({ status: "0", message: "No records found", result: [] });
-        return good({ status: "1", message: "OK", result: out });
+      if ((m = /^\/transactions\/(0x[0-9a-fA-F]{64})\/logs$/.exec(bsm[2]))) {
+        if (bs.logsFail) return { ok: false, status: 500, headers: { get: () => null }, json: async () => ({}) };
+        const l = logs.find(x => String(x.transactionHash).toLowerCase() === m[1].toLowerCase());
+        if (!l) return good({ items: [], next_page_params: null });
+        const noise = { address: { hash: "0x" + "ab".repeat(20) }, topics: [fakeId("Transfer(address,address,uint256)"), null, null, null], data: "0x" + w32(1), block_timestamp: iso(l.ts), transaction_hash: l.transactionHash };
+        const lg = { address: { hash: l.address }, topics: l.topics.concat([null]), data: l.data, block_timestamp: iso(l.ts), transaction_hash: l.transactionHash };
+        return good({ items: [noise, lg], next_page_params: null });
       }
-      return good({ status: "0", message: "NOTOK", result: null });
+      return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}) };
     }
     if (!u.includes("api.geckoterminal.com")) {
       if (realFetch) return realFetch(url, opts);
@@ -533,9 +544,10 @@
         return { ok: false, status: 429, json: async () => ({}) };
       const m = u.match(/limit=(\d+)/);
       const n = m ? Math.min(300, +m[1]) : 96;
-      const step = 900;                     // ۱۵ دقیقه
+      const real = window.__STUB_OHLCV_REAL__, pm = u.match(/\/ohlcv\/(minute|hour|day)\?aggregate=(\d+)/);
+      const step = real && pm ? { minute: 60, hour: 3600, day: 86400 }[pm[1]] * +pm[2] : 900;   // دور ۳: با __STUB_OHLCV_REAL__ فاصلهٔ شمع‌ها به aggregate می‌خورد و زنده به «حالا» ختم می‌شود
       const bm = u.match(/before_timestamp=(\d+)/);   // ۹ دسامبر: «روزِ انتخابی» — شمع‌ها به before_timestamp ختم می‌شوند
-      const t0 = (bm ? +bm[1] : 1785000000) - n * step;
+      const t0 = (bm ? +bm[1] : real ? Math.floor(Date.now() / 1000) : 1785000000) - n * step;
       const list = [];
       for (let i = 0; i < n; i++) {
         const base = 1900;

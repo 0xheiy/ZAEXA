@@ -10647,6 +10647,7 @@ async def main():
         await check_mobile_compact(p, errors)
         await check_pools_fit(p, errors)
         await check_watch_native(p, errors)
+        await check_mw_cache(p, errors)
         await check_watch_robinhood(p, errors)
         await check_watch_preserve(p, errors)
         await check_rh_share(p, errors)
@@ -27356,72 +27357,101 @@ async def check_chart_day(p, errors):
         # ---- [own explorer] ----
         from urllib.parse import urlparse as _urlparse, parse_qs as _parse_qs
         BS_RESET = "() => { window.__STUB_BS_REQS__ = []; window.__STUB_DAYLOG_REQS__ = []; window.__STUB_BLOCK_REQS__ = []; }"
-        V5, V6 = "0x15e511bf2ea1a0f50f25e973d57dce0d01946b6d", "0x5f3fccff3339daa9ea7d2ebc3f77017d65467132"
+        BSN = "() => window.__STUB_BS_REQS__.length"
         env = FbEnv(b, origin, errs)
         pg = await open_day(env)
-        await pg.evaluate("() => { window.__STUB_BS__ = {}; }")
+        await pg.evaluate("() => { window.__STUB_BS__ = {failed: 2}; }")
         await pg.evaluate(BS_RESET)
         info = await pick(pg, 1, 12)
         await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 12", timeout=25000)
         await pg.wait_for_timeout(300)
         reqs = await pg.evaluate("() => window.__STUB_BS_REQS__")
-        qs = [_parse_qs(_urlparse(u).query) for u in reqs]
-        blk = [q for q in qs if q["module"] == ["block"]]
-        lgs = [q for q in qs if q["module"] == ["logs"]]
         me = await pg.evaluate("() => window.__DAY.me")
-        assert all(u.startswith("https://base.blockscout.com/api?") for u in reqs), "[own explorer] requests go straight to the Base Blockscout API: %s" % reqs
-        assert sorted((q["closest"][0], q["timestamp"][0]) for q in blk) == sorted([("after", str(info["start"])), ("before", str(info["start"] + 86400))]), "[own explorer] getblocknobytime: after for the start, before for the end: %s" % blk
-        assert len(lgs) == 2 and {q["address"][0] for q in lgs} == {V5, V6} and len({q["topic0"][0] for q in lgs}) == 2, "[own explorer] one getLogs per executor (v5 and v6, each with its own topic0): %s" % lgs
-        assert all(q["topic1"][0] == "0x" + "0" * 24 + me[2:] and q["topic0_1_opr"] == ["and"] and q["fromBlock"][0].isdigit() and q["toBlock"][0].isdigit() for q in lgs), "[own explorer] topic1 is the user padded to 32 bytes, lowercase, with topic0_1_opr=and: %s" % lgs
+        assert all(u.startswith("https://base.blockscout.com/api/v2/") for u in reqs) and not [u for u in reqs if "/api?" in u or "module=" in u], "[own explorer] only REST v2 endpoints, never /api?module=: %s" % reqs
+        txr = [u for u in reqs if "/transactions?" in u]
+        lgr = [u for u in reqs if u.endswith("/logs")]
+        assert len(txr) == 1 and txr[0] == "https://base.blockscout.com/api/v2/addresses/%s/transactions?filter=from" % me, "[own explorer] one address-transactions call (filter=from, lowercase address): %s" % txr
+        assert len(lgr) == 12 and len(set(lgr)) == 12, "[own explorer] one logs call per matching transaction: %s" % lgr
         counts = await pg.evaluate("() => [(window.__STUB_DAYLOG_REQS__ || []).length, (window.__STUB_BLOCK_REQS__ || []).length]")
-        assert counts == [0, 0], "[own explorer] no eth_getLogs and no getBlock on the RPC when the explorer answers (timestamps come from the logs): %s" % counts
+        assert counts == [0, 0], "[own explorer] no eth_getLogs and no getBlock on the RPC when the explorer answers: %s" % counts
         s = await pg.evaluate(DAY_ST)
         times = await pg.evaluate("() => [...document.querySelectorAll('#baseHeroRow .zxOwnRow')].map(r => r.children[0].textContent)")
         assert s["n"] == 12 and all(re.match(r"^\d\d:\d\d$", t) for t in times) and s["own"] == 8, "[own explorer] 12 swaps, exact times, 8 circles of the chart's token: %s %s" % (s, times)
         leak = await pg.evaluate("() => { const me = window.__DAY.me.slice(2).toLowerCase(), hit = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if ((k + localStorage.getItem(k)).toLowerCase().includes(me)) hit.push(k); } return hit; }")
         assert leak == [], "[own explorer] the wallet address is never stored: %s" % leak
-        # کشِ بازهٔ گذشته: همان بازه دوباره، بی‌درخواستِ تازه
+        # کش: بازهٔ گذشته و لاگِ تراکنش‌ها برای همیشه
         await pg.click("#baseHeroRow [data-dayx]")
         await pg.wait_for_function("() => !zxDay && document.querySelector('#plot svg')", timeout=20000)
-        await pg.wait_for_timeout(1500)           # نمودارِ زنده خودش بازهٔ زنده‌اش را می‌خواند؛ بعد از آن می‌شماریم
-        n_bs = len(await pg.evaluate("() => window.__STUB_BS_REQS__"))
+        await pg.wait_for_timeout(1500)
+        n_bs = await pg.evaluate(BSN)
         await cal_pick(pg, info["key"])
         await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 12", timeout=25000)
-        assert len(await pg.evaluate("() => window.__STUB_BS_REQS__")) == n_bs, "[own explorer] a past range is cached for the session: no new explorer request"
+        assert await pg.evaluate(BSN) == n_bs, "[own explorer] a past range is cached for the session: no new explorer request"
+        # لاگِ تراکنش‌ها برای همیشه در حافظه: با پاک‌شدنِ کشِ بازه فقط فهرستِ تراکنش‌ها دوباره پرسیده می‌شود، لاگ‌ها نه
+        await pg.click("#baseHeroRow [data-dayx]")
+        await pg.wait_for_function("() => !zxDay && document.querySelector('#plot svg')", timeout=20000)
+        await pg.wait_for_timeout(1500)
+        await pg.evaluate("() => { ownCache.clear(); }")
+        await pg.evaluate(BS_RESET)
+        await cal_pick(pg, info["key"])
+        await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 12", timeout=25000)
+        rq = await pg.evaluate("() => window.__STUB_BS_REQS__")
+        assert [u for u in rq if "/transactions?" in u] and not [u for u in rq if u.endswith("/logs")], "[own explorer] decoded tx logs are cached for good: re-reading the same day asks the list again but no /logs call: %s" % rq
         # شکستِ اکسپلورر، بازه ≤۷ روز: پشتیبانِ زنجیره
-        for variant, off in (({"fail": True}, 2), ({"notJson": True}, 3), ({"status0": "Max rate limit reached"}, 4), ({"blockFail": True}, 5)):
-            await pg.evaluate("(v) => { window.__STUB_BS__ = v; window.__STUB_DAYLOG_REQS__ = []; }", variant)
+        for variant, off in (({"fail": True}, 2), ({"notJson": True}, 3), ({"rate": {"reset": 1023569}}, 4), ({"logsFail": True}, 5)):
+            await pg.evaluate("(v) => { window.__STUB_BS__ = v; window.__STUB_DAYLOG_REQS__ = []; ownTxCache.clear(); }", variant)
             await pick(pg, off, 6)
             await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 6", timeout=40000)
             nrpc = await pg.evaluate("() => window.__STUB_DAYLOG_REQS__.length")
             assert nrpc > 0, "[own explorer] explorer failing (%s) on a one-day range falls back to the chain: %s" % (variant, nrpc)
+        # ۴۲۹ با reset کوتاه: یک‌بار صبر و دوباره، بی‌پشتیبان
+        await pg.evaluate("() => { window.__STUB_BS__ = {rateFirst: {reset: 400}}; window.__STUB_DAYLOG_REQS__ = []; window.__STUB_BS_REQS__ = []; }")
+        await pick(pg, 6, 6)
+        await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 6", timeout=40000)
+        rq = await pg.evaluate("() => [window.__STUB_BS_REQS__.slice(0, 2), window.__STUB_DAYLOG_REQS__.length]")
+        assert rq[0][0] == rq[0][1] and rq[1] == 0, "[own explorer] a 429 whose x-ratelimit-reset is <= 3 s is waited out and the same call retried once, with no chain fallback: %s" % rq
+        # صفحه‌بندی با next_page_params
+        await pg.evaluate("() => { window.__STUB_BS__ = {pageSize: 3}; window.__STUB_BS_REQS__ = []; }")
+        await pick(pg, 7, 12)
+        await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 12", timeout=40000)
+        txr = [u for u in await pg.evaluate("() => window.__STUB_BS_REQS__") if "/transactions?" in u]
+        q2 = _parse_qs(_urlparse(txr[1]).query)
+        assert len(txr) == 4 and q2.get("filter") == ["from"] and q2.get("index") == ["3"] and q2.get("items_count") == ["3"] and "block_number" in q2, "[own explorer] next pages repeat the URL with every next_page_params key: %s" % txr
+        # ۶ صفحه بدونِ رسیدن به شروعِ بازه: ناقص
+        await pg.evaluate("() => { window.__STUB_BS__ = {pageSize: 1}; window.__STUB_BS_REQS__ = []; }")
+        await pick(pg, 8, 12)
+        await pg.wait_for_function("() => /Only part of this day/.test(document.querySelector('#baseHeroRow .zxOwnDay').innerText)", timeout=40000)
+        s = await pg.evaluate(DAY_ST)
+        txr = [u for u in await pg.evaluate("() => window.__STUB_BS_REQS__") if "/transactions?" in u]
+        assert len(txr) == 6 and s["n"] == 6, "[own explorer] paging stops after 6 pages and the list is marked partial: %s %s" % (len(txr), s["n"])
+        # بیش از ۴۰ تراکنش: ۴۰ تا و ناقص
+        await pg.evaluate("() => { window.__STUB_BS__ = {}; window.__STUB_BS_REQS__ = []; ownTxCache.clear(); }")
+        await pick(pg, 9, 45)
+        await pg.wait_for_function("() => /Only part of this day/.test(document.querySelector('#baseHeroRow .zxOwnDay').innerText)", timeout=60000)
+        lg = [u for u in await pg.evaluate("() => window.__STUB_BS_REQS__") if u.endswith("/logs")]
+        assert len(lg) == 40, "[own explorer] at most 40 transactions are read, the rest marks the list partial: %s" % len(lg)
         # شکستِ اکسپلورر، بازه >۷ روز: «نمی‌دانم»، بی‌پشتیبان
         today = await pg.evaluate("() => zxLocalKey(new Date())")
         a10 = await pg.evaluate("(k) => zxKeyAdd(k, -10)", today)
         b1 = await pg.evaluate("(k) => zxKeyAdd(k, -1)", today)
-        await pg.evaluate("() => { window.__STUB_BS__ = {status0: 'Max rate limit reached'}; window.__STUB_DAYLOG_REQS__ = []; }")
+        await pg.evaluate("() => { window.__STUB_BS__ = {rate: {reset: 1023569}}; window.__STUB_DAYLOG_REQS__ = []; }")
         await pg.evaluate(DAY_SETUP, [1, 6, "wallet"])
         await cal_pick(pg, a10, b1)
         await pg.wait_for_function("() => /Unknown, not zero/.test(document.querySelector('#baseHeroRow .zxOwnDay').innerText)", timeout=40000)
         t = (await pg.evaluate(DAY_ST))["text"]
-        assert "No Zaexa swaps" not in t and await pg.evaluate("() => window.__STUB_DAYLOG_REQS__.length") == 0, "[own explorer] explorer failing on a 10-day range is Unknown (no chain fallback beyond 7 days), never none: %s" % t
-        # همان بازه با اکسپلورر سالم: ۶ سواپ؛ عنوانِ بازه
+        assert "No Zaexa swaps" not in t and await pg.evaluate("() => window.__STUB_DAYLOG_REQS__.length") == 0, "[own explorer] explorer rate-limited on a 10-day range is Unknown (no chain fallback beyond 7 days), never none: %s" % t
         await pg.evaluate("() => { window.__STUB_BS__ = {}; }")
         await cal_pick(pg, a10, b1)
         await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 6", timeout=40000)
         head = await pg.evaluate("() => document.querySelector('#baseHeroRow .zxOwnHead span').textContent")
         assert head.startswith("Your swaps on Zaexa · ") and " – " in head, "[own explorer] the list title names the range: %s" % head
-        # خالیِ کامل از اکسپلورر: «No records found» = جوابِ کامل
-        await pick(pg, 6, 0)
+        # خالیِ کامل
+        await pick(pg, 10, 0)
         await pg.wait_for_function("() => /No Zaexa swaps/.test(document.querySelector('#baseHeroRow .zxOwnDay').innerText)", timeout=25000)
         t = (await pg.evaluate(DAY_ST))["text"]
-        assert "incomplete" not in t and "Unknown" not in t, "[own explorer] 'No records found' is a complete empty answer: %s" % t
-        # ۱۰۰۰ نتیجه: ناقص
-        await pg.evaluate("() => { window.__STUB_BS__ = {pad: 1000}; }")
-        await pick(pg, 7, 3)
-        await pg.wait_for_function("() => /Only part of this day/.test(document.querySelector('#baseHeroRow .zxOwnDay').innerText)", timeout=40000)
+        assert "incomplete" not in t and "Unknown" not in t, "[own explorer] an empty transaction list is a complete empty answer: %s" % t
         await pg.context.close()
-        print("[own explorer] own swaps come from the Blockscout API straight from the browser (getblocknobytime after/before, one getLogs per executor with topic1 = padded user and topic0_1_opr=and), with times from the logs and no RPC log/block calls; past ranges are cached for the session; a failing explorer falls back to the chain for ranges up to 7 days and is Unknown beyond; 'No records found' is a complete empty answer; 1000 results are marked partial; the wallet address is never stored")
+        print("[own explorer] own swaps come from Blockscout REST v2 straight from the browser (address transactions filter=from, then one logs call per matching transaction, never /api?module=), with times from the explorer and no RPC log/block calls; past ranges and tx logs are cached; a 429 with a short x-ratelimit-reset is waited once, a long one (or any failure) falls back to the chain for ranges up to 7 days and is Unknown beyond; next_page_params paging, 6-page and 40-transaction caps mark the list partial; an empty list is a complete answer; the wallet address is never stored")
 
         # ---- [own live markers] ----
         env = FbEnv(b, origin, errs)
@@ -27433,26 +27463,204 @@ async def check_chart_day(p, errors):
             account = me; paintWallet(); }"""
         OWNC = "() => document.querySelectorAll('#plot svg circle.zxMkOwn').length"
         OWNB = "() => { const b = document.querySelector('#baseHeroRow .zxTools [data-own]'); return [b.disabled, b.title, b.classList.contains('on'), b.getAttribute('aria-pressed')]; }"
-        assert await pg.evaluate(OWNC) == 0, "[own live markers] no own marker before a wallet is connected"
+        await pg.evaluate("() => { window.__STUB_BS__ = {}; window.__STUB_BS_REQS__ = []; }")
+        assert await pg.evaluate(OWNC) == 0 and await pg.evaluate(BSN) == 0, "[own live markers] no own marker and no explorer request before a wallet is connected"
         await pg.evaluate(LIVE_JS)
         await pg.wait_for_function("() => document.querySelectorAll('#plot svg circle.zxMkOwn').length === 3", timeout=25000)
-        reqs = [_parse_qs(_urlparse(u).query) for u in await pg.evaluate("() => window.__STUB_BS_REQS__")]
-        lg = [q for q in reqs if q["module"] == ["logs"]]
-        assert lg and all(q["toBlock"] == ["latest"] for q in lg) and await pg.evaluate("() => [window.__STUB_DAYLOG_REQS__.length, window.__STUB_BLOCK_REQS__.length]") == [0, 0], "[own live markers] a live chart asks the explorer up to 'latest' and not the RPC: %s" % lg
+        reqs = await pg.evaluate("() => window.__STUB_BS_REQS__")
+        assert reqs and all("/api/v2/" in u for u in reqs) and await pg.evaluate("() => [window.__STUB_DAYLOG_REQS__.length, window.__STUB_BLOCK_REQS__.length]") == [0, 0], "[own live markers] a live chart asks the explorer (v2) and not the RPC: %s" % reqs
         assert await pg.evaluate(OWNB) == [False, "", True, "true"], "[own live markers] My swaps is enabled and pressed with a wallet: %s" % await pg.evaluate(OWNB)
         assert not [u for u in await pg.evaluate("() => window.__STUB_GT_URLS__") if "/trades" in u], "[own live markers] own markers never need GT /trades"
-        n_bs = len(await pg.evaluate("() => window.__STUB_BS_REQS__"))
+        n_bs = await pg.evaluate(BSN)
         await pg.click("#baseHeroRow .zxTools [data-own]")
         await pg.wait_for_timeout(300)
         assert await pg.evaluate(OWNC) == 0 and (await pg.evaluate(OWNB))[2:] == [False, "false"] and await pg.evaluate("() => localStorage.getItem('zx.chartMarks')") == "off", "[own live markers] My swaps off hides the circles and stores off"
+        await pg.evaluate("() => { account = null; paintWallet(); account = window.__DAY.me; paintWallet(); }")
+        await pg.wait_for_timeout(600)
+        assert await pg.evaluate(BSN) == n_bs and await pg.evaluate(OWNC) == 0, "[own live markers] with My swaps off a wallet change fetches nothing"
         await pg.click("#baseHeroRow .zxTools [data-own]")
         await pg.wait_for_function("() => document.querySelectorAll('#plot svg circle.zxMkOwn').length === 3", timeout=10000)
-        assert len(await pg.evaluate("() => window.__STUB_BS_REQS__")) == n_bs, "[own live markers] a live range is cached for 60s: turning My swaps on again asks nothing"
+        assert await pg.evaluate(BSN) == n_bs, "[own live markers] a live range is cached for 5 minutes: turning My swaps on again asks nothing"
         await pg.evaluate("() => { account = null; paintWallet(); }")
         await pg.wait_for_timeout(500)
         assert await pg.evaluate(OWNC) == 0 and (await pg.evaluate(OWNB))[:2] == [True, "Connect a wallet to see your swaps"], "[own live markers] disconnecting removes the circles and disables the pill: %s" % await pg.evaluate(OWNB)
+        ttl = await pg.evaluate("() => OWN_LIVE_TTL")
+        assert ttl == 300000, "[own live markers] the live cache is 5 minutes"
         await pg.context.close()
-        print("[own live markers] on a live (1D) chart, a connected wallet's own swaps from the explorer (up to 'latest', no RPC) draw as circles; My swaps off hides them and persists; a live range is cached for 60s; disconnecting removes them and disables the pill")
+        print("[own live markers] on a live (1D) chart, a connected wallet's own swaps from the explorer (v2, no RPC) draw as circles; nothing is fetched without a wallet or with My swaps off; a live range is cached for 5 minutes; disconnecting removes the circles and disables the pill")
+
+        # ---- [own markers real shape] ----
+        env = FbEnv(b, origin, errs)
+        env.cmc = lambda u: (200, {"candles": []})
+        pg = await env.open(hash_="#swap", vw=1440, vh=900, board=False, init=["window.__STUB_OHLCV_REAL__ = true;"])
+        await pg.wait_for_selector("#plot svg", timeout=20000)
+        await pg.wait_for_timeout(600)
+        RS_JS = """() => { const me = '0xabcdef0123456789abcdef0123456789abcdef01', Z = '0x' + '0'.repeat(40), usdc = BASE_TOKENS.find(t => t.symbol === 'USDC').address.toLowerCase();
+            const now = Math.floor(Date.now() / 1000), d1 = new Date(); d1.setDate(d1.getDate() - 1); d1.setHours(10, 20, 0, 0);
+            const t1 = Math.floor(d1.getTime() / 1000);
+            window.__STUB_HEAD_TS__ = now;
+            window.__STUB_DAY__ = {user: me, swaps: [
+                {ts: t1, ver: 6, tIn: usdc, tOut: Z, aIn: '1394550', aOut: '940910000000000', hash: '0x' + 'c1'.repeat(32)},
+                {ts: t1 + 3000, ver: 6, tIn: Z, tOut: usdc, aIn: '940670000000000', aOut: '1394550', hash: '0x' + 'c2'.repeat(32)}]};
+            window.__STUB_BS__ = {}; account = me; window.__DAY = {me, t1}; paintWallet(); }"""
+        await pg.evaluate(RS_JS)
+        # ساختارِ واقعی: tokenIn = ETH بومی، tokenOut = USDC
+        pair = await pg.evaluate("() => [tokenIn.symbol, !!tokenIn.native, tokenOut.symbol]")
+        assert pair == ["ETH", True, "USDC"], "[own markers real shape] the chart pair is ETH (native) -> USDC: %s" % pair
+        VERT_JS = """() => { const svg = document.querySelector('#plot svg'), d = chartData, t1 = window.__DAY.t1;
+            const vert = [...svg.querySelectorAll('path')].filter(p => p.getAttribute('fill') === 'none').map(p => [...p.getAttribute('d').matchAll(/[ML]([\\d.\\-]+),([\\d.\\-]+)/g)].map(m => [+m[1], +m[2]]))[0] || [];
+            const slot = ts => { let i = -1; d.forEach((p, k) => { if (p.t <= ts) i = k; }); return i; };
+            return {circles: [...svg.querySelectorAll('circle.zxMkOwn')].map(c => [+c.getAttribute('cx'), +c.getAttribute('cy')]), vert, s1: slot(t1), s2: slot(t1 + 3000), n: d.length, dated: !!d.dated, own: (d.own || []).map(o => [o.ts, o.buy, o.sell]), tf: document.getElementById('pxChg').textContent}; }"""
+        # ۱) بازهٔ ۵ روزه (hour agg 1)
+        today = await pg.evaluate("() => zxLocalKey(new Date())")
+        a5 = await pg.evaluate("(k) => zxKeyAdd(k, -5)", today)
+        b1 = await pg.evaluate("(k) => zxKeyAdd(k, -1)", today)
+        await cal_pick(pg, a5, b1)
+        await pg.wait_for_function("() => zxDay && chartData && chartData.dated && document.querySelectorAll('#plot svg circle.zxMkOwn').length > 0", timeout=30000)
+        g = await pg.evaluate(VERT_JS)
+        assert g["dated"] and len(g["circles"]) == 2 and len(g["own"]) == 2, "[own markers real shape] 5-day range: both swaps (USDC -> ETH sell, ETH -> USDC buy of USDC) draw a circle: %s" % g
+        assert [o[1:] for o in sorted(g["own"])] == [[False, True], [True, False]], "[own markers real shape] a swap with tIn=USDC is a sell and tOut=USDC a buy of the chart's token: %s" % g["own"]
+        for c, sl in zip(sorted(g["circles"]), sorted((g["s1"], g["s2"]))):
+            vx, vy = g["vert"][sl]
+            assert abs(c[0] - vx) <= 0.75 and abs(c[1] - vy) <= 0.75, "[own markers real shape] the circle sits on the vertex of its slot %s: %s vs %s" % (sl, c, (vx, vy))
+        # ۲) زنده ۱D و ۱W
+        await pg.evaluate("() => { const t = Math.floor(Date.now() / 1000) - 5 * 3600; window.__STUB_DAY__.swaps[0].ts = t; window.__STUB_DAY__.swaps[1].ts = t + 3000; window.__DAY.t1 = t; ownCache.clear(); }")
+        await pg.click("#baseHeroRow [data-dayx]")
+        await pg.wait_for_function("() => !zxDay && chartData && !chartData.dated", timeout=20000)
+        for tf_ in ("1D", "1W"):
+            await pg.click('#tfs [data-tf="%s"]' % tf_)
+            await pg.wait_for_function("(t) => !zxDay && chartData && !chartData.dated && document.getElementById('pxChg').textContent.includes(t)", arg=tf_, timeout=20000)
+            await pg.wait_for_function("() => chartData.own && chartData.own.length === 2", timeout=20000)
+            await pg.wait_for_timeout(300)
+            g = await pg.evaluate(VERT_JS)
+            assert len(g["circles"]) == 2 and g["s1"] >= 0 and g["s2"] >= 0, "[own markers real shape] live %s: both swaps drawn: %s" % (tf_, g)
+            for c, sl in zip(sorted(g["circles"]), sorted((g["s1"], g["s2"]))):
+                vx, vy = g["vert"][sl]
+                assert abs(c[0] - vx) <= 0.75 and abs(c[1] - vy) <= 0.75, "[own markers real shape] live %s: circle on the vertex of slot %s: %s vs %s" % (tf_, sl, c, (vx, vy))
+        await pg.context.close()
+        print("[own markers real shape] with the real data shape (chart ETH native -> USDC, swaps USDC -> zero-address ETH and ETH -> USDC) both swaps draw a circle on the vertex of their own slot on a 5-day range (hour agg) and on live 1D and 1W")
+
+        # ---- [chart toggles combos] ----
+        env = FbEnv(b, origin, errs)
+        env.cmc = lambda u: (200, {"candles": []})
+        pg = await env.open(hash_="#swap", vw=1440, vh=900, board=False, init=["window.__STUB_OHLCV_REAL__ = true;"])
+        await pg.wait_for_selector("#plot svg", timeout=20000)
+        await pg.wait_for_timeout(600)
+        await pg.evaluate(RS_JS)
+        await pg.evaluate("() => { const D = chartData, last = D[D.length - 1].t; window.__STUB_DAY__.swaps[0].ts = last - 1800; window.__STUB_DAY__.swaps[1].ts = last - 7200; window.__DAY.t1 = last - 7200; ownCache.clear(); ownS = null; ownEnsure(); }")
+        ST = """() => { const q = s => document.querySelector('#baseHeroRow .zxTools ' + s), o = q('[data-own]'), l = q('[data-lg]');
+            return {own: [o.classList.contains('on'), o.disabled, o.getAttribute('aria-pressed')], lg: [l.classList.contains('on'), l.disabled, l.title, l.getAttribute('aria-pressed')],
+                    circles: document.querySelectorAll('#plot svg circle.zxMkOwn').length, tri: document.querySelectorAll('#plot svg polygon.zxMkLg').length}; }"""
+        # صفرِ حالت: My swaps روشن (پیش‌فرض)، Large خاموش
+        await pg.evaluate("() => { localStorage.setItem('zx.chartMarks', 'on'); localStorage.setItem('zx.chartLarge', 'off'); }")
+        await pg.evaluate("() => { chartMarksSet(true); chartLargeSet(false); loadChart(); }")
+        await pg.wait_for_function("() => document.querySelectorAll('#plot svg').length === 1 && !document.getElementById('pxChg').textContent.includes('—')", timeout=20000)
+        await pg.wait_for_timeout(2500)
+        async def click_and_state(sel, want_own, want_lg_on, label, tri_min):
+            before = await pg.evaluate(ST)
+            await pg.click("#baseHeroRow .zxTools " + sel)
+            await pg.wait_for_timeout(1800)
+            st = await pg.evaluate(ST)
+            key = "own" if "own" in sel else "lg"
+            assert st[key][0] != before[key][0], "[chart toggles combos] %s: the click must flip the pill: %s -> %s" % (label, before[key], st[key])
+            assert st["lg"][0] == want_lg_on and st["own"][0] == want_own, "[chart toggles combos] %s: pills %s" % (label, st)
+            assert (st["circles"] > 0) == want_own, "[chart toggles combos] %s: own circles must be %s: %s" % (label, want_own, st)
+            assert (st["tri"] > 0) == want_lg_on, "[chart toggles combos] %s: large triangles must be %s: %s" % (label, want_lg_on, st)
+            return st
+        await pg.wait_for_function("() => document.querySelectorAll('#plot svg circle.zxMkOwn').length > 0", timeout=20000)
+        st0 = await pg.evaluate(ST)
+        assert st0["own"][:2] == [True, False] and st0["lg"][:2] == [False, False] and st0["tri"] == 0, "[chart toggles combos] live 1D start: %s" % st0
+        await pg.evaluate("() => { const D = chartData, last = D[D.length - 1].t; D.trades = [{ts: last - 600, usd: 5000, buy: true, sell: false}]; }")
+        await click_and_state("[data-lg]", True, True, "live 1D: large on, own on", 1)
+        await click_and_state("[data-own]", False, True, "live 1D: own off, large on", 1)
+        await click_and_state("[data-lg]", False, False, "live 1D: both off", 0)
+        await click_and_state("[data-own]", True, False, "live 1D: own on, large off", 0)
+        # بازهٔ ۵ روزه: Large غیرفعال با title؛ My swaps درست کار می‌کند — با Large *روشن* در حافظه
+        await pg.evaluate("() => { chartLargeSet(true); zxToolsSync(); }")
+        await pg.evaluate(RS_JS)
+        today = await pg.evaluate("() => zxLocalKey(new Date())")
+        a5 = await pg.evaluate("(k) => zxKeyAdd(k, -5)", today)
+        b1 = await pg.evaluate("(k) => zxKeyAdd(k, -1)", today)
+        await cal_pick(pg, a5, b1)
+        await pg.wait_for_function("() => zxDay && chartData && chartData.dated && document.querySelectorAll('#plot svg circle.zxMkOwn').length > 0", timeout=30000)
+        st = await pg.evaluate(ST)
+        assert st["lg"][1] is True and st["lg"][2] == "Large trades cover the last 24 hours (1H and 1D)" and st["lg"][0] is False and st["tri"] == 0, "[chart toggles combos] a range chart disables Large trades with the title: %s" % st
+        before = await pg.evaluate("() => localStorage.getItem('zx.chartLarge')")
+        await pg.click("#baseHeroRow .zxTools [data-own]", timeout=3000)
+        await pg.wait_for_timeout(700)
+        st = await pg.evaluate(ST)
+        assert st["own"][0] is False and st["circles"] == 0, "[chart toggles combos] range + large pref on: My swaps off hides the circles: %s" % st
+        await pg.click("#baseHeroRow .zxTools [data-own]", timeout=3000)
+        await pg.wait_for_timeout(700)
+        st = await pg.evaluate(ST)
+        assert st["own"][0] is True and st["circles"] > 0, "[chart toggles combos] range + large pref on: My swaps on brings them back: %s" % st
+        # ... و با My swaps روشن، کلیک روی Large (غیرفعال) چیزی را عوض نمی‌کند
+        assert await pg.evaluate("() => localStorage.getItem('zx.chartLarge')") == before, "[chart toggles combos] the disabled Large pill changes nothing"
+        # ۱W زنده: Large غیرفعال
+        await pg.click("#baseHeroRow [data-dayx]")
+        await pg.wait_for_function("() => !zxDay && chartData && !chartData.dated", timeout=20000)
+        await pg.click('#tfs [data-tf="1W"]')
+        await pg.wait_for_function("() => !zxDay && document.getElementById('pxChg').textContent.includes('1W') && document.querySelector('#plot svg')", timeout=20000)
+        await pg.wait_for_timeout(500)
+        st = await pg.evaluate(ST)
+        assert st["lg"][1] is True and st["lg"][2] == "Large trades cover the last 24 hours (1H and 1D)" and st["tri"] == 0, "[chart toggles combos] live 1W disables Large trades: %s" % st
+        await pg.click('#tfs [data-tf="1H"]')
+        await pg.wait_for_function("() => document.getElementById('pxChg').textContent.includes('1H') && document.querySelector('#plot svg')", timeout=20000)
+        await pg.wait_for_timeout(500)
+        assert (await pg.evaluate(ST))["lg"][1] is False, "[chart toggles combos] live 1H keeps Large trades enabled"
+        await pg.context.close()
+        print("[chart toggles combos] on live 1D every combination of My swaps and Large trades draws exactly the right markers and each click flips its pill; on a 5-day range and on live 1W the Large trades pill is disabled with the 24-hour title while My swaps keeps working (also with Large on in storage); live 1H keeps Large enabled")
+
+        # ---- [chart head stable] ----
+        HEAD_JS = """() => { const t = document.querySelector('#baseHeroRow .chartTop'), m = t.querySelector(':scope > .zxMode'), f = t.querySelector(':scope > .tfs:not(.zxMode)'), l = t.firstElementChild, tl = l.querySelector('.zxTools');
+            const c0 = t.closest('.card').getBoundingClientRect(); const r = e => { const b = e.getBoundingClientRect(); return [b.left - c0.left, b.top - c0.top, b.width, b.height]; };
+            return {mode: r(m), tfs: r(f), left: r(l), tools: r(tl), px: r(document.getElementById('pxNow'))}; }"""
+        close_to = lambda a, b_: all(abs(x - y) <= 1 for x, y in zip(a, b_))
+        for vw, vh in ((1440, 900), (390, 844)):
+            env = FbEnv(b, origin, errs)
+            pg = await open_day(env, vw=vw, vh=vh)
+            await pg.evaluate("() => { account = '0xabcdef0123456789abcdef0123456789abcdef01'; zxToolsSync(); }")
+            base = await pg.evaluate(HEAD_JS)
+            states = []
+
+            async def snap(label):
+                h = await pg.evaluate(HEAD_JS)
+                states.append((label, h))
+                assert close_to(h["mode"], base["mode"]) and close_to(h["tfs"], base["tfs"]), "[chart head stable] %dpx %s: the Line|Candles and timeframe groups moved: %s vs %s" % (vw, label, {"mode": h["mode"], "tfs": h["tfs"]}, {"mode": base["mode"], "tfs": base["tfs"]})
+                assert abs(h["tools"][0] - base["tools"][0]) <= 1 and abs(h["tools"][1] - base["tools"][1]) <= 1 and abs(h["tools"][3] - base["tools"][3]) <= 1, "[chart head stable] %dpx %s: the tools row moved or changed height: %s vs %s" % (vw, label, h["tools"], base["tools"])
+            if vw >= 1000:
+                assert base["mode"][1] < base["tools"][1] and base["tfs"][0] > base["left"][0] + 100 and abs(base["mode"][1] - base["tfs"][1]) <= 1, "[chart head stable] desktop: Line|Candles and the timeframes share the top row on the right: %s" % base
+            await pg.click("#baseHeroRow .zxTools [data-own]")
+            await pg.wait_for_timeout(300)
+            await snap("after My swaps")
+            await pg.click("#baseHeroRow .zxTools [data-lg]")
+            await pg.wait_for_timeout(300)
+            await snap("after Large trades")
+            await pg.evaluate("() => { panel('pxNow').textContent = '—'; panel('pxChg').textContent = ''; chartMsg('Loading price history…'); }")
+            await snap("price loading")
+            await pg.evaluate("() => { loadChart(); }")
+            await pg.wait_for_function("() => document.querySelector('#plot svg')", timeout=20000)
+            today = await pg.evaluate("() => zxLocalKey(new Date())")
+            a10 = await pg.evaluate("(k) => zxKeyAdd(k, -10)", today)
+            b1 = await pg.evaluate("(k) => zxKeyAdd(k, -1)", today)
+            await cal_pick(pg, a10, b1)
+            await pg.evaluate("() => { panel('pxNow').textContent = '—'; panel('pxChg').textContent = ''; chartMsg('Loading price history…'); }")
+            await snap("range loading")
+            await pg.wait_for_function("() => zxDay && document.querySelector('#plot svg') && chartData.dated", timeout=20000)
+            await snap("10-day range")
+            await pg.click("#baseHeroRow .zxTools [data-day]")
+            await pg.click(CAL + ' [data-pre="30"]')
+            await pg.click(CAL + " [data-apply]")
+            await pg.wait_for_function("() => zxDay && document.querySelector('#plot svg') && chartData.dated && document.querySelector('#baseHeroRow [data-dl]').textContent.includes('–')", timeout=20000)
+            lbl = await pg.evaluate("() => document.querySelector('#baseHeroRow [data-dl]').textContent")
+            await snap("longest label (%s)" % lbl)
+            ov = await pg.evaluate("() => { const t = document.querySelector('#baseHeroRow .zxTools'), c = t.closest('.card').getBoundingClientRect(), r = t.getBoundingClientRect(); return [r.right <= c.right, document.documentElement.scrollWidth <= innerWidth]; }")
+            assert ov == [True, True], "[chart head stable] %dpx the tools row stays inside the card with the longest label: %s" % (vw, ov)
+            await pg.click("#baseHeroRow [data-dayx]")
+            await pg.wait_for_function("() => !zxDay && document.querySelector('#plot svg')", timeout=20000)
+            await snap("back to live")
+            await pg.context.close()
+        print("[chart head stable] at 1440 and 390px the Line|Candles and timeframe groups (and the tools row) keep the same rects within 1px in live, after My swaps, after Large trades, while the price loads, while a 10-day range loads and is shown, with the longest range label and back to live")
 
         # ---- [own day list] ----
         env = FbEnv(b, origin, errs)
@@ -29325,6 +29533,106 @@ async def rhw_open(env, hash_="#swap", vw=1440, vh=900, seed=None, reqs=None, rh
     if rh:
         await pg.wait_for_function("() => typeof activeChain !== 'undefined' && activeChain === 'robinhood' && typeof savedWatchReady !== 'undefined' && savedWatchReady", timeout=25000)
     return pg
+
+
+async def check_mw_cache(p, errors):
+    """[mw cache] دور ۳: دادهٔ نوار بازار (tokens/multi و ohlcv ساعتیِ اسپارک‌لاین) در لایهٔ ماندگار ۱۵ دقیقه می‌ماند؛
+    بارگذاریِ دوباره درخواستِ بازارِ تازه نمی‌فرستد و هنگام پس‌کشیدنِ GT مقدارهای ذخیره‌شده به جای «—» می‌مانند."""
+    srv, origin = ch_serve()
+    b = await p.chromium.launch()
+    errs = []
+    old_persist, old_route = GT_PERSIST_OFF["on"], GT_ROUTE_DEFAULT["on"]
+    GT_PERSIST_OFF["on"] = False
+    GT_ROUTE_DEFAULT["on"] = False
+    st = {"down": False}
+    is_mw = lambda u: ("/tokens/multi/" in u and "," in u) or ("/ohlcv/hour" in u and "aggregate=1&limit=25" in u)
+
+    def gt(path):
+        if st["down"]:
+            return (429, {})
+        pl = "/" + path.split("?")[0].lstrip("/")
+        m = re.match(r"^/networks/(base|solana)/tokens/multi/(.+)$", pl)
+        if m:
+            return (200, {"data": [{"attributes": {"address": a, "price_usd": "%.4f" % (100 + i)}} for i, a in enumerate(m.group(2).split(","))]})
+        m = re.match(r"^/networks/(base|solana)/tokens/([^/]+)/pools$", pl)
+        if m:
+            chain, a = m.group(1), m.group(2)
+            return (200, {"data": [{"id": "%s_pool%s" % (chain, a[-6:]), "attributes": {"address": "0x" + a[-6:].rjust(40, "a")},
+                                    "relationships": {"base_token": {"data": {"id": "%s_%s" % (chain, a)}}, "quote_token": {"data": {"id": "%s_other" % chain}}}}]})
+        if re.match(r"^/networks/(base|solana)/pools/([^/]+)/ohlcv/hour$", pl):
+            now = int(__import__("time").time())
+            return (200, {"data": {"attributes": {"ohlcv_list": [[now - (24 - k) * 3600, 0, 0, 0, 100 + k * 0.5, 0] for k in range(25)]}}})
+        return None
+    mw = lambda env: len([u for u in env.calls if is_mw(u)])
+    PR = "() => [...document.querySelectorAll('.marketWatch[data-chain=base] .watchPrice')].map(e => e.textContent)"
+    SPK = "() => document.querySelectorAll('.marketWatch[data-chain=base] .watchSpark svg').length"
+    try:
+        env = FbEnv(b, origin, errs)
+        env.gt = gt
+        pg = await env.open("#swap", vw=1440, vh=900, board=False)
+        await pg.wait_for_function("() => document.querySelectorAll('.marketWatch[data-chain=base] .watchSpark svg').length >= 3", timeout=30000)
+        await pg.wait_for_timeout(1500)
+        n_mw = mw(env)
+        assert n_mw >= 4, "[mw cache] a fresh load must request tokens/multi and the hourly series: %s" % env.calls
+        pr0 = await pg.evaluate(PR)
+        assert pr0 and all(x != "\u2014" for x in pr0), "[mw cache] prices painted after the first load: %s" % pr0
+        print("[mw cache] measured GT requests on a fresh #swap load (direct + proxy): %d total, %d of them market-watch" % (len(env.calls), n_mw))
+        # در همان نشست: ۵ دقیقه بعد (بی‌پاک‌کردنِ حافظه) هنوز تازه است
+        env.calls.clear()
+        await pg.evaluate("() => { marketWatchCache.forEach(v => { v.t = 0; }); window.__o = Date.now.bind(Date); Date.now = () => window.__o() + 5 * 60000; refreshMarketWatch(); }")
+        await pg.wait_for_timeout(1500)
+        assert mw(env) == 0, "[mw cache] in the same session the strip data is still fresh after 5 minutes: %s" % [u for u in env.calls if is_mw(u)]
+        await pg.evaluate("() => { Date.now = window.__o; }")
+        env.calls.clear()
+        await pg.reload()
+        await pg.wait_for_function("() => document.querySelectorAll('.marketWatch[data-chain=base] .watchSpark svg').length >= 3", timeout=30000)
+        await pg.wait_for_timeout(1500)
+        print("[mw cache] measured GT requests on a reload of #swap inside 15 minutes: %d total, %d of them market-watch" % (len(env.calls), mw(env)))
+        assert mw(env) == 0, "[mw cache] a reload inside 15 minutes must send no market-watch request: %s" % [u for u in env.calls if is_mw(u)]
+        assert await pg.evaluate(PR) == pr0, "[mw cache] the strip repaints the cached values"
+        # +۱۴ دقیقه هنوز تازه؛ +۱۶ دقیقه کهنه
+        await pg.evaluate("() => { gtCache.clear(); marketWatchCache.forEach(v => { v.t = 0; }); window.__o = Date.now.bind(Date); Date.now = () => window.__o() + 14 * 60000; refreshMarketWatch(); }")
+        await pg.wait_for_timeout(2000)
+        assert mw(env) == 0, "[mw cache] at +14 min the entries are still fresh (15 min TTL): %s" % [u for u in env.calls if is_mw(u)]
+        await pg.evaluate("() => { gtCache.clear(); marketWatchCache.forEach(v => { v.t = 0; }); Date.now = () => window.__o() + 16 * 60000; refreshMarketWatch(); }")
+        await pg.wait_for_timeout(2500)
+        assert mw(env) >= 4, "[mw cache] past 15 minutes the market data is fetched again: %s" % mw(env)
+        await pg.context.close()
+        # اندازه‌گیریِ «قبل/بعد»: بازگشت به صفحه پس از ۵ دقیقه (TTLِ قدیمیِ ۶۰ ثانیه‌ایِ tokens/multi گذشته، ۱۵ دقیقه‌ایِ تازه نه)
+        env3 = FbEnv(b, origin, errs)
+        env3.gt = gt
+        pg = await env3.open("#swap", vw=1440, vh=900, board=False)
+        await pg.wait_for_function("() => document.querySelectorAll('.marketWatch[data-chain=base] .watchSpark svg').length >= 3", timeout=30000)
+        await pg.wait_for_timeout(1000)
+        await pg.context.add_init_script("(function(){var o=Date.now.bind(Date);Date.now=function(){return o()+300000;};})()")
+        env3.calls.clear()
+        await pg.reload()
+        await pg.wait_for_function("() => document.querySelectorAll('.marketWatch[data-chain=base] .watchSpark svg').length >= 3", timeout=30000)
+        await pg.wait_for_timeout(1500)
+        print("[mw cache] measured GT requests on a return to #swap after 5 minutes: %d total, %d of them market-watch" % (len(env3.calls), mw(env3)))
+        assert mw(env3) == 0, "[mw cache] 5 minutes later the market-watch data still comes from the persistent cache: %s" % [u for u in env3.calls if is_mw(u)]
+        await pg.context.close()
+        # GT پس می‌کشد: دادهٔ ذخیره‌شده می‌ماند، «—» نمی‌شود
+        env2 = FbEnv(b, origin, errs)
+        env2.gt = gt
+        st["down"] = False
+        pg = await env2.open("#swap", vw=1440, vh=900, board=False)
+        await pg.wait_for_function("() => document.querySelectorAll('.marketWatch[data-chain=base] .watchSpark svg').length >= 3", timeout=30000)
+        await pg.wait_for_timeout(800)
+        pr0 = await pg.evaluate(PR)
+        st["down"] = True
+        await pg.evaluate("() => { gtCache.clear(); marketWatchCache.forEach(v => { v.t = 0; }); refreshMarketWatch(); }")
+        await pg.wait_for_timeout(2500)
+        pr2 = await pg.evaluate(PR)
+        assert pr2 == pr0 and all(x != "\u2014" for x in pr2), "[mw cache] with GT down the strip keeps its cached values: %s vs %s" % (pr2, pr0)
+        assert await pg.evaluate(SPK) >= 3, "[mw cache] sparklines stay too"
+        await pg.context.close()
+        assert not errs, "[mw cache] console errors: %s" % errs
+        print("[mw cache] market-watch data (tokens/multi and the hourly sparkline series) persists 15 minutes: a reload sends no market request and repaints the same prices, still fresh at +14 min and refetched past 15, and with GT down the strip keeps the cached prices and sparklines instead of an em dash")
+    finally:
+        GT_PERSIST_OFF["on"], GT_ROUTE_DEFAULT["on"] = old_persist, old_route
+        await b.close()
+        srv.shutdown()
 
 
 async def check_watch_native(p, errors):

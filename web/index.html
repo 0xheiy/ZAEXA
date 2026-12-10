@@ -829,15 +829,28 @@ main:has(>#view-flow.on.fbOn){max-width:1360px}
 /* ۸ دسامبر — موبایل: «خط | شمع» و بازه‌ها در یک ردیف زیرِ قیمت (قبلاً دو ردیفِ جدا با ترازِ ناهمسان). در عرضِ خیلی کم باز هم می‌پیچد، بی‌سرریز. */
 @media (max-width:760px){.chartTop:has(>.zxMode)>div:first-child{flex-basis:100%}.chartTop>.tfs.zxMode{margin-left:0}.chartTop>.tfs.zxMode+.tfs{margin-left:auto}.chartTop>.tfs button{padding:6px 9px}}
 .tfs button:disabled{opacity:.5;cursor:default}
+/* دور ۳ — سرِ نمودار در همهٔ حالت‌ها ثابت: «خط | شمع» و بازه‌ها همیشه ردیفِ اولِ بالا-راست، قیمت و ابزارک سمتِ چپ.
+   دسکتاپ: بدونِ wrap؛ بلوکِ چپ جمع می‌شود (ابزارک در صورتِ نیاز داخلِ خودش می‌پیچد). خطِ درصد جای ثابت دارد (ارتفاعِ حالتِ «—» با حالتِ پر یکی است). */
+.chartTop .chg{min-height:20px;line-height:20px}
+.chartTop:has(>.zxMode)>div:first-child{min-width:0}
+@media (min-width:761px){
+  .chartTop:has(>.zxMode){flex-wrap:nowrap}
+  .chartTop:has(>.zxMode)>div:first-child{flex:1 1 0;min-width:0}
+  .chartTop:has(>.zxMode)>.tfs{flex:none}
+  .chartTop:has(>.zxMode)>.tfs button{padding:6px 10px}
+}
 .chartNote{padding:0 22px 8px;font-size:11.5px;color:var(--tx3)}
 .chartNote[hidden]{display:none}
 .zxTools{position:relative;display:flex;gap:4px;background:var(--card2);padding:4px;border-radius:999px;width:fit-content;margin-top:8px}
-.zxTools button{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;font-size:12.5px;color:var(--tx2);transition:.16s}
+.zxTools button{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:999px;font-size:12.5px;color:var(--tx2);transition:.16s}
 .zxTools button.on{background:var(--card);color:var(--tx);font-weight:620;box-shadow:var(--shs)}
 .zxTools svg{flex:none}
 .zxTools [data-dayx]{font-size:11px;line-height:1;padding:2px 3px;margin-right:-4px;color:var(--tx3);cursor:pointer}
 .zxTools button:disabled{opacity:.5;cursor:default}
-.zxTools{flex-wrap:wrap;max-width:100%}
+.zxTools{flex-wrap:nowrap;max-width:100%;box-sizing:border-box}
+.zxTools button{flex:none;white-space:nowrap}
+.zxTools button[data-day]{flex:0 1 auto;min-width:0}
+.zxTools [data-dl]{min-width:0;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:480px){.zxTools button{padding:6px 9px;gap:5px;font-size:12px}}
 /* دور ۲ — تقویمِ خودمان زیرِ دکمهٔ Date (فقط متغیرهای تمِ موجود: روشن/تیره خودکار) */
 .zxCal{position:absolute;left:0;top:calc(100% + 8px);z-index:30;width:296px;max-width:calc(100vw - 32px);box-sizing:border-box;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--sh);padding:14px;color:var(--tx)}
@@ -5504,7 +5517,11 @@ function gtCacheSet(url,entry){
       .forEach(([k])=>gtCache.delete(k));
   }
 }
+/* دور ۳ — نوار دیده‌بانی بازار (قیمت/لوگو + اسپارک‌لاین/تغییرِ ۲۴h): آدرس‌هایش ۱۵ دقیقه در کشِ ماندگار می‌مانند تا باز کردنِ صفحه درخواستِ GT نفرستد
+   و وقتی GT پس می‌کشد همان مقدارِ واقعی (با سنِ خودش) بماند، نه «—». فقط همین آدرس‌ها؛ بقیهٔ TTLها دست‌نخورده. */
+const gtMwUrls=new Set(),GT_MW_TTL=900000;
 function gtTtl(u){
+  if(gtMwUrls.has(u))return GT_MW_TTL;
   if(u.startsWith("/pnl/"))return 600000;   // P&L کیف: Worker هم ۱۰ دقیقه کش می‌کند
   if(u.startsWith("/cg/mcap/"))return 3600000;   // مارکت‌کپ جهانی: کند عوض می‌شود (Worker ۱۲ ساعت کش می‌کند)
   if(/\/pools(\?|$)/.test(u))return 600000;   // استخر برتر زود عوض نمی‌شود
@@ -5533,8 +5550,8 @@ function gtcLoad(){
     for(const [u,e] of Object.entries(o)){
       if(!e||typeof e!=="object"||typeof e.t!=="number"||!("v" in e))continue;
       const age=now-e.t;
-      if(age<0||age>=gtTtl(u))continue;          // منقضی یا از آینده: دور بریز
-      gtcMem[u]={t:e.t,v:e.v};gtcSize.set(u,gtcLen(u,gtcMem[u]));
+      if(age<0||age>=(e.l===GT_MW_TTL?GT_MW_TTL:gtTtl(u)))continue;          // منقضی یا از آینده: دور بریز
+      gtcMem[u]=e.l===GT_MW_TTL?{t:e.t,v:e.v,l:e.l}:{t:e.t,v:e.v};gtcSize.set(u,gtcLen(u,gtcMem[u]));
     }
   }catch{
     gtcMem={};gtcSize.clear();
@@ -5547,18 +5564,20 @@ function gtcGet(url){
     const e=gtcLoad()[url];
     if(!e)return undefined;
     const age=Date.now()-e.t;
-    if(age<0||age>=gtTtl(url)){delete gtcMem[url];gtcSize.delete(url);return undefined;}
+    if(age<0||age>=(e.l===GT_MW_TTL?GT_MW_TTL:gtTtl(url))){delete gtcMem[url];gtcSize.delete(url);return undefined;}
     return e;
   }catch{return undefined;}
 }
 function gtcPut(url,entry){
   try{
     const mem=gtcLoad();
-    const e={t:entry.t,v:entry.v},len=gtcLen(url,e);
+    const e={t:entry.t,v:entry.v};
+    if(gtMwUrls.has(url))e.l=GT_MW_TTL;
+    const len=gtcLen(url,e);
     if(len>GTC_ENTRY_MAX)return;
     mem[url]=e;gtcSize.set(url,len);
     const now=Date.now();
-    for(const k of Object.keys(mem)){const a=now-mem[k].t;if(a<0||a>=gtTtl(k)){delete mem[k];gtcSize.delete(k);}}   // منقضی‌ها نمی‌مانند
+    for(const k of Object.keys(mem)){const a=now-mem[k].t;if(a<0||a>=(mem[k].l===GT_MW_TTL?GT_MW_TTL:gtTtl(k))){delete mem[k];gtcSize.delete(k);}}   // منقضی‌ها نمی‌مانند
     let total=0;for(const n of gtcSize.values())total+=n;
     if(total>GTC_TOTAL_MAX){
       for(const k of Object.keys(mem).sort((a,b)=>mem[a].t-mem[b].t)){
@@ -5953,6 +5972,7 @@ function drawChart(data,opts){
   host._zx={data,opts};
   const old=host.querySelector("svg");if(old)old.remove();
   const has=hasOhlc(data),candles=chartModePref()==="candles"&&has,marksOn=chartMarksPref();
+  host._zxLg=!data.dated&&(tf==="1H"||tf==="1D");   // دور ۳: معامله‌های بزرگ فقط برای ۲۴ ساعتِ اخیر (نه بازهٔ تاریخ، نه ۱W/۱M)
   chartModeUi(host,has,candles?"candles":"line");
   let note=host.parentNode.querySelector(":scope>.chartNote");
   if(!note){note=document.createElement("div");note.className="chartNote";note.hidden=true;host.after(note);}
@@ -6047,7 +6067,7 @@ function drawChart(data,opts){
      هندسه (هر دو حالتِ خط و شمع یکی است): معامله می‌رود در slotِ i با data[i].t <= ts < data[i].t+dt (آخرین slot تا «حالا» باز است)،
      x = X(i). شمع: خرید زیرِ کفِ slot و فروش بالای سقفِ slot (۹px)؛ خط: همان قاعده با close به‌جای سقف/کف. در هر slot از هر نوع حداکثر یک نشانگر
      (تعداد در tooltip). */
-  const slotMarks=[],ownOn=marksOn&&Array.isArray(data.own)&&data.own.length>0,lgOn=chartLargePref()&&!data.dated;
+  const slotMarks=[],ownOn=marksOn&&Array.isArray(data.own)&&data.own.length>0,lgOn=chartLargePref()&&host._zxLg;
   if(data.length>1&&(ownOn||lgOn)){
     const slotOf=ts=>{if(!(ts>=data[0].t))return -1;let i=0;while(i+1<data.length&&data[i+1].t<=ts)i++;return i;};
     const bins=new Map(),bin=i=>{let b=bins.get(i);if(!b){b={lgBuy:[],lgSell:[],ownBuy:[],ownSell:[]};bins.set(i,b);}return b;};
@@ -6241,7 +6261,9 @@ function chartToolsUi(host,top){
         const z=host._zx;if(z){drawChart(z.data,z.opts);ownEnsure();}
         return;
       }
-      if(ev.target.closest("button[data-lg]")){
+      const lgb=ev.target.closest("button[data-lg]");
+      if(lgb){
+        if(lgb.disabled)return;
         chartLargeSet(!chartLargePref());
         const z=host._zx;if(z){drawChart(z.data,z.opts);chartMarks(z.data,host);}
         return;
@@ -6265,8 +6287,9 @@ function zxToolsSync(host){
     ob.classList.toggle("on",on&&has);ob.setAttribute("aria-pressed",String(on&&has));
     ob.disabled=!has;ob.title=has?"":"Connect a wallet to see your swaps";
   }
-  const lb=t.querySelector("[data-lg]"),lon=chartLargePref();
+  const lb=t.querySelector("[data-lg]"),avail=host._zxLg!==false,lon=chartLargePref()&&avail;
   lb.classList.toggle("on",lon);lb.setAttribute("aria-pressed",String(lon));
+  lb.disabled=!avail;lb.title=avail?"":"Large trades cover the last 24 hours (1H and 1D)";
   const db=t.querySelector("[data-day]");
   if(db){
     const d=!!zxDay&&zxDayOkNow();
@@ -6421,8 +6444,8 @@ function ownEnsure(dataArg){
   if(!host||!zxDayOkNow())return;
   let range=null,tie=null;
   if(zxDay)range=zxDayRange();
-  else if(data&&chartMarksPref()&&data.length>1){range={start:data[0].t,end:Math.floor(Date.now()/1000),live:true,key:"live|"+data[0].t};tie=data;}
-  if(!range){if(ownS&&!zxDay){ownS=null;if(data)data.own=[];}return;}
+  else if(data&&chartMarksPref()&&zxAcct()&&data.length>1){range={start:data[0].t,end:Math.floor(Date.now()/1000),live:true,key:"live|"+data[0].t};tie=data;}
+  if(!range){if(ownS&&!zxDay){ownS=null;const had=data&&data.own&&data.own.length;if(data)data.own=[];if(had&&z&&z.data===data)drawChart(z.data,z.opts);}return;}
   const acct=zxAcct();
   if(ownS&&ownS.key===range.key&&ownS.acct===acct&&ownS.data===tie&&ownS.status!=="fail")return;
   ownLoad(range,tie);
@@ -6614,8 +6637,9 @@ async function ownDayTokens(addrs){
 }
 /* خواندنِ سواپ‌های کاربر برای یک بازه: اول اکسپلورر (Blockscout، مستقیم از مرورگر)؛ اگر نشد و بازه ≤۷ روز بود، زنجیره.
    «هیچ» فقط وقتی گفته می‌شود که یک منبع کامل جواب داده باشد. range={start,end,live,key} (ثانیهٔ یونیکس) */
-const OWN_BS={8453:"https://base.blockscout.com/api",4663:"https://robinhoodchain.blockscout.com/api"};
-const OWN_FALLBACK_MAX=7*86400;
+const OWN_BS={8453:"https://base.blockscout.com/api/v2",4663:"https://robinhoodchain.blockscout.com/api/v2"};
+const OWN_FALLBACK_MAX=7*86400,OWN_LIVE_TTL=300000,OWN_MAX_PAGES=6,OWN_MAX_TX=40;
+const ownTxCache=new Map();   // hash → [{ev}]؛ لاگِ یک تراکنش تغییرناپذیر است، پس برای همیشه (در حافظه) می‌ماند
 async function ownDayFinish(kept,partial){
   const toks=await ownDayTokens([...new Set(kept.flatMap(e=>[e.tIn,e.tOut]))]);
   const part=(a,amt)=>{
@@ -6625,46 +6649,77 @@ async function ownDayFinish(kept,partial){
   const swaps=kept.map(e=>({hash:e.hash,ts:e.ts,approx:!!e.approx,tIn:e.tIn,tOut:e.tOut,txt:part(e.tIn,e.aIn)+" → "+part(e.tOut,e.aOut)}));
   return{swaps,partial};
 }
-async function bsCall(params){
+/* Blockscout REST v2 (سطلِ جدا و بزرگ‌تر از /api?module=…؛ آن بدونِ کلید بعد از اولین درخواست ۴۲۹ می‌داد). ۴۲۹: اگر x-ratelimit-reset (ms) ≤ ۳ ثانیه بود
+   یک‌بار صبر و دوباره؛ وگرنه شکست (پشتیبانِ زنجیره یا «Unknown, not zero»). مستقیم از مرورگر. */
+async function bsGet(path,query){
   const base=OWN_BS[CHAIN.id];
   if(!base)throw new Error("no explorer");
-  const url=base+"?"+Object.entries(params).map(([k,v])=>k+"="+encodeURIComponent(v)).join("&");
-  const r=await withTimeout(fetch(url,{headers:{accept:"application/json"}}),12000);
-  if(!r.ok)throw new Error("explorer http "+r.status);
-  let j;
-  try{j=await r.json();}catch{throw new Error("explorer not json");}
-  if(!j||typeof j!=="object")throw new Error("explorer bad body");
-  return j;
-}
-async function blockByTime(ts,closest){
-  const j=await bsCall({module:"block",action:"getblocknobytime",timestamp:ts,closest});
-  const n=Number(j.result&&typeof j.result==="object"?j.result.blockNumber:j.result);
-  if(j.status!=="1"||!Number.isInteger(n)||n<0)throw new Error("explorer block lookup failed");
-  return n;
+  const qs=query?"?"+Object.entries(query).map(([k,v])=>encodeURIComponent(k)+"="+encodeURIComponent(v)).join("&"):"";
+  for(let attempt=0;attempt<2;attempt++){
+    const r=await withTimeout(fetch(base+path+qs,{headers:{accept:"application/json"}}),12000);
+    if(r.status===429){
+      const reset=Number(r.headers&&r.headers.get&&r.headers.get("x-ratelimit-reset"));
+      if(attempt===0&&isFinite(reset)&&reset>=0&&reset<=3000){await new Promise(x=>setTimeout(x,reset+50));continue;}
+      throw new Error("explorer rate limited");
+    }
+    if(!r.ok)throw new Error("explorer http "+r.status);
+    let j;
+    try{j=await r.json();}catch{throw new Error("explorer not json");}
+    if(!j||typeof j!=="object")throw new Error("explorer bad body");
+    return j;
+  }
+  throw new Error("explorer rate limited");
 }
 async function ownExplorerRead(acct,range){
   const execs=OWN_EXECS[CHAIN.id];
   if(!execs||!E)throw new Error("unsupported chain");
-  const fromBlock=await blockByTime(range.start,"after");
-  const toBlock=range.live?"latest":await blockByTime(range.end,"before");
-  const user="0x"+"0".repeat(24)+acct.slice(2).toLowerCase();
-  let partial=false;
-  const evs=[];
-  const parts=await Promise.all(execs.map(async([addr,ver])=>{
-    const j=await bsCall({module:"logs",action:"getLogs",address:addr,topic0:E.id(OWN_SIG[ver]),topic1:user,topic0_1_opr:"and",fromBlock,toBlock});
-    if(j.status==="0"&&/no records found/i.test(String(j.message||"")))return[ver,[]];
-    if(j.status!=="1"||!Array.isArray(j.result))throw new Error("explorer logs failed");
-    return[ver,j.result];
-  }));
-  for(const[ver,list]of parts){
-    if(list.length>=1000)partial=true;
-    for(const lg of list){
-      const ev=ownDayDecode(lg,ver),ts=Number(lg&&lg.timeStamp);
-      if(!ev||!isFinite(ts)||ts<=0){partial=true;continue;}
-      if(ts<range.start||ts>=range.end+(range.live?86400:0))continue;
-      evs.push(Object.assign(ev,{hash:String(lg.transactionHash),ts,approx:false}));
+  const verOf=new Map(execs.map(([a,v])=>[a.toLowerCase(),v]));
+  const hi=range.live?range.end+86400:range.end;
+  let partial=false,next=null,pages=0,done=false;
+  const txs=[];
+  while(!done){
+    const j=await bsGet("/addresses/"+acct.toLowerCase()+"/transactions",Object.assign({filter:"from"},next||{}));
+    if(!Array.isArray(j.items))throw new Error("explorer bad items");
+    pages++;
+    for(const it of j.items){
+      const ts=Math.floor(Date.parse(it&&it.timestamp)/1000);
+      if(!isFinite(ts))throw new Error("explorer bad timestamp");
+      if(ts<range.start){done=true;break;}
+      const to=it.to&&it.to.hash&&String(it.to.hash).toLowerCase();
+      if(ts<hi&&to&&verOf.has(to)&&it.result==="success"&&it.hash)txs.push({hash:String(it.hash),to,ts});
     }
+    if(done)break;
+    next=j.next_page_params;
+    if(!next){done=true;break;}
+    if(pages>=OWN_MAX_PAGES){partial=true;break;}
   }
+  let list=txs;
+  if(list.length>OWN_MAX_TX){list=list.slice(0,OWN_MAX_TX);partial=true;}   // تازه‌ترین‌ها نگه داشته می‌شوند
+  const user="0x"+"0".repeat(24)+acct.slice(2).toLowerCase();
+  const evs=[],queue=list.slice();
+  const work=async()=>{
+    while(queue.length){
+      const tx=queue.shift();
+      let got=ownTxCache.get(tx.hash);
+      if(!got){
+        const j=await bsGet("/transactions/"+tx.hash+"/logs");
+        if(!Array.isArray(j.items))throw new Error("explorer bad logs");
+        const ver=verOf.get(tx.to),t0=E.id(OWN_SIG[ver]);
+        got=[];
+        for(const lg of j.items){
+          const topics=(lg.topics||[]).filter(x=>x!=null);
+          if(String(lg.address&&lg.address.hash||"").toLowerCase()!==tx.to||String(topics[0]).toLowerCase()!==t0.toLowerCase())continue;
+          if(String(topics[1]).toLowerCase()!==user)continue;
+          const ev=ownDayDecode({topics,data:lg.data},ver);
+          if(ev)got.push(ev);else partial=true;
+        }
+        ownTxCache.set(tx.hash,got);
+      }
+      for(const ev of got)evs.push(Object.assign({},ev,{hash:tx.hash,ts:tx.ts,approx:false}));
+    }
+  };
+  await Promise.all([work(),work()]);
+  evs.sort((a,b)=>a.ts-b.ts);
   return ownDayFinish(evs,partial);
 }
 async function ownChainRead(acct,range){
@@ -6703,7 +6758,7 @@ async function ownChainRead(acct,range){
 async function ownRangeRead(acct,range){
   const ck=CHAIN.id+"|"+acct+"|"+range.start+"|"+(range.live?"live":range.end);
   const hit=ownCache.get(ck);
-  if(hit&&(!range.live||Date.now()-hit.at<60000))return hit.v;
+  if(hit&&(!range.live||Date.now()-hit.at<OWN_LIVE_TTL))return hit.v;
   let out;
   try{out=await ownExplorerRead(acct,range);}
   catch(e){
@@ -8490,7 +8545,9 @@ async function fetchWatchSeries(chain,t){
   const side=eq(pool.relationships?.quote_token?.data?.id)?"quote":"base";
   const id=pool.attributes?.address||String(pool.id||"").slice(chain.length+1);
   if(!okPool(id))return [];
-  const candles=await gtJson(`${GT}/networks/${chain}/pools/${id}/ohlcv/hour?aggregate=1&limit=25&currency=usd&token=${side}`);
+  const cu=`${GT}/networks/${chain}/pools/${id}/ohlcv/hour?aggregate=1&limit=25&currency=usd&token=${side}`;
+  gtMwUrls.add(cu);
+  const candles=await gtJson(cu);
   return (candles?.data?.attributes?.ohlcv_list||[]).map(r=>({t:Number(r[0]),c:Number(r[4])}))
     .filter(p=>Number.isFinite(p.t)&&Number.isFinite(p.c)&&p.c>0).sort((a,b)=>a.t-b.t);
 }
@@ -8500,7 +8557,9 @@ async function loadMarketWatch(chain){
     const tokens=marketWatchTokens(chain),addresses=tokens.map(t=>mwAddr(chain,t));
     let metas={};
     try{
-      const j=await gtJson(`${GT}/networks/${chain}/tokens/multi/`+addresses.join(","));
+      const mu=`${GT}/networks/${chain}/tokens/multi/`+addresses.join(",");
+      gtMwUrls.add(mu);
+      const j=await gtJson(mu);
       for(const r of j?.data||[]){const a=r.attributes;if(a?.address)metas[watchNorm(chain,a.address)]=a;}
     }catch{}
     const rows=tokens.map((t,i)=>{const a=metas[watchNorm(chain,addresses[i])]||{};
