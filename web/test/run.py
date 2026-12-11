@@ -26577,14 +26577,14 @@ def ch_trade(minutes_ago, usd, buy, who, px=2000.0):
         "price_from_in_usd": str(1.0 if buy else px), "price_to_in_usd": str(px if buy else 1.0)}}
 
 
-def ch_gt(rows=None, trades=None, created_min_ago=300):
+def ch_gt(rows=None, trades=None, created_min_ago=300, liq=None):
     import datetime as _d
     created = (_d.datetime.now(_d.timezone.utc) - _d.timedelta(minutes=created_min_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def gt(path):
         pl = path.lower()
         if "/tokens/" in pl and pl.endswith("/pools"):
-            return (200, {"data": [{"id": "base_" + CH_POOL, "type": "pool", "attributes": {"address": CH_POOL, "pool_created_at": created}}]})
+            return (200, {"data": [{"id": "base_" + CH_POOL, "type": "pool", "attributes": dict({"address": CH_POOL, "pool_created_at": created}, **({"reserve_in_usd": liq} if liq is not None else {}))}]})
         if "/ohlcv/" in pl:
             return (200, {"data": {"attributes": {"ohlcv_list": rows or []}}})
         if pl.endswith("/trades"):
@@ -26837,6 +26837,53 @@ async def check_charts(p, errors):
         await pg.context.close()
         GT_ROUTE_DEFAULT["on"] = False
         print("[chart no proxy] with the direct trades request failing and the proxy healthy, no trades request ever reaches /gt/; the chart keeps today's message (or stays drawn without markers)")
+
+        # ---- [chart large rel] ----
+        async def lgrel(liq, usds):
+            env_ = FbEnv(b, origin, errs)
+            env_.gt = ch_gt(rows=ch_rows(), trades=[ch_trade(30 + 20 * i, u, True, CH_OTHER, px=2020) for i, u in enumerate(usds)], liq=liq)
+            pg_ = await ch_open(env_)
+            await pg_.wait_for_timeout(900)
+            n = await pg_.evaluate("() => document.querySelectorAll('#plot svg polygon.zxMkLg').length")
+            urls = [u for u in env_.direct_log if u.split("?")[0].endswith("/trades")]
+            tt = ""
+            if n:
+                pos = await pg_.evaluate("() => { const r = document.querySelector('#plot svg polygon.zxMkLg').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }")
+                await pg_.mouse.move(5, 5)
+                await pg_.mouse.move(pos[0], pos[1])
+                await pg_.wait_for_timeout(250)
+                tt = (await pg_.evaluate(TIP))["t"]
+            await pg_.context.close()
+            return n, urls, tt
+        n, urls, tt = await lgrel("5000", [150, 90])
+        assert n == 1 and len(urls) == 1 and "trade_volume_in_usd_greater_than=100" in urls[0] and urls[0].endswith("=100"), "[chart large rel] liquidity $5,000: floor 100 -> the $150 trade is a marker, the $90 one is not, /trades asks for >=100: %s %s" % (n, urls)
+        assert "Large buy $150 \u00b7 3.0% of pool" in tt, "[chart large rel] tooltip carries the share of the pool: %r" % tt
+        n, urls, tt = await lgrel("100000000", [50000])
+        assert n == 0 and len(urls) == 1 and urls[0].endswith("=1000000"), "[chart large rel] liquidity $100M: threshold $1M, a $50K trade is not large, /trades asks for >=1000000: %s %s" % (n, urls)
+        n, urls, tt = await lgrel(None, [5000, 900])
+        assert n == 1 and len(urls) == 1 and urls[0].endswith("=1000") and "% of pool" not in tt and "Large buy $5.0K" in tt, "[chart large rel] liquidity unknown: today's $1000 threshold, no share in the tooltip: %s %s %r" % (n, urls, tt)
+        n, urls, tt = await lgrel("0", [5000, 900])
+        assert n == 1 and urls[0].endswith("=1000"), "[chart large rel] liquidity <= 0 falls back to $1000: %s %s" % (n, urls)
+        # استخر از کشِ ماندگار (بدونِ /pools) و نقدینگی از zaexa.poolliq.v1: تازه → آستانهٔ نسبی، قدیمی‌تر از ۱ ساعت → ۱۰۰۰
+        for age_ms, want_thr, want_n in ((60000, "=100", 1), (3700000, "=1000", 0)):
+            seed = ("try{var n=Date.now();localStorage.setItem('zaexa.pool.v1',JSON.stringify({'0x4200000000000000000000000000000000000006':{v:'%s',t:n}}));"
+                    "localStorage.setItem('zaexa.poolliq.v1',JSON.stringify({'%s':{v:5000,t:n-%d}}))}catch(e){}") % (CH_POOL, CH_POOL, age_ms)
+            env_ = FbEnv(b, origin, errs)
+            env_.gt = ch_gt(rows=ch_rows(), trades=[ch_trade(30, 150, True, CH_OTHER, px=2020)], liq="999999")
+            pg_ = await env_.open(hash_="#swap", vw=1440, vh=900, board=False, init=CH_LG_ON + [seed])
+            await pg_.wait_for_selector("#plot svg", timeout=20000)
+            await pg_.wait_for_timeout(1500)
+            urls = [u for u in env_.direct_log if u.split("?")[0].endswith("/trades")]
+            pools_req = "the pool response says $999,999 liquidity, so a fetched pool would give a different threshold"
+            n = await pg_.evaluate("() => document.querySelectorAll('#plot svg polygon.zxMkLg').length")
+            await pg_.context.close()
+            assert len(urls) == 1 and urls[0].endswith(want_thr) and n == want_n, "[chart large rel] pool id from the persistent cache, liquidity entry %d ms old: threshold %s, markers %d expected: %s %s %s" % (age_ms, want_thr, want_n, urls, n, pools_req)
+        env_ = FbEnv(b, origin, errs)
+        env_.gt = ch_gt(rows=ch_rows())
+        pg = await ch_open(env_)
+        assert await pg.evaluate("() => [lgShareTxt({share: 0.04}), lgShareTxt({share: 12.34}), lgShareTxt({share: null}), LG_MIN]") == [" \u00b7 <0.1% of pool", " \u00b7 12.3% of pool", "", 1000], "[chart large rel] share text: 1 decimal, <0.1%, omitted when unknown; LG_MIN stays 1000"
+        await pg.context.close()
+        print("[chart large rel] chart large trades are relative to pool liquidity: max($100, 1% of liquidity); $5K liquidity -> $150 is large and $90 is not, $100M -> $50K is not; unknown or <=0 liquidity -> the fixed $1000; the /trades request carries the rounded threshold; the tooltip appends '· 3.0% of pool' (<0.1%, omitted when unknown); LG_MIN stays 1000; with the pool id from the persistent cache the liquidity comes from zaexa.poolliq.v1 for 1 hour")
 
         # ---- [chart markers] ----
         mine = ch_trade(20, 150, False, CH_ME.lower(), px=2010)       # فروشِ کوچک از کیفِ من (حروف کوچک در پاسخ)

@@ -5423,8 +5423,8 @@ const poolCache={};
    می‌شود. آدرس لوگو مستقیم در `img.src` می‌نشیند؛ اگر کسی بتواند چیزی در
    انبار مرورگر بنویسد، یک `javascript:` آنجا می‌شد اجرای کد. فقط `https://`
    پذیرفته است. --------------------------------------------------------- */
-const LS_LOGO="zaexa.logo.v1",LS_POOL="zaexa.pool.v1";
-const LOGO_TTL=7*864e5,POOL_TTL=864e5,LS_MAX=300;
+const LS_LOGO="zaexa.logo.v1",LS_POOL="zaexa.pool.v1",LS_POOLLIQ="zaexa.poolliq.v1";
+const LOGO_TTL=7*864e5,POOL_TTL=864e5,POOLLIQ_TTL=36e5,LS_MAX=300;
 /* «این توکن لوگو ندارد» خیلی کوتاه‌تر نگه داشته می‌شود از خودِ لوگو.
    یک پاسخِ ناقصِ گذرا نباید یک هفته به «لوگو ندارد» تبدیل شود — همان
    «نمی‌دانم = نه» که قاعده‌ی اول این پروژه است. */
@@ -5732,6 +5732,7 @@ async function topPoolFor(token){
   const j=await gtJson(`${GT}/networks/${CHAIN.gtNetwork}/tokens/${token.address}/pools?page=1`);
   const list=(j&&j.data)||[];
   const id=list.length?String(list[0].id||"").split("_").pop():null;
+  if(id)poolLiqSet(id,Number(list[0].attributes&&list[0].attributes.reserve_in_usd));
   if(id){const pc=Date.parse(list[0].attributes&&list[0].attributes.pool_created_at);if(isFinite(pc))poolMeta.set(id,pc);}   // ۸ دسامبر: برای نشانگرِ «Pool created»
   /* فقط نتیجه‌ی مثبت کش می‌شود. قبلاً null هم کش می‌شد، پس یک پاسخ خالیِ
      گذرا برای همیشه یعنی «این توکن نمودار ندارد» — همان «نمی‌دانم = نه». */
@@ -5775,10 +5776,26 @@ function ohlcvPts(raw){
             .filter(p=>isFinite(p.t)&&isFinite(p.c)&&p.c>0).sort((a,b)=>a.t-b.t);
 }
 const TR_BUCKET={"1H":60,"1D":300,"1W":900,"1M":900};
+/* دور ۴ — آستانهٔ «معاملهٔ بزرگ» فقط روی نمودار نسبی است: max(LG_CHART_FLOOR, LG_CHART_PCT × نقدینگیِ استخر).
+   نقدینگیِ استخر (reserve_in_usd) را می‌گیریم نه مارکت‌کپ/FDV: FDV توکن‌های تازه قابل‌اعتماد نیست و آنچه قیمت را می‌جنباند
+   اندازهٔ معامله نسبت به عمقِ استخر است (price impact). نقدینگی نامعلوم/غیرمحدود/≤۰ ⇒ همان LG_MIN ثابت؛ هرگز حدس نمی‌زنیم.
+   Flow و بقیهٔ جاها همچنان LG_MIN را مستقیم می‌خوانند. */
+const LG_CHART_FLOOR=100,LG_CHART_PCT=0.01,poolLiq=new Map();   // شناسه‌ی استخر → reserve_in_usd (عدد معتبر)
+/* نقدینگی سریع عوض می‌شود: کنار شناسهٔ استخرِ ماندگار با TTLِ کوتاه‌تر (۱ ساعت) نگه می‌داریم تا بازدیدکنندهٔ برگشتی (استخر از کش) هم آستانهٔ نسبی بگیرد */
+const okLiq=v=>typeof v==="number"&&Number.isFinite(v)&&v>0;
+function poolLiqSet(id,v){if(id&&okLiq(v)){poolLiq.set(id,v);lsSet(LS_POOLLIQ,id,v);}}
+function lgChartLiq(pool){
+  let v=poolLiq.get(pool);
+  if(!okLiq(v))v=lsGet(LS_POOLLIQ,pool,()=>POOLLIQ_TTL,okLiq);
+  return okLiq(v)?v:null;
+}
+const lgShareTxt=t=>t.share==null||!Number.isFinite(t.share)?"":" · "+(t.share<0.1?"<0.1":t.share.toFixed(1))+"% of pool";
+function lgChartMin(pool){const l=lgChartLiq(pool);return l===null?LG_MIN:Math.max(LG_CHART_FLOOR,LG_CHART_PCT*l);}
 const poolMeta=new Map();   // شناسه‌ی استخر → زمانِ ساختش (ms)، فقط از پاسخی که topPoolFor همین نشست گرفته؛ درخواستِ اضافه نمی‌زنیم
-async function poolTrades(net,pool){
+async function poolTrades(net,pool,minUsd){
   try{
-    const j=await gtJson(`${GT}/networks/${net}/pools/${pool}/trades`,{noProxy:true});
+    const q=minUsd>0?`?trade_volume_in_usd_greater_than=${Math.floor(minUsd)}`:"";   // دور ۴: فقط نشانگرهای نمودار آستانه می‌دهند
+    const j=await gtJson(`${GT}/networks/${net}/pools/${pool}/trades${q}`,{noProxy:true});
     return Array.isArray(j&&j.data)?j.data:[];
   }catch{return null;}   // هر شکستی: جریانِ پیامِ همیشگی، هرگز پراکسی
 }
@@ -6072,7 +6089,9 @@ function drawChart(data,opts){
     const slotOf=ts=>{if(!(ts>=data[0].t))return -1;let i=0;while(i+1<data.length&&data[i+1].t<=ts)i++;return i;};
     const bins=new Map(),bin=i=>{let b=bins.get(i);if(!b){b={lgBuy:[],lgSell:[],ownBuy:[],ownSell:[]};bins.set(i,b);}return b;};
     if(lgOn&&data.trades){
-      const lg=data.trades.filter(t=>t.usd>=LG_MIN&&(t.buy||t.sell));
+      const lgMin=lgChartMin(data.meta&&data.meta.pool),lgLiq=lgChartLiq(data.meta&&data.meta.pool);
+      const lg=data.trades.filter(t=>t.usd>=lgMin&&(t.buy||t.sell));
+      for(const t of lg)t.share=lgLiq?t.usd/lgLiq*100:null;
       lg.sort((a,b)=>b.usd-a.usd);
       for(const t of lg.slice(0,200)){const i=slotOf(t.ts);if(i>=0)bin(i)[t.buy?"lgBuy":"lgSell"].push(t);}
     }
@@ -6093,13 +6112,13 @@ function drawChart(data,opts){
         const off=candles?(b.ownBuy.length?22:9):(ownAny?15:9);
         svg.appendChild(tri(x,cl((candles?yL:yC)+off),true));drawn++;
         sum(b.lgBuy,"Large buys");
-        for(const t of b.lgBuy)lines.push("Large buy "+fmtBig(t.usd));
+        for(const t of b.lgBuy)lines.push("Large buy "+fmtBig(t.usd)+lgShareTxt(t));
       }
       if(b.lgSell.length){
         const off=candles?(b.ownSell.length?22:9):(ownAny?15:9);
         svg.appendChild(tri(x,cl((candles?yH:yC)-off),false));drawn++;
         sum(b.lgSell,"Large sells");
-        for(const t of b.lgSell)lines.push("Large sell "+fmtBig(t.usd));
+        for(const t of b.lgSell)lines.push("Large sell "+fmtBig(t.usd)+lgShareTxt(t));
       }
       const own=(arr,y,txt)=>{
         if(!arr.length)return;
@@ -6198,7 +6217,7 @@ async function chartMarks(data,host){
   if(!z||z.data!==data||!data.meta||data.trades)return;
   const tf=(z.opts&&z.opts.tf)||timeframe;
   if(tf!=="1H"&&tf!=="1D")return;
-  const m=data.meta,list=await poolTrades(m.net,m.pool);
+  const m=data.meta,list=await poolTrades(m.net,m.pool,Math.max(LG_CHART_FLOOR,Math.floor(lgChartMin(m.pool))));
   if(!list)return;
   data.trades=tradesNorm(list,m.addr,m.lower);
   const z2=host._zx;
@@ -6781,6 +6800,7 @@ async function topPoolForSolana(mint){
   const j=await gtJson(`${GT}/networks/solana/tokens/${mint}/pools?page=1`);
   const list=((j&&j.data)||[]).filter(p=>[p.relationships?.base_token?.data?.id,p.relationships?.quote_token?.data?.id].includes("solana_"+mint)).sort((a,b)=>(Number(b.attributes?.reserve_in_usd)||0)-(Number(a.attributes?.reserve_in_usd)||0));
   const id=list.length?(list[0].attributes?.address||String(list[0].id||"").split("_").pop()):null;
+  if(id)poolLiqSet(id,Number(list[0].attributes?.reserve_in_usd));
   if(id){const pc=Date.parse(list[0].attributes?.pool_created_at);if(isFinite(pc))poolMeta.set(id,pc);}
   if(id)solPoolTokenSide.set(mint,list[0].relationships?.quote_token?.data?.id==="solana_"+mint?"quote":"base");
   if(id)solPoolCache.set(mint,id);
