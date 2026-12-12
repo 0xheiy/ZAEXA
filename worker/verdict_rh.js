@@ -7,14 +7,14 @@
    روی یک زنجیره‌ی تازه اعتبارِ گزارش را از بین می‌برد.
 
    ثابت‌ها ۲۳ نوامبر ۲۰۲۶ روی زنجیره اندازه‌گیری شده‌اند؛ بدونِ اندازه‌گیریِ
-   تازه تغییر نکنند. PONS و uniswap-v2 عمداً نیستند: آدرسِ روتر/کوترشان
-   هنوز تأیید نشده.
+   تازه تغییر نکنند. PONS عمداً نیست: آدرسِ روترش هنوز تأیید نشده.
+   uniswap-v2: روتر روی Blockscout تأیید و factory()/WETH() آن اندازه‌گیری شده.
 
    همه‌چیز تزریق‌شدنی است و تابع هرگز پرتاب نمی‌کند. رازِ RH_RPC هرگز در
    خروجی، لاگ یا کلیدِ کش نمی‌آید؛ فقط برچسبِ "env"/"public" برمی‌گردد. */
 import {
   encodeQuoteSingle, encodeV4QuoteExactInputSingle, clMetaPoolAddr, decodeQuote,
-  sellAmountFrom, callBatch, wordAddr, wordUint,
+  sellAmountFrom, callBatch, wordAddr, wordUint, encodeV2GetAmountsOut,
   SEL_CL_UINT24, SEL_CL_META, NATIVE_ADDR, VD_NOTIONAL_USD,
 } from "./verdict.js";
 
@@ -40,8 +40,11 @@ export const RH_VD = Object.freeze({
     Object.freeze({ id: "uniswap-v4", gt: "uniswap-v4-robinhood", kind: "V4_SINGLE",
       to: "0x8dc178efb8111bb0973dd9d722ebeff267c98f94",
       keys: Object.freeze([Object.freeze([100, 1]), Object.freeze([500, 10]), Object.freeze([3000, 60]), Object.freeze([10000, 200])]) }),
+    // Uniswap V2 (فقط فروش؛ هرگز nosell). عمداً آخرین ردیف تا اندیس‌های قبلی (مثلاً venues[1] در rhCanaryCall) عوض نشوند.
+    Object.freeze({ id: "uniswap-v2", gt: "uniswap-v2-robinhood", kind: "V2",
+      to: "0x89e5DB8B5aA49aA85AC63f691524311AEB649eba", keys: Object.freeze([null]) }),
   ]),
-  coveredGtDex: Object.freeze(["uniswap-v3-robinhood", "aero-slipstream-robinhood", "uniswap-v4-robinhood"]),
+  coveredGtDex: Object.freeze(["uniswap-v3-robinhood", "aero-slipstream-robinhood", "uniswap-v4-robinhood", "uniswap-v2-robinhood"]),
 });
 
 export const RH_VD_WHY = Object.freeze([
@@ -75,6 +78,9 @@ export function buildRhItems(tokenAddr, outAddr, amountIn) {
         if (data == null) continue;
         out.push({ id: row.id, key: fee + ":" + tickSpacing, to: row.to, data });
       }
+    } else if (row.kind === "V2") {
+      out.push({ id: row.id, key: null, to: row.to,
+        data: encodeV2GetAmountsOut(amountIn, [tokenAddr, outAddr]) });
     }
   }
   return out;

@@ -239,6 +239,7 @@ import {
   reportText, REPORT_TEXT_FIRST_DATE, followForRow, recheckForRow, causeForRow, readPassLog,
   REPORT_METER_STAGES, REPORT_PASS_BASE_CAP, REPORT_PAIRS_CAP, PASS_LOG_KEY, REPORT_MIN_RESERVE_USD,
 } from "./report.js";
+import { RH_REPORT_CRON, RH_PASS_LOG_KEY, runRhReportPass, rhReportKey, emptyRhDoc, publishRhRow } from "./report_rh.js";
 import { renderReportPage, renderReportNotFound, dayCounts, addDays, isRealDate, REPORT_HISTORY_DAYS } from "./report_page.js";
 import { renderApiPage } from "./api_page.js";
 import {
@@ -3080,7 +3081,7 @@ async function diagVerdict(request, url, env, ctx) {
      تکرار نمی‌شود. بدونِ ZX_KV → passes:[]، نه خطا. */
   if (url.pathname === "/vd/passes") {
     const kv = env && env.ZX_KV;
-    const passes = kv ? await readPassLog(kv) : [];
+    const passes = kv ? await readPassLog(kv, url.searchParams.get("chain") === "robinhood" ? RH_PASS_LOG_KEY : PASS_LOG_KEY) : [];
     return vdDone(200, { passes: maskRelayHost(passes, env) });
   }
 
@@ -3726,6 +3727,34 @@ async function reportPageRoute(request, url, env) {
   return reportHtmlDone(200, html, { "cache-control": live ? "public, max-age=300" : "public, max-age=86400" }, method);
 }
 
+/* GET /report/robinhood/<تاریخ>.json و /report/robinhood/today.json — سندِ جدای Robinhood (بدونِ UI).
+   هم‌عمرِ کشِ reportRoute؛ noindex؛ ردیف‌ها از publishRhRow می‌گذرند (nosell هرگز نشان داده نمی‌شود). */
+async function reportRhRoute(request, url, env) {
+  if (!rateOk(request, "report", RL_LIMIT, RL_WINDOW_MS))
+    return vdDone(429, { error: "too many requests" }, { "retry-after": "60" });
+  if (request.method !== "GET") return vdDone(405, { error: "only GET" });
+
+  const rest = url.pathname.slice("/report/robinhood/".length);
+  if (!rest.endsWith(".json")) return vdDone(400, { error: "bad date" });
+  const datePart = rest.slice(0, -".json".length);
+  const isToday = datePart === "today";
+  if (!isToday && !REPORT_DATE_RE.test(datePart)) return vdDone(400, { error: "bad date" });
+
+  const dateStr = isToday ? utcDateOf(Date.now()) : datePart;
+  let doc = emptyRhDoc(dateStr);
+  const kv = env && env.ZX_KV;
+  if (kv) {
+    try {
+      const raw = await kv.get(rhReportKey(dateStr));
+      const parsed = typeof raw === "string" ? JSON.parse(raw) : null;
+      if (parsed && Array.isArray(parsed.rows)) doc = { ...parsed, rows: parsed.rows.map(publishRhRow) };
+    } catch (e) { /* سندِ خالی، هرگز ۵۰۰ */ }
+  }
+  const live = dateStr >= utcDateOf(Date.now());
+  return vdDone(200, { ...doc, store: !!kv },
+    { "cache-control": live ? "public, max-age=300" : "public, max-age=86400", "x-robots-tag": "noindex" });
+}
+
 async function reportRoute(request, url, env) {
   // همیشه اولین خط — همان قاعده‌ای که /ev و /gt و /vd دارند.
   if (!rateOk(request, "report", RL_LIMIT, RL_WINDOW_MS))
@@ -4026,7 +4055,7 @@ async function scheduledReportPassInner(env, ctx, opts, meter) {
 
 /* خلاصه‌ی رله (فقط عدد) را روی اولین رکوردِ لاگِ گذر می‌نشاند — همان put
    که runReportPass می‌زند؛ هر خطایی → put بدونِ دست‌کاری. */
-function paceKv(kv) {
+function paceKv(kv, logKey = PASS_LOG_KEY) {
   if (!kv) return kv;
   return {
     get: (...a) => kv.get(...a),
@@ -4034,7 +4063,7 @@ function paceKv(kv) {
     put: (k, v, ...rest) => {
       try {
         const pc = currentPace();
-        if (pc && k === PASS_LOG_KEY && typeof v === "string") {
+        if (pc && k === logKey && typeof v === "string") {
           const arr = JSON.parse(v);
           if (Array.isArray(arr) && arr[0] && typeof arr[0] === "object") {
             arr[0].relay = { calls: pc.calls, waitsMs: pc.waitsMs, r429: pc.r429, retries: pc.retries, ok: pc.ok };
@@ -4046,6 +4075,46 @@ function paceKv(kv) {
       return kv.put(k, v, ...rest);
     },
   };
+}
+
+/* گذرِ ساعتیِ Robinhood (کرونِ «37 * * * *»، worker/report_rh.js) — بودجه‌ی ساب‌ریکوئستِ جدا،
+   سند/لاگِ جدا؛ هرگز به سند/لاگ/حلقه‌ی Base دست نمی‌زند. بدونِ KV هیچ تماسِ بالادستی نمی‌زند. */
+async function scheduledRhReportPass(env, ctx) {
+  try {
+    if (!env || !env.ZX_KV) return { checked: 0, added: 0 };
+    const meter = makeSubMeter();
+    return await reportContext.run({ meter, pace: null, poolsMemo: new Map() }, async () => {
+      paceStart();
+      try {
+        return await runRhReportPass({
+          kv: paceKv(meterKv(env.ZX_KV, meter), RH_PASS_LOG_KEY),
+          meter,
+          fetchPoolsPage: async (n) => {
+            try {
+              const { res: up } = await gtUpstream("networks/robinhood/new_pools?page=" + n, env);
+              if (!up.ok) return { ok: false, rows: [] };
+              const body = await up.json();
+              if (!body || !Array.isArray(body.data)) return { ok: false, rows: [] };
+              return { ok: true, rows: body.data };
+            } catch (e) {
+              return { ok: false, rows: [] };
+            }
+          },
+          metaOf: (addr) => ogFetchMetaDetail(addr, env, "robinhood"),
+          verdictOf: (addr, meta, dex) => fetchVerdictRh(addr, meta,
+            { deadlineAt: Date.now() + 20000, fetchImpl: fetch, env, topDex: dex }),
+          now: () => Date.now(),
+          sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+          capHit: () => meter.isCapHit(),
+          budgetLeft: () => reportBudgetLeft(meter),
+        });
+      } finally {
+        reportContext.getStore().pace = null;
+      }
+    });
+  } catch (e) {
+    return { checked: 0, added: 0 }; // یک اجرای زمان‌بندی‌شده هرگز نباید پرتاب کند
+  }
 }
 
 async function scheduledReportPassBody(env, ctx, opts, meter) {
@@ -5701,6 +5770,8 @@ export default {
        (.json/.txt) یا زیرمسیرِ بیشتر همان‌جا که بود می‌ماند. */
     if (url.pathname === "/report" || url.pathname === "/report/" || /^\/report\/[^/.]+$/.test(url.pathname))
       return reportPageRoute(request, url, env);
+    // Robinhood: پیش از هر تجزیه‌ی تاریخِ /report/ (وگرنه «robinhood/…» یک تاریخِ بدشکل حساب می‌شد)
+    if (url.pathname.startsWith("/report/robinhood/")) return reportRhRoute(request, url, env);
     if (url.pathname.startsWith("/report/") && url.pathname.endsWith(".txt"))
       return reportTextRoute(request, url, env);
     if (url.pathname.startsWith("/report/")) return reportRoute(request, url, env);
@@ -5845,6 +5916,11 @@ export default {
       await scheduledBadgesPass(env);
       return;
     }
+    /* 🔴 گذرِ Robinhood (کرونِ «37») باید پیش از شاخه‌ی پیش‌فرض بیاید — وگرنه این کرون یک گذرِ دومِ Base اجرا می‌کرد. */
+    if (event && event.cron === RH_REPORT_CRON) {
+      await scheduledRhReportPass(env, ctx);
+      return;
+    }
     /* ۲۶ نوامبر: ادغامِ یک روزِ گزارش در ایندکسِ «Token facts» فقط در کرونِ دقیقه‌ی ۱۷
        (آخرِ همان گذر)؛ کرونِ دقیقه‌ی ۴۷ و /report/run هرگز. */
     await scheduledReportPass(env, ctx, { idxMerge: !!(event && typeof event.cron === "string" && /^17\s/.test(event.cron)) });
@@ -5869,7 +5945,7 @@ export function _cgKeyDownUntil(set) { if (set !== undefined) cgKeyDownUntil = s
 export { VD_ADDR_RE };
 export { TOKEN_PAGE, solFetchVerdict };
 export { SITEMAP_TOKEN_PAGES, SITEMAP_TOKEN_CAP, sitemapResponse, buildSitemapTokens, sitemapIndexResponse, sitemapShardResponse };
-export { scheduledBadgesPass };
+export { scheduledBadgesPass, scheduledRhReportPass };
 export { reportRoute, pairsRoute, scheduledReportPass, reportRunRoute, REPORT_RUN_MAX_TOKENS };
 export { makeSubMeter, meterKv, REPORT_SUBREQ_BUDGET, reportBudgetLeft };
 export { readV4Keys, readV4Entry, rpcCallBase, fetchV4Pools, storeV4Result, v4StoreTtl, runV4Index };

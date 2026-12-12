@@ -270,7 +270,7 @@ export function clMetaPoolAddr(factory, poolImpl, a, b, tickSpacing) {
 /* getAmountsOut(uint256,address[]) — امضای V2. آرایه پویاست: بعد از دو
    کلمه‌ی سر (amountIn، آفستِ آرایه) بدنه با طولِ آرایه شروع می‌شود. چون
    آدرس نوعِ ایستاست، هر عضو فقط یک کلمه است — نه یک آفستِ دیگر. */
-function encodeV2GetAmountsOut(amountIn, path) {
+export function encodeV2GetAmountsOut(amountIn, path) {
   const head = wordUint(amountIn) + wordUint(0x40);
   const body = wordUint(path.length) + path.map(wordAddr).join("");
   return "0x" + SEL_V2.slice(2) + head + body;

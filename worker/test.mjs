@@ -20728,6 +20728,18 @@ await runBadgesCases(ok, worker);
       ok(it.data === vd.encodeQuoteSingle(vd.SEL_CL_UINT24, TOKEN, RH_VD.weth, 123456789n, it.key), T("v3 calldata byte-identical to Base encodeQuoteSingle for key " + it.key));
     }
     ok(items.filter((i) => i.id === "aerodrome-cl-3").length === 5 && items.filter((i) => i.id === "uniswap-v4").length === 4, T("slipstream 5 keys, v4 4 keys"));
+    // V2 (Uniswap V2 روی Robinhood): یک آیتمِ getAmountsOut(amountIn,[token,out]) — کالدیتای دست‌ساز
+    const v2 = items.filter((i) => i.id === "uniswap-v2");
+    const W = (h) => String(h).replace(/^0x/, "").toLowerCase().padStart(64, "0");
+    ok(v2.length === 1 && v2[0].key === null && v2[0].to === "0x89e5DB8B5aA49aA85AC63f691524311AEB649eba", T("exactly one V2 item at the UniswapV2Router02"));
+    ok(v2[0].data === "0x" + "d06ca61f" + W((123456789).toString(16)) + W("40") + W("2") + W(TOKEN) + W(RH_VD.weth),
+       T("V2 calldata is exactly selector + amount + offset 0x40 + length 2 + token + out: " + v2[0].data));
+    ok(v2[0].data === "0x" + "d06ca61f" + W(123456789n.toString(16)) + W("40") + W("2") + W(TOKEN) + W(RH_VD.weth) && vd.encodeV2GetAmountsOut(123456789n, [TOKEN, RH_VD.weth]) === v2[0].data,
+       T("V2 item reuses the exported verdict.js encoder"));
+    ok(RH_VD.venues[RH_VD.venues.length - 1].id === "uniswap-v2" && RH_VD.venues[0].id === "uniswap-v3" && RH_VD.venues[1].id === "aerodrome-cl-3" && RH_VD.venues[2].id === "uniswap-v4" && RH_VD.venues.length === 4,
+       T("V2 is the LAST venue; earlier indexes unchanged"));
+    ok(RH_VD.coveredGtDex.join() === "uniswap-v3-robinhood,aero-slipstream-robinhood,uniswap-v4-robinhood,uniswap-v2-robinhood" && !RH_VD.coveredGtDex.includes("pons-v2"),
+       T("coveredGtDex is exactly the four measured dexes, pons-v2 still absent"));
     const c = rh.rhCanaryCall();
     ok(c.to === "0x1dDfeC5058180C207F55BB77D95AcDd0d8227868" && c.data.startsWith("0x0a674142") && c.data.includes("7615926023bb149f36095645c2a81dc367d39750"), T("canary is the metaquoter on the known pool"));
   }
@@ -20759,6 +20771,32 @@ await runBadgesCases(ok, worker);
     ok(r.v === null && r.why === "rh:uncovered", T("same with topDex pons-v2 -> rh:uncovered: " + JSON.stringify(r)));
     const { r: r2 } = await run({ canary: "alive", weth: null, usdg: null }, { topDex: "uniswap-v3-robinhood" });
     ok(r2.why === "rh:no-quote", T("covered topDex stays rh:no-quote"));
+  }
+  {
+    // فقط آیتمِ V2 مثبت می‌دهد (بقیه ریورت) → sell؛ V2 هرگز nosell نمی‌دهد
+    const v2Stub = (outWei, log) => async (url, init) => {
+      const reqs = JSON.parse(init.body);
+      log.push(reqs.length);
+      const body = reqs.map((r) => {
+        if (r.id === 0) return { id: 0, result: resHex(CANARY_OUT, 3) };
+        const d = r.params[0].data;
+        if (selOf(d) === "0xd06ca61f" && outWei != null) {
+          return { id: r.id, result: "0x" + hexWord(0x20) + hexWord(2) + hexWord(1) + hexWord(outWei) };
+        }
+        return { id: r.id, error: { code: 3, message: "revert" } };
+      });
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const log = [];
+    const r = await fetchVerdictRh(TOKEN, META, { fetchImpl: v2Stub(WETH_99, log) });
+    ok(r.v === "sell" && r.stage === "weth" && Math.abs(r.ret - 99) < 0.2 && r.why === null, T("only the V2 item quotes -> sell via V2: " + JSON.stringify(r)));
+    const log2 = [];
+    const r2 = await fetchVerdictRh(TOKEN, META, { fetchImpl: v2Stub(null, log2), topDex: "uniswap-v2-robinhood" });
+    ok(r2.v === null && r2.why === "rh:no-quote", T("topDex uniswap-v2-robinhood with no quote -> rh:no-quote, not uncovered: " + JSON.stringify(r2)));
+    const r3 = await fetchVerdictRh(TOKEN, META, { fetchImpl: v2Stub(null, []), topDex: "pons-v2" });
+    ok(r3.v === null && r3.why === "rh:uncovered", T("pons-v2 stays rh:uncovered: " + JSON.stringify(r3)));
+    const r4 = await fetchVerdictRh(TOKEN, META, { fetchImpl: v2Stub(0n, []) });
+    ok(r4.v !== "nosell" && r4.v === null, T("a V2 zero amount is never nosell: " + JSON.stringify(r4)));
   }
   {
     const log = [];
@@ -20897,6 +20935,320 @@ await runBadgesCases(ok, worker);
     delete globalThis.caches;
   }
   console.log("[rh vd] Robinhood /vd?chain=robinhood: sell or unknown only, never nosell (every scenario asserted); closed why list; slipstream pool vector; v3 calldata identical to Base; RH_RPC first and never in any output; <= 4 requests; 0 KV calls; Base path untouched without the flag; only sell cached");
+}
+
+/* ---- [rh report] گذرِ ساعتیِ جدای Robinhood (کرونِ ۳۷؛ worker/report_rh.js) ---- */
+{
+  const rr = await import("./report_rh.js");
+  const { RH_VD: RHV } = await import("./verdict_rh.js");
+  const { UPSTREAM_FREE: UFR } = await import("./index.js");
+  const T = (m) => "[rh report] " + m;
+  const NOW = Date.parse("2026-12-12T12:00:00.000Z");
+  const DATE = "2026-12-12";
+  const A = (n) => "0x" + n.toString(16).padStart(40, "0");
+  const WETH = RHV.weth, USDG = RHV.usdg;
+  // شکلِ واقعیِ ردیفِ GT new_pools (base/quote/dex در relationships، tx در attributes.transactions.h24)
+  function pool(o) {
+    const tokenIsBase = o.side !== "quote";
+    const other = o.other || WETH;
+    const b = tokenIsBase ? o.token : other, q = tokenIsBase ? other : o.token;
+    return {
+      id: "robinhood_" + A(o.n || 1), type: "pool",
+      attributes: {
+        name: "TOK / WETH 0.3%", address: A(o.n || 1),
+        base_token_price_usd: tokenIsBase ? "0.0123" : "2000.5", quote_token_price_usd: tokenIsBase ? "2000.5" : "0.0123",
+        pool_created_at: o.at || "2026-12-12T10:00:00Z",
+        reserve_in_usd: String(o.reserve == null ? 9000 : o.reserve), fdv_usd: "123456", market_cap_usd: null,
+        volume_usd: { h24: "3500.1" },
+        transactions: { h24: { buys: 30, sells: 20, buyers: o.buyers === undefined ? 12 : o.buyers, sellers: o.sellers === undefined ? 8 : o.sellers } },
+      },
+      relationships: {
+        base_token: { data: { id: "robinhood_" + b, type: "token" } },
+        quote_token: { data: { id: "robinhood_" + q, type: "token" } },
+        dex: { data: { id: o.dex || "uniswap-v3-robinhood", type: "dex" } },
+      },
+    };
+  }
+  function mkKv(init) {
+    const m = new Map(Object.entries(init || {}));
+    const k = { m, gets: [], puts: [],
+      get: async (key) => { k.gets.push(key); return m.has(key) ? m.get(key) : null; },
+      put: async (key, v) => { k.puts.push(key); m.set(key, v); },
+      list: async () => ({ keys: [], list_complete: true }) };
+    return k;
+  }
+  const okMeta = (sym) => async () => ({ meta: { symbol: sym || "TOK", name: "Tok Name", priceUsd: 1, decimals: 18 }, why: null });
+  function deps(kv, pages, o) {
+    o = o || {};
+    const calls = { verdict: [], pages: [] };
+    return { calls, d: {
+      kv,
+      fetchPoolsPage: async (n) => { calls.pages.push(n); return pages[n - 1] === undefined ? { ok: false, rows: [] } : pages[n - 1]; },
+      metaOf: o.metaOf || okMeta(),
+      verdictOf: o.verdictOf || (async (addr, meta, dex) => { calls.verdict.push([addr, dex]); return { v: "sell", why: null, ret: 99 }; }),
+      now: () => NOW, sleep: async () => {},
+      meter: o.meter, capHit: o.capHit, budgetLeft: o.budgetLeft,
+    } };
+  }
+  const docOf = (kv) => JSON.parse(kv.m.get("report-rh:" + DATE));
+
+  // (a) کرونِ ۳۷ فقط گذرِ Robinhood را اجرا می‌کند؛ هیچ کلید/فراخوانیِ Base نه
+  {
+    ok(rr.RH_REPORT_CRON === "37 * * * *", T("RH_REPORT_CRON is the 37-minute cron"));
+    const tml = fs.readFileSync(fileURLToPath(new URL("../wrangler.toml", import.meta.url)), "utf8");
+    ok(/crons = \["17 \* \* \* \*", "47 \* \* \* \*", "37 \* \* \* \*"\]/.test(tml), T("wrangler.toml lists exactly the three crons"));
+    const kv = mkKv();
+    const urls = [];
+    const saved = globalThis.fetch;
+    const TOK = A(0xabc);
+    globalThis.fetch = async (u, init) => {
+      const url = String(u); urls.push(url);
+      if (url.startsWith(UFR + "/networks/robinhood/new_pools")) {
+        return url.endsWith("page=1") ? json({ data: [pool({ token: TOK, n: 1 })] }) : json({ data: [] });
+      }
+      if (url.startsWith(UFR + "/networks/robinhood/tokens/")) {
+        return json({ data: { attributes: { name: "Tok Name", symbol: "TOK", total_reserve_in_usd: "9000", decimals: 18, price_usd: "1" } } });
+      }
+      if (url === RHV.publicRpc) {
+        const reqs = JSON.parse(init.body);
+        const hw = (n) => BigInt(n).toString(16).padStart(64, "0");
+        return new Response(JSON.stringify(reqs.map((r) => r.id === 0
+          ? { id: 0, result: "0x" + hw(20000000) + "0".repeat(128) }
+          : r.params[0].data.startsWith("0xd06ca61f")
+            ? { id: r.id, result: "0x" + hw(0x20) + hw(2) + hw(1) + hw(49500000000000000n) }
+            : { id: r.id, error: { code: 3, message: "revert" } })), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("{}", { status: 404 });
+    };
+    try { await worker.scheduled({ cron: "37 * * * *" }, { ZX_KV: kv }, { waitUntil() {} }); } finally { globalThis.fetch = saved; }
+    ok(!urls.some((u) => u.includes("/networks/base/") || u.includes("/networks/solana/")), T("37 cron never touches a Base/Solana upstream: " + JSON.stringify(urls)));
+    ok(!urls.some((u) => vd.VD_RPCS.includes(u)), T("37 cron never calls a Base RPC"));
+    ok(urls.some((u) => u.includes("/networks/robinhood/new_pools?page=1")) && urls.some((u) => u.includes("page=2")), T("37 cron fetches robinhood new_pools pages"));
+    const keys = [...kv.m.keys()].sort();
+    ok(keys.join() === ["report-rh:" + utcDateOf(Date.now()), "report:passlog:rh"].sort().join(),
+       T("37 cron writes only the two rh keys, got " + JSON.stringify(keys)));
+    ok(!keys.some((k) => k === PASS_LOG_KEY || k === PAIRS_KEY_BASE || /^report:\d/.test(k) || /^(tokfacts|badges|idx)/.test(k) || k.startsWith("pairs:")), T("37 cron writes no Base/tokfacts/badges key"));
+    const docK = keys.find((k) => k.startsWith("report-rh:"));
+    const doc = JSON.parse(kv.m.get(docK));
+    ok(doc.chains.join() === "robinhood" && doc.checked === 1 && doc.rows.length === 1 && doc.rows[0].v === "sell" && doc.rows[0].address === TOK && doc.rows[0].checkKind === "sell-quote",
+       T("37 cron end-to-end: one robinhood sell row via the V2 quote: " + JSON.stringify(doc)));
+    const log = JSON.parse(kv.m.get("report:passlog:rh"));
+    ok(Array.isArray(log) && log.length === 1 && log[0].sub && typeof log[0].sub.total === "number" && log[0].relay && log[0].cmc, T("rh pass log carries a fresh sub snapshot and the relay pace summary"));
+    // کرونِ ۱۷ هنوز گذرِ Base است و کلیدِ rh نمی‌نویسد
+    const kv2 = mkKv();
+    globalThis.fetch = async (u) => (String(u).includes("/new_pools") ? json({ data: [] }) : new Response("{}", { status: 200 }));
+    try { await worker.scheduled({ cron: "17 * * * *" }, { ZX_KV: kv2 }, { waitUntil() {} }); } finally { globalThis.fetch = saved; }
+    ok(kv2.m.has(PASS_LOG_KEY) && !kv2.m.has("report:passlog:rh"), T("17 cron still the Base pass and writes no rh key"));
+    // بدونِ KV: هیچ تماسِ بالادستی
+    const urls3 = [];
+    globalThis.fetch = async (u) => { urls3.push(String(u)); return json({ data: [] }); };
+    try { await worker.scheduled({ cron: "37 * * * *" }, {}, { waitUntil() {} }); } finally { globalThis.fetch = saved; }
+    ok(urls3.length === 0, T("no ZX_KV -> zero upstream calls"));
+  }
+
+  // (b) انتخاب
+  {
+    const TA = A(0xa1), TB = A(0xb2), TC = A(0xc3), TD = A(0xd4), TE = A(0xe5), TF = A(0xf6);
+    const rows = [
+      pool({ token: TA, n: 1, at: "2026-12-12T11:00:00Z", reserve: 9000 }),
+      pool({ token: TB, n: 2, side: "quote", at: "2026-12-12T10:00:00Z", reserve: 6000, dex: "uniswap-v4-robinhood", other: USDG }),
+      pool({ token: TC, n: 3, at: "2026-12-12T11:30:00Z", reserve: 4999 }),                      // زیرِ آستانه
+      pool({ token: TD, n: 4, at: "2026-12-12T11:31:00Z", dex: "pons-v2" }),                     // صرافیِ پوشش‌داده‌نشده
+      pool({ token: TE, n: 5, at: "2026-12-12T11:32:00Z", other: A(0x99) }),                    // نه WETH نه USDG
+      pool({ token: TA, n: 6, at: "2026-12-12T01:00:00Z", reserve: 9500 }),                      // تکراریِ قدیمی‌تر
+      pool({ token: TF, n: 7, at: "2026-12-12T11:40:00Z" }),                                      // امروز چک شده
+      pool({ token: WETH, n: 8, other: USDG, at: "2026-12-12T11:50:00Z" }),                       // خودِ جفتِ WETH/USDG
+    ];
+    const kv = mkKv({ ["report-rh:" + DATE]: JSON.stringify({ date: DATE, generatedAt: "x", chains: ["robinhood"], checked: 1, rows: [{ address: TF, v: "sell" }] }) });
+    const { d, calls } = deps(kv, [{ ok: true, rows: rows }, { ok: true, rows: [] }, { ok: true, rows: [] }]);
+    const res = await rr.runRhReportPass(d);
+    ok(calls.verdict.map((c) => c[0]).join() === [TA, TB].join(), T("selection: reserve>=5000, covered dex, WETH/USDG side, dedupe, today's doc dropped, newest first: " + JSON.stringify(calls.verdict)));
+    ok(calls.verdict[0][1] === "uniswap-v3-robinhood" && calls.verdict[1][1] === "uniswap-v4-robinhood", T("the pool's dex id is passed as topDex"));
+    const doc = docOf(kv);
+    ok(doc.rows.length === 3 && doc.rows[0].address === TF && doc.checked === 3, T("existing rows kept, new merged, checked accumulates: " + JSON.stringify(doc.checked)));
+    const rb = doc.rows.find((r) => r.address === TB);
+    ok(rb && rb.priceUsd === 0.0123 && rb.reserveUsd === 6000 && rb.dex === "uniswap-v4-robinhood", T("quote-side token takes the quote-side price"));
+    ok(res.checked === 2 && res.added === 2, T("result counts"));
+    // سقف ۱۰ و تازه‌ترین‌ها
+    const many = [];
+    for (let i = 1; i <= 15; i++) many.push(pool({ token: A(0x1000 + i), n: i, at: "2026-12-12T0" + (i % 10) + ":" + String(10 + i) + ":00Z" }));
+    const kv2 = mkKv();
+    const e2 = deps(kv2, [{ ok: true, rows: many }]);
+    const res2 = await rr.runRhReportPass(e2.d);
+    const want = many.map((p, i) => ({ a: A(0x1001 + i), t: Date.parse(p.attributes.pool_created_at) })).sort((x, y) => y.t - x.t).slice(0, 10).map((x) => x.a);
+    ok(e2.calls.verdict.length === 10 && rr.REPORT_RH_MAX_TOKENS === 10 && e2.calls.verdict.map((c) => c[0]).join() === want.join() && res2.checked === 10, T("cap is 10 per pass, newest pool first"));
+    // صفحه‌بندی: روی اولین ناموفق می‌ایستد
+    const e3 = deps(mkKv(), [{ ok: true, rows: [] }, { ok: false, rows: [] }, { ok: true, rows: many }]);
+    await rr.runRhReportPass(e3.d);
+    ok(e3.calls.pages.join() === "1,2" && e3.calls.verdict.length === 0, T("paging stops at the first non-ok page: " + e3.calls.pages));
+    const e4 = deps(mkKv(), [{ ok: true, rows: [] }, { ok: true, rows: [] }, { ok: true, rows: [] }, { ok: true, rows: [] }]);
+    await rr.runRhReportPass(e4.d);
+    ok(e4.calls.pages.join() === "1,2,3", T("at most three pages"));
+  }
+
+  // (c) بودجه: سقف وسطِ توکن → دورریخته؛ بودجه‌ی کم → تعویق
+  {
+    const rows = [1, 2, 3].map((i) => pool({ token: A(0x2000 + i), n: i, at: "2026-12-12T10:0" + (9 - i) + ":00Z" }));
+    let capped = false, vcalls = 0;
+    const kv = mkKv();
+    const { d } = deps(kv, [{ ok: true, rows }], { capHit: () => capped, verdictOf: async () => { vcalls++; if (vcalls === 2) capped = true; return { v: "sell", why: null, ret: 99 }; } });
+    const res = await rr.runRhReportPass(d);
+    const doc = docOf(kv);
+    ok(vcalls === 2 && doc.rows.length === 1 && doc.rows[0].address === A(0x2001), T("cap hit mid-token: that token is discarded (not stored), later ones never start: " + JSON.stringify(doc.rows.map((r) => r.address))));
+    ok(res.discarded === 1 && res.stoppedAt === "base-token" && res.checked === 2, T("discarded/stoppedAt recorded: " + JSON.stringify(res)));
+    const log = JSON.parse(kv.m.get("report:passlog:rh"))[0];
+    ok(log.discarded === 1 && log.stoppedAt === "base-token", T("log carries discarded/stoppedAt"));
+    // بودجه‌ی ناکافی برای یک توکن → همه به تعویق، نه سند
+    const kv2 = mkKv();
+    const e2 = deps(kv2, [{ ok: true, rows }], { budgetLeft: () => rr.COST_RH_TOKEN - 1 });
+    const r2 = await rr.runRhReportPass(e2.d);
+    ok(e2.calls.verdict.length === 0 && r2.deferred === 3 && r2.deferredAt === "base-token" && !kv2.m.has("report-rh:" + DATE), T("budget < COST_RH_TOKEN -> all deferred, no doc: " + JSON.stringify(r2)));
+    ok(rr.COST_RH_TOKEN === 5 && rr.COST_RH_POOLS === 3, T("cost constants"));
+    const kv3 = mkKv();
+    const e3 = deps(kv3, [{ ok: true, rows }], { budgetLeft: () => rr.COST_RH_POOLS - 1 });
+    const r3 = await rr.runRhReportPass(e3.d);
+    ok(e3.calls.pages.length === 0 && r3.deferredAt === "pools", T("budget < COST_RH_POOLS -> pools deferred, no upstream page fetch"));
+    // سقف پیش از شروع
+    const kv4 = mkKv();
+    const e4 = deps(kv4, [{ ok: true, rows }], { capHit: () => true });
+    const r4 = await rr.runRhReportPass(e4.d);
+    ok(e4.calls.pages.length === 0 && r4.checked === 0, T("cap already hit -> nothing starts"));
+  }
+
+  // (d) هرگز nosell
+  {
+    const mk = async (verdictRes, metaRes) => {
+      const kv = mkKv();
+      const e = deps(kv, [{ ok: true, rows: [pool({ token: A(0x3001), n: 1 })] }], {
+        verdictOf: async () => { if (verdictRes === "throw") throw new Error("x"); return verdictRes; },
+        metaOf: metaRes || okMeta(),
+      });
+      await rr.runRhReportPass(e.d);
+      return docOf(kv).rows[0];
+    };
+    let r = await mk({ v: "nosell", why: null, cause: "empty-pool" });
+    ok(r.v === null && r.why === "rh:internal" && r.ret === undefined, T("an injected nosell is stored as null / rh:internal: " + JSON.stringify(r)));
+    r = await mk({ v: null, why: "cause:unproven" });
+    ok(r.v === null && r.why === "rh:internal", T("a why outside RH_VD_WHY -> rh:internal"));
+    r = await mk({ v: null, why: "rh:no-quote" });
+    ok(r.v === null && r.why === "rh:no-quote", T("a why inside RH_VD_WHY is kept"));
+    r = await mk("throw");
+    ok(r.v === null && r.why === "rh:internal", T("a throwing verdict fn -> rh:internal"));
+    r = await mk({ v: "weird" });
+    ok(r.v === null && r.why === "rh:internal", T("any other v -> null"));
+    r = await mk({ v: "sell", why: "rh:no-quote", ret: 99.04 });
+    ok(r.v === "sell" && r.why === null && r.ret === 99, T("sell has why null and a rounded ret: " + JSON.stringify(r)));
+    r = await mk({ v: "sell", ret: 5000 });
+    ok(r.v === "sell" && r.ret === undefined, T("an implausible ret is not stored"));
+    let vcalled = 0;
+    const kvM = mkKv();
+    const eM = deps(kvM, [{ ok: true, rows: [pool({ token: A(0x3002), n: 2 })] }], { metaOf: async () => ({ meta: null, why: "meta:429" }), verdictOf: async () => { vcalled++; return { v: "sell" }; } });
+    await rr.runRhReportPass(eM.d);
+    const rm = docOf(kvM).rows[0];
+    ok(vcalled === 0 && rm.v === null && rm.why === "meta:429" && rm.symbol === null, T("no meta -> v null with the meta why, verdict fn not called"));
+    const kvN = mkKv();
+    const eN = deps(kvN, [{ ok: true, rows: [pool({ token: A(0x3003), n: 3 })] }], { metaOf: async () => ({ meta: null, why: "http://evil/<x>" }) });
+    await rr.runRhReportPass(eN.d);
+    ok(docOf(kvN).rows[0].why === "rh:internal", T("an odd meta why -> rh:internal"));
+    // گاردِ خواندن
+    const g = rr.publishRhRow({ address: "x", v: "nosell", why: null, ret: 50 });
+    ok(g.v === null && g.why === "rh:internal" && g.ret === undefined, T("read guard: a stored nosell is never shown"));
+  }
+
+  // (e) برچسبِ few
+  {
+    const cases = [[12, 8, false], [9, 8, true], [12, 4, true], [null, 3, false], [3, null, false], [10, 5, false], [0, 0, true], [null, null, false]];
+    const kv = mkKv();
+    const rows = cases.map((c, i) => pool({ token: A(0x4000 + i), n: i + 1, buyers: c[0], sellers: c[1], at: "2026-12-12T09:" + String(10 + i) + ":00Z" }));
+    const { d } = deps(kv, [{ ok: true, rows }]);
+    await rr.runRhReportPass(d);
+    const doc = docOf(kv);
+    cases.forEach((c, i) => {
+      const r = doc.rows.find((x) => x.address === A(0x4000 + i));
+      ok(r && r.buyers24 === c[0] && r.sellers24 === c[1] && (r.traders === "few") === c[2] && (c[2] || r.traders === undefined),
+         T("few-traders " + JSON.stringify(c.slice(0, 2)) + " -> " + (c[2] ? "few" : "no label") + ": " + JSON.stringify(r)));
+    });
+    // غیرِ صحیح/منفی/رشته → null
+    const kv2 = mkKv();
+    const p = pool({ token: A(0x4100), n: 1 });
+    p.attributes.transactions.h24.buyers = "12"; p.attributes.transactions.h24.sellers = -1;
+    await rr.runRhReportPass(deps(kv2, [{ ok: true, rows: [p] }]).d);
+    const r2 = docOf(kv2).rows[0];
+    ok(r2.buyers24 === null && r2.sellers24 === null && r2.traders === undefined, T("string/negative counts are unknown, never few"));
+  }
+
+  // (f) شمارشِ نوشتن/خواندنِ KV
+  {
+    const kv = mkKv();
+    await rr.runRhReportPass(deps(kv, [{ ok: true, rows: [pool({ token: A(0x5001), n: 1 }), pool({ token: A(0x5002), n: 2 })] }]).d);
+    ok(kv.puts.length === 2 && kv.puts.join() === "report-rh:" + DATE + ",report:passlog:rh", T("writes: doc + log only: " + kv.puts));
+    ok(kv.gets.length === 2 && kv.gets.join() === "report-rh:" + DATE + ",report:passlog:rh", T("reads: doc + log only: " + kv.gets));
+    const kv2 = mkKv();
+    await rr.runRhReportPass(deps(kv2, [{ ok: true, rows: [] }]).d);
+    ok(kv2.puts.join() === "report:passlog:rh", T("nothing checked -> only the log is written: " + kv2.puts));
+    ok(rr.rhReportKey("2026-12-12") === "report-rh:2026-12-12" && rr.RH_PASS_LOG_KEY === "report:passlog:rh" && rr.RH_PASS_LOG_KEY !== PASS_LOG_KEY, T("key names"));
+    const kv3 = mkKv();
+    const ring = Array.from({ length: 60 }, (_, i) => ({ at: "x" + i }));
+    kv3.m.set("report:passlog:rh", JSON.stringify(ring));
+    await rr.runRhReportPass(deps(kv3, [{ ok: true, rows: [] }]).d);
+    ok(JSON.parse(kv3.m.get("report:passlog:rh")).length === REPORT_PASS_LOG_CAP, T("log ring capped at 48"));
+    // KV که پرتاب می‌کند → گذر پرتاب نمی‌کند
+    const bad = { get: async () => { throw new Error("down"); }, put: async () => { throw new Error("down"); } };
+    let threw = false;
+    try { await rr.runRhReportPass(deps(bad, [{ ok: true, rows: [pool({ token: A(0x5003), n: 1 })] }]).d); } catch (e) { threw = true; }
+    ok(!threw, T("a failing KV never makes the pass throw"));
+    let threw2 = false;
+    try { await rr.runRhReportPass({ kv: mkKv(), fetchPoolsPage: async () => { throw new Error("x"); }, metaOf: null, verdictOf: null, now: () => NOW, sleep: async () => {} }); } catch (e) { threw2 = true; }
+    ok(!threw2, T("a throwing pool fetch never makes the pass throw"));
+  }
+
+  // (g) رکوردِ لاگ: بدونِ آدرس/symbol/why
+  {
+    const kv = mkKv();
+    const meter = makeSubMeter();
+    const SYM = "SECRETSYM";
+    const ADDR = A(0x6001);
+    await rr.runRhReportPass(deps(kv, [{ ok: true, rows: [pool({ token: ADDR, n: 1 })] }], { meter, metaOf: okMeta(SYM), verdictOf: async () => ({ v: null, why: "rh:no-quote" }) }).d);
+    const raw = kv.m.get("report:passlog:rh");
+    ok(!raw.includes(ADDR) && !raw.includes(SYM) && !/0x[0-9a-f]{40}/i.test(raw) && !raw.includes("rh:no-quote") && !/"(address|symbol|name|why)"/.test(raw),
+       T("pass log has no address/symbol/why: " + raw));
+    const rec = JSON.parse(raw)[0];
+    ok(rec.sub && rec.sub.total === 0 && typeof rec.checked === "number" && rec.rh && rec.rh.nulls === 1, T("log record has numbers and a sub snapshot"));
+  }
+
+  // مسیرِ خواندن
+  {
+    const TOKX = A(0x7001);
+    const today = utcDateOf(Date.now());
+    const doc = { date: today, generatedAt: "g", chains: ["robinhood"], checked: 2,
+      rows: [{ chain: "robinhood", address: TOKX, v: "nosell", why: null, ret: 40, checkKind: "sell-quote" }, { chain: "robinhood", address: A(0x7002), v: null, why: "weird" }] };
+    const kv = mkKv({ ["report-rh:" + today]: JSON.stringify(doc), ["report:" + today]: JSON.stringify({ date: today, rows: [], checked: 7, chains: ["base"] }),
+      "report:passlog:rh": JSON.stringify([{ at: "rh", sub: { byHost: { "relay.example.net": 3 } } }]), "report:passlog": JSON.stringify([{ at: "base" }]) });
+    const E = { ASSETS, ZX_KV: kv, GT_RELAY_URL: "https://relay.example.net", GT_RELAY_KEY: "k" };
+    let ipn = 40;
+    const get = (p) => call(p, { headers: { "cf-connecting-ip": "198.51.100." + (ipn++) } }, E);
+    let res = await get("/report/robinhood/today.json");
+    let b = await res.json();
+    ok(res.status === 200 && res.headers.get("x-robots-tag") === "noindex" && res.headers.get("cache-control") === "public, max-age=300" && b.store === true, T("today.json: 200, noindex, 300 s cache"));
+    ok(b.rows[0].v === null && b.rows[0].why === "rh:internal" && b.rows[1].why === "rh:internal", T("read route never shows a stored nosell or a stray why: " + JSON.stringify(b.rows)));
+    res = await get("/report/robinhood/" + today + ".json");
+    ok((await res.json()).checked === 2, T("dated route reads the same doc"));
+    res = await get("/report/robinhood/2020-01-01.json");
+    b = await res.json();
+    ok(res.status === 200 && b.rows.length === 0 && res.headers.get("cache-control") === "public, max-age=86400" && res.headers.get("x-robots-tag") === "noindex", T("unknown past date -> empty doc, long cache"));
+    res = await get("/report/robinhood/nope.json");
+    ok(res.status === 400, T("bad date -> 400"));
+    res = await get("/report/" + today + ".json");
+    b = await res.json();
+    ok(b.checked === 7 && b.chains.join() === "base", T("Base /report/<date>.json is untouched"));
+    res = await get("/vd/passes?chain=robinhood");
+    b = await res.json();
+    ok(b.passes.length === 1 && b.passes[0].at === "rh" && !JSON.stringify(b).includes("relay.example.net") && JSON.stringify(b).includes("relay"), T("/vd/passes?chain=robinhood reads the rh ring with the relay host masked: " + JSON.stringify(b)));
+    res = await get("/vd/passes");
+    b = await res.json();
+    ok(b.passes.length === 1 && b.passes[0].at === "base", T("/vd/passes without the flag is still the Base ring"));
+  }
+  console.log("[rh report] :37 cron dispatch (never the Base pass, never a Base key), selection, budget/cap discard, never nosell, few-traders label, <=2 KV writes, pass log without address/symbol/why, read routes");
 }
 
 process.exit(fails === 0 ? 0 : 1);

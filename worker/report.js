@@ -608,8 +608,8 @@ async function safeKvPutJson(kv, key, value) {
 
 // خواندنِ حلقه‌ی لاگِ گذر — کالرِ /vd/passes همین را صدا می‌زند، نه kv.get
 // مستقیم، تا شکلِ «آرایه یا []» یک‌جا تضمین شود.
-export async function readPassLog(kv) {
-  const arr = await safeKvGetJson(kv, PASS_LOG_KEY);
+export async function readPassLog(kv, key = PASS_LOG_KEY) {
+  const arr = await safeKvGetJson(kv, key);
   return Array.isArray(arr) ? arr : [];
 }
 

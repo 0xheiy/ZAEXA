@@ -819,7 +819,7 @@ export async function runBadgesCases(ok, worker) {
     try { await worker.scheduled({ cron: "17 * * * *" }, { ZX_KV: kv2 }, { waitUntil() {} }); } finally { globalThis.fetch = saved2; }
     ok(kv2.m.has("report:passlog") && !kv2.m.has("badges:status"), "[badges cron] the 17-minute cron is the unchanged report pass and writes no badges key");
     const tml = read("../wrangler.toml");
-    ok(/crons = \["17 \* \* \* \*", "47 \* \* \* \*"\]/.test(tml), "[badges cron] wrangler.toml lists both crons");
+    ok(/crons = \["17 \* \* \* \*", "47 \* \* \* \*", "37 \* \* \* \*"\]/.test(tml), "[badges cron] wrangler.toml lists exactly the report, badges and Robinhood crons");
   }
   // ---------- هیچ فهرستی از کیف‌ها ----------
   {
