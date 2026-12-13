@@ -21262,8 +21262,13 @@ await runBadgesCases(ok, worker);
   ok(res.headers.get("content-type") === "application/json; charset=utf-8", T("content-type: " + res.headers.get("content-type")));
   ok(res.headers.get("cache-control") === "public, max-age=300", T("cache-control: " + res.headers.get("cache-control")));
   ok(res.headers.get("access-control-allow-origin") === "*", T("CORS *"));
-  ok(FC.FC_ACCOUNT_ASSOCIATION === null, T("FC_ACCOUNT_ASSOCIATION must stay exactly null until the owner-signed value is filled in"));
-  ok(!("accountAssociation" in body), T("accountAssociation key must be absent while null"));
+  // ۱۳ دسامبر: امضای حسام پر شد — دامنه دقیقاً zaexa.com، fid حسابِ zaexa، و همان شیء در پاسخِ زنده.
+  const AA = FC.FC_ACCOUNT_ASSOCIATION;
+  const b64j = (x) => JSON.parse(Buffer.from(String(x).replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8"));
+  ok(AA && Object.isFrozen(AA) && Object.keys(AA).join() === "header,payload,signature" && Object.values(AA).every((v) => typeof v === "string" && v.length > 20), T("FC_ACCOUNT_ASSOCIATION is the frozen owner-signed {header,payload,signature}"));
+  ok(JSON.stringify(b64j(AA.payload)) === JSON.stringify({ domain: "zaexa.com" }), T("association payload must name exactly zaexa.com"));
+  ok(b64j(AA.header).fid === 3360493 && b64j(AA.header).type === "custody", T("association header must be the zaexa Farcaster account (fid 3360493, custody)"));
+  ok(JSON.stringify(body.accountAssociation) === JSON.stringify(AA) && Object.keys(body)[0] === "accountAssociation", T("served manifest carries the association verbatim, first"));
   const probs = FC.validateFcManifest(body);
   ok(probs.length === 0, T("validator rejects the served manifest: " + probs.join("; ")));
   const m = body.miniapp;

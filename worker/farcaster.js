@@ -5,7 +5,12 @@
 
 /* پرِ‌کردنش با خودِ Claude است، بعد از امضای دامنه در Farcaster. تا آن موقع باید دقیقاً null بماند؛
    با null کلیدِ accountAssociation اصلاً در JSON نمی‌آید (نه null، نه {}). */
-export const FC_ACCOUNT_ASSOCIATION = null;
+// ۱۳ دسامبر ۲۰۲۶ — امضای مالکیتِ دامنه با حسابِ فارکسترِ zaexa (fid 3360493، custody)؛ payload = {"domain":"zaexa.com"}. عمومی است، راز نیست.
+export const FC_ACCOUNT_ASSOCIATION = Object.freeze({
+  header: "eyJmaWQiOjMzNjA0OTMsInR5cGUiOiJjdXN0b2R5Iiwia2V5IjoiMHgwOTcxOTEzMjYzMTE1Mjc1MThjNDVBMDg3MGVEMjI3NTUxZDdiNmVmIn0",
+  payload: "eyJkb21haW4iOiJ6YWV4YS5jb20ifQ",
+  signature: "OKWeRq0cXqTUyQeDbKnSAyBs2MLq15Vc9K7T1gIoi6AqxdurNVgdA4YyqIZzdn52SVFBuShBOtxufsgKm9T7oRs=",
+});
 
 const D = "https://zaexa.com";
 const SPLASH_BG = "#0a0810";
