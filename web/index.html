@@ -12303,7 +12303,7 @@ function legacyInjected(){
 function walletOptions(){
   const out=[...discoveredWallets.values()].map(d=>({
     key:d.info.rdns||d.info.uuid,name:d.info.name||"Wallet",
-    icon:d.info.icon||null,provider:d.provider,kind:"Browser extension"}));
+    icon:d.info.icon||null,provider:d.provider,kind:zxFcIsHostWallet(d.info)?"Built-in wallet":"Browser extension"}));
   out.sort((a,b)=>a.name.localeCompare(b.name));
   if(!out.length){
     const inj=legacyInjected();
@@ -12638,6 +12638,11 @@ async function baseSilentRestore(ready,noWc){
 const FC_SRC="./farcaster-miniapp.3e30a47e.js";
 const FC_SRI="sha384-kR2d1J+EhTLPoAyDKbiexkHHpaLzfvJcNtTWiOCQj8T/NCORGA/tvKH6lwAdXr/b";
 let zxFcSdk=null,zxFcBooted=false,zxFcForced=false,zxFcReadyDone=false,zxFcWalletTried=false;
+/* ۱۳ دسامبر: داخلِ مینی‌اپ، کیفِ میزبانِ Farcaster افزونه‌ی مرورگر نیست — برچسبش «Built-in wallet». بیرون از مینی‌اپ (هر افزونه‌ای که اسمش Farcaster باشد) همان «Browser extension». */
+function zxFcIsHostWallet(i){
+  i=i||{};
+  return window.zxInMiniApp===true&&(/farcaster/i.test(String(i.rdns||""))||/farcaster/i.test(String(i.name||"")));
+}
 function zxFcWalletKey(){
   for(const d of discoveredWallets.values()){
     const i=(d&&d.info)||{};

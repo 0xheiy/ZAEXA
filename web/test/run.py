@@ -1700,24 +1700,28 @@ addEventListener("message",function(e){var d=e.data||{};
             pg2, seen2, perrs2, _ = await open_pg(url, mode, init=script)
             await pg2.wait_for_timeout(3500)
             if url == "/app":
-                got = await pg2.evaluate("() => [document.getElementById('connectBtn').textContent, window.__m, window.zxInMiniApp === true]")
+                got = await pg2.evaluate("() => [document.getElementById('connectBtn').textContent, window.__m, window.zxInMiniApp === true, walletOptions().map(o => [o.name, o.kind])]")
             else:
                 fr = [f for f in pg2.frames if f != pg2.main_frame][0]
-                got = await fr.evaluate("() => [document.getElementById('connectBtn').textContent, window.__m, window.zxInMiniApp === true]")
+                got = await fr.evaluate("() => [document.getElementById('connectBtn').textContent, window.__m, window.zxInMiniApp === true, walletOptions().map(o => [o.name, o.kind])]")
             await pg2.close()
             return got
         FCW = ("xyz.farcaster.miniapp", "Farcaster")
         g = await wallet_case("/__parent", "stub", wscript(*FCW))
         assert g[0] == SHORT and g[2] and "eth_requestAccounts" not in g[1] and set(g[1]) <= {"eth_accounts", "eth_chainId"}, \
             "[fc framed] inside the mini app the announced Farcaster wallet must connect silently through eth_accounts only: %s" % (g,)
+        assert g[3] == [["Farcaster", "Built-in wallet"]], "[fc wallet label] inside the mini app the Farcaster host wallet is labelled 'Built-in wallet', not 'Browser extension': %s" % (g[3],)
         g = await wallet_case("/__parent", "stub", wscript("test.fake", "Fake Wallet"))
         assert g[0] == "Connect wallet" and "eth_accounts" not in g[1], "[fc framed] a non-Farcaster wallet must never be auto-selected: %s" % (g,)
+        assert g[3] == [["Fake Wallet", "Browser extension"]], "[fc wallet label] any other wallet inside the mini app keeps 'Browser extension': %s" % (g[3],)
         g = await wallet_case("/__parent", "stub", wscript(FCW[0], FCW[1], "localStorage.setItem('zaexa.base.wallet','test.other');"))
         assert g[0] == "Connect wallet" and "eth_accounts" not in g[1], "[fc framed] a stored wallet choice must stop the Farcaster auto-select: %s" % (g,)
         g = await wallet_case("/__parent", "stub", wscript(FCW[0], FCW[1], "localStorage.setItem('zaexa.disconnected','1');"))
         assert g[0] == "Connect wallet" and "eth_accounts" not in g[1], "[fc framed] a user who disconnected must not be auto-connected: %s" % (g,)
         g = await wallet_case("/app", "stub", wscript(*FCW))
         assert g[0] == "Connect wallet" and not g[2] and "eth_accounts" not in g[1], "[fc framed] outside the mini app a Farcaster wallet must never be auto-connected: %s" % (g,)
+        assert g[3] == [["Farcaster", "Browser extension"]], "[fc wallet label] outside the mini app a wallet named Farcaster stays 'Browser extension': %s" % (g[3],)
+        print("[fc wallet label] in the mini app the Farcaster host wallet reads 'Built-in wallet'; other wallets, and Farcaster outside the mini app, read 'Browser extension'")
         print("[fc framed] wallet: inside the mini app the announced Farcaster wallet connects silently (eth_accounts only, never eth_requestAccounts); "
               "a non-Farcaster wallet, a stored choice, a user disconnect, or a top-level visit each leave it disconnected")
         print("[fc framed] framed app with a stub host: isInMiniApp asked, ready() exactly once at %.0f ms (<=6500), zxInMiniApp=true; "
