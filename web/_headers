@@ -81,3 +81,19 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+
+# ۱۳ دسامبر — استثنای Farcaster Mini App، فقط برای مسیر /app (فایل app.html در _site، با html_handling روی /app سرو می‌شود)
+# و فقط برای مبدأهای Farcaster. وب Farcaster مینی‌اپ را داخل یک iframe باز می‌کند، پس 'none' آن‌جا اپ را کاملاً می‌بندد.
+# امضای تراکنش همچنان در پنجره‌ی خودِ کیف‌پول انجام می‌شود، نه داخل قابِ ما. هر مسیر دیگر (/، /t/*، /exit*، /badges/*،
+# /report*) همان 'none' بالا را نگه می‌دارد. سینتکس: «! نام‌هدر» هدرِ ارث‌رسیده از /* را برمی‌دارد و بعدش دوباره می‌نشانیم
+# (مستند: developers.cloudflare.com/workers/static-assets/headers — ترتیب مهم است: قاعده‌ی دقیق‌تر باید *بعد از* /* بیاید).
+# بقیه‌ی CSP بایت‌به‌بایت همان /* است؛ فقط frame-ancestors فرق دارد. نگهبان: check_security_headers() در run.py.
+# ⚠️ Worker برای /t/* و /exit* همان فایل /app را از ASSETS می‌خواند و این هدر را هم می‌گیرد؛ آن‌جا worker/farcaster.js
+# (denyFraming) دوباره 'none' می‌گذارد.
+/app
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https: wss:; worker-src 'self' blob:; frame-src https://verify.walletconnect.org https://verify.walletconnect.com; base-uri 'self'; object-src 'none'; form-action 'none'; frame-ancestors 'self' https://farcaster.xyz https://*.farcaster.xyz https://warpcast.com https://*.warpcast.com
+
+# ۱۳ دسامبر — تصویرهای Mini App؛ نامشان هش ندارد، پس immutable نه.
+/fc/*.png
+  Cache-Control: public, max-age=3600

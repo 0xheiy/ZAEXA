@@ -15358,6 +15358,7 @@ function stripAllowedWording(t) {
     const star = hdrFile.slice(hdrFile.search(/^\/\*\s*$/m));
     const want = {};
     for (const line of star.split("\n").slice(1)) {
+      if (!/^\s/.test(line)) break;   // ۱۳ دسامبر: فقط خودِ بلوکِ /* — بلوک‌های بعدی (/app برای Farcaster، /fc/*.png) نباید جایش را بگیرند
       const m = /^\s{2}([A-Za-z-]+):\s*(.+?)\s*$/.exec(line);
       if (m) want[m[1].toLowerCase()] = m[2];
     }
@@ -21249,6 +21250,62 @@ await runBadgesCases(ok, worker);
     ok(b.passes.length === 1 && b.passes[0].at === "base", T("/vd/passes without the flag is still the Base ring"));
   }
   console.log("[rh report] :37 cron dispatch (never the Base pass, never a Base key), selection, budget/cap discard, never nosell, few-traders label, <=2 KV writes, pass log without address/symbol/why, read routes");
+}
+
+// ---- [fc manifest] ۱۳ دسامبر: Farcaster Mini App — manifest، اعتبارسنج، و بازگرداندنِ 'none' برای مسیرهایی که /app را از ASSETS می‌خوانند
+{
+  const FC = await import("./farcaster.js");
+  const T = (m) => "[fc manifest] " + m;
+  const res = await call("/.well-known/farcaster.json", {}, { ASSETS });
+  const body = await res.json();
+  ok(res.status === 200, T("status 200, got " + res.status));
+  ok(res.headers.get("content-type") === "application/json; charset=utf-8", T("content-type: " + res.headers.get("content-type")));
+  ok(res.headers.get("cache-control") === "public, max-age=300", T("cache-control: " + res.headers.get("cache-control")));
+  ok(res.headers.get("access-control-allow-origin") === "*", T("CORS *"));
+  ok(FC.FC_ACCOUNT_ASSOCIATION === null, T("FC_ACCOUNT_ASSOCIATION must stay exactly null until the owner-signed value is filled in"));
+  ok(!("accountAssociation" in body), T("accountAssociation key must be absent while null"));
+  const probs = FC.validateFcManifest(body);
+  ok(probs.length === 0, T("validator rejects the served manifest: " + probs.join("; ")));
+  const m = body.miniapp;
+  ok(m.homeUrl === "https://zaexa.com/app" && m.iconUrl === "https://zaexa.com/fc/icon.png" && m.splashImageUrl === "https://zaexa.com/fc/splash.png" &&
+     m.heroImageUrl === "https://zaexa.com/og.png" && m.ogImageUrl === "https://zaexa.com/og.png" && m.canonicalDomain === "zaexa.com" && m.version === "1" &&
+     m.name === "Zaexa" && m.splashBackgroundColor === "#0a0810" && m.primaryCategory === "finance" && m.tags.join() === "dex,swap,base,defi,trading", T("owner-decided fields"));
+  ok(m.subtitle === "Know your exit before you buy" && m.tagline === m.subtitle && m.ogTitle === "Zaexa" &&
+     m.ogDescription === "Check if you can sell before you buy. Best price swaps on Base and Robinhood Chain.", T("owner-decided texts"));
+  for (const [k, v] of Object.entries(m)) if (typeof v === "string" && /^https?:/.test(v)) ok(v.startsWith("https://zaexa.com/"), T(k + " must be https://zaexa.com/…: " + v));
+  // با association: کلمه‌به‌کلمه می‌آید
+  const fake = { header: "h", payload: "p", signature: "s" };
+  const withA = FC.fcManifest({ association: fake });
+  ok(JSON.stringify(withA.accountAssociation) === JSON.stringify(fake) && FC.validateFcManifest(withA).length === 0, T("accountAssociation present verbatim when set"));
+  ok(Object.keys(withA)[0] === "accountAssociation" && !("accountAssociation" in FC.fcManifest({ association: null })), T("association first when set, absent when null"));
+  // خودِ اعتبارسنج باید بتواند قرمز شود
+  const mut = (k, v) => { const x = FC.fcManifest(); x.miniapp[k] = v; return FC.validateFcManifest(x).length; };
+  ok(mut("subtitle", "x".repeat(31)) > 0 && mut("tagline", "x".repeat(31)) > 0 && mut("ogTitle", "x".repeat(31)) > 0, T("validator enforces the 30-char limits"));
+  ok(mut("description", "a".repeat(171)) > 0 && mut("ogDescription", "a".repeat(101)) > 0 && mut("name", "a".repeat(33)) > 0, T("validator enforces 170/100/32 limits"));
+  ok(mut("subtitle", "Sell \u{1F680} first") > 0 && mut("description", "no-hyphen") > 0 && mut("ogDescription", "café") > 0 && mut("tagline", "a!b") > 0, T("validator rejects emoji / characters outside [A-Za-z0-9 .,']"));
+  ok(mut("tags", ["a", "b", "c", "d", "e", "f"]) > 0 && mut("tags", ["Dex"]) > 0 && mut("tags", ["has space"]) > 0 && mut("tags", ["x".repeat(21)]) > 0, T("validator enforces tags rules"));
+  ok(mut("homeUrl", "http://zaexa.com/app") > 0 && mut("iconUrl", "https://evil.example/i.png") > 0 && mut("canonicalDomain", "https://zaexa.com") > 0 && mut("version", "2") > 0, T("validator enforces https://zaexa.com and bare canonicalDomain"));
+  const head = await call("/.well-known/farcaster.json", { method: "HEAD" }, { ASSETS });
+  ok(head.status === 200 && (await head.text()) === "", T("HEAD ok, empty body"));
+  const post = await call("/.well-known/farcaster.json", { method: "POST" }, { ASSETS });
+  ok(post.status === 405, T("POST -> 405"));
+  // denyFraming: همان CSP، فقط frame-ancestors
+  const BASE_CSP = "default-src 'self'; frame-src https://verify.walletconnect.org; base-uri 'self'; frame-ancestors 'none'";
+  const FC_CSP = BASE_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self' https://farcaster.xyz https://*.farcaster.xyz https://warpcast.com https://*.warpcast.com");
+  const fcAssets = { fetch: async () => new Response("app", { status: 200, headers: { "content-security-policy": FC_CSP, "content-type": "text/html" } }) };
+  const d = FC.denyFraming(await fcAssets.fetch());
+  ok(d.headers.get("content-security-policy") === BASE_CSP && (await d.text()) === "app" && d.headers.get("content-type") === "text/html", T("denyFraming restores 'none' and nothing else"));
+  const same = new Response("x", { headers: { "content-security-policy": BASE_CSP } });
+  ok(FC.denyFraming(same) === same, T("denyFraming leaves an already-'none' response untouched"));
+  // مسیرهایی که در Worker فایل /app را از ASSETS می‌خوانند نباید قابِ Farcaster را از آن به ارث ببرند
+  for (const p of ["/t/notanaddress", "/exit/zzz", "/exit"]) {
+    const r = await call(p, { headers: { "cf-connecting-ip": "198.51.100.200" } }, { ASSETS: fcAssets });
+    const csp = r.headers.get("content-security-policy") || "";
+    ok(!/farcaster|warpcast/.test(csp) && (!csp || /frame-ancestors 'none'/.test(csp)), T(p + " must not allow Farcaster framing, got: " + csp.slice(-120)));
+  }
+  const direct = await call("/app", {}, { ASSETS: fcAssets });
+  ok(/frame-ancestors 'self' https:\/\/farcaster\.xyz/.test(direct.headers.get("content-security-policy") || ""), T("/app itself is passed through untouched (the exception comes from _headers)"));
+  console.log("[fc manifest] /.well-known/farcaster.json: 200 + headers, validator limits, accountAssociation absent/verbatim, https://zaexa.com URLs, denyFraming keeps /t/* and /exit* at 'none'");
 }
 
 process.exit(fails === 0 ? 0 : 1);

@@ -207,6 +207,10 @@ def build_harness():
     src3 = re.sub(r'const ETHERS_SRC="[^"]*";',
                   'const ETHERS_SRC="./stub-ethers.js";', src, count=1)
     src3 = re.sub(r'const ETHERS_SRI="[^"]*";', 'const ETHERS_SRI="";', src3, count=1)
+    # ۱۳ دسامبر: هارنس هش SDK Farcaster را هم خالی می‌کند تا [fc framed] بتواند یک SDKِ استاب بدهد؛ هشِ واقعی را
+    # [fc sdk sri] (ایستا) و [fc framed] بندِ (e) (index.html واقعی در مرورگر) می‌سنجند.
+    assert re.search(r'const FC_SRI="[^"]*";', src3), "the harness cannot find FC_SRI — did the Farcaster loader get renamed?"
+    src3 = re.sub(r'const FC_SRI="[^"]*";', 'const FC_SRI="";', src3, count=1)
     path = os.path.join(HERE, "harness.html")
     open(path, "w", encoding="utf-8").write(src3)
     return path
@@ -290,6 +294,44 @@ def check_no_remote_code():
         "build the bundle with scripts/build_walletconnect.sh instead"
     print("[supply chain] vendored: ethers %.0f KB, walletconnect %.0f KB — no remote scripts"
           % (os.path.getsize(vendored) / 1024, os.path.getsize(wc) / 1024))
+
+    # ۱۳ دسامبر — SDK Farcaster Mini App: همان قاعده‌ی ethers، محلی و با هشِ پین‌شده.
+    import json as _json
+    fc_src = re.search(r'const FC_SRC="\./([^"/]+)";', src)
+    fc_sri = re.search(r'const FC_SRI="([^"]*)";', src)
+    assert fc_src and fc_sri and fc_sri.group(1).startswith("sha384-"), \
+        "[fc sdk sri] FC_SRC / FC_SRI are gone or FC_SRI is empty in the shipped page — the SDK must ship pinned"
+    fc_file = os.path.join(HERE, "..", fc_src.group(1))
+    assert os.path.exists(fc_file), "[fc sdk sri] FC_SRC points at a missing file: " + fc_src.group(1)
+    fc_bytes = open(fc_file, "rb").read()
+    fc_actual = "sha384-" + base64.b64encode(hashlib.sha384(fc_bytes).digest()).decode()
+    assert fc_sri.group(1) == fc_actual, (
+        "[fc sdk sri] the sha384 pinned in index.html does not match %s.\n  page: %s\n  file: %s"
+        % (fc_src.group(1), fc_sri.group(1), fc_actual))
+    assert re.fullmatch(r"farcaster-miniapp\.%s\.js" % hashlib.sha256(fc_bytes).hexdigest()[:8], fc_src.group(1)), \
+        "[fc sdk sri] the file name must carry the first 8 hex of the file's sha256: " + fc_src.group(1)
+    assert b"@farcaster/miniapp-sdk 0.4.0" in fc_bytes[:400] and b"ZXFarcaster" in fc_bytes, \
+        "[fc sdk sri] the bundle lost its version header or no longer sets window.ZXFarcaster"
+    print("[fc sdk sri] %s (%.0f KB): pinned sha384 matches the file bytes, name carries sha256[:8], header names @farcaster/miniapp-sdk 0.4.0"
+          % (fc_src.group(1), len(fc_bytes) / 1024))
+
+    # [fc embed meta] — هر دو برچسب روی / و /app، JSON معتبر با فیلدهای مصوب
+    for page in ("landing.html", "index.html"):
+        html = open(os.path.join(HERE, "..", page), encoding="utf-8").read()
+        for tag, atype in (("fc:miniapp", "launch_miniapp"), ("fc:frame", "launch_frame")):
+            ms = re.findall(r"""<meta name="%s" content='([^']*)'>""" % re.escape(tag), html)
+            assert len(ms) == 1, "[fc embed meta] %s must carry exactly one single-quoted %s tag, found %d" % (page, tag, len(ms))
+            j = _json.loads(ms[0])
+            want = {"version": "1", "imageUrl": "https://zaexa.com/fc/embed.png",
+                    "button": {"title": "Open Zaexa", "action": {
+                        "type": atype, "url": "https://zaexa.com/app", "name": "Zaexa",
+                        "splashImageUrl": "https://zaexa.com/fc/splash.png", "splashBackgroundColor": "#0a0810"}}}
+            assert j == want, "[fc embed meta] %s %s differs from the approved embed:\n  got  %r\n  want %r" % (page, tag, j, want)
+    for img, size in (("icon.png", (1024, 1024)), ("splash.png", (200, 200)), ("embed.png", (1200, 800))):
+        raw = open(os.path.join(HERE, "..", "fc", img), "rb").read()
+        w, h, depth, ctype = struct.unpack(">IIBB", raw[16:26])
+        assert (w, h) == size and ctype == 2, "[fc embed meta] fc/%s must be %dx%d RGB without alpha, got %dx%d type %d" % (img, size[0], size[1], w, h, ctype)
+    print("[fc embed meta] / and /app carry fc:miniapp (launch_miniapp) and fc:frame (launch_frame) as valid JSON with the approved fields; fc/icon|splash|embed.png have the required sizes, RGB, no alpha")
 
 def check_gt_proxy_worker():
     """پراکسی GeckoTerminal یک Worker جداست و در مرورگر بار نمی‌شود، پس
@@ -551,6 +593,50 @@ def check_security_headers():
 
     assert (header("X-Content-Type-Options") or "").lower() == "nosniff", \
         "X-Content-Type-Options must be nosniff"
+
+    # ۱۳ دسامبر — استثنای Farcaster: فقط مسیر /app و فقط مبدأهای Farcaster؛ بقیه‌ی CSP بایت‌به‌بایت همان /*.
+    FC_ANCESTORS = "frame-ancestors 'self' https://farcaster.xyz https://*.farcaster.xyz https://warpcast.com https://*.warpcast.com"
+    order = list(blocks)
+    assert "/app" in blocks and order.index("/app") > order.index("/*"), \
+        "[security headers] the /app exception must exist and come AFTER /* (a detach only removes what an earlier rule added)"
+    app_lines = blocks["/app"]
+    assert app_lines[0] == "! Content-Security-Policy", \
+        "[security headers] the /app block must first detach the inherited CSP with '! Content-Security-Policy', got %r" % app_lines[0]
+    app_csps = [l.split(":", 1)[1].strip() for l in app_lines if l.lower().startswith("content-security-policy:")]
+    assert len(app_csps) == 1, "[security headers] the /app block must re-add exactly one CSP, got %d" % len(app_csps)
+    assert app_csps[0].endswith(FC_ANCESTORS) and app_csps[0].count("frame-ancestors") == 1, \
+        "[security headers] /app frame-ancestors must be exactly the Farcaster list: %r" % app_csps[0][-200:]
+    assert app_csps[0][:-len(FC_ANCESTORS)] + "frame-ancestors 'none'" == csp, \
+        "[security headers] the /app CSP must equal the base CSP byte for byte except for frame-ancestors"
+
+    def effective(path):
+        """همان ترتیب و معنای Cloudflare: قاعده‌ها به ترتیبِ فایل، «! نام» ارث را برمی‌دارد، تکرار با ویرگول جمع می‌شود."""
+        got = {}
+        for pat, plines in blocks.items():
+            if not re.fullmatch(re.escape(pat).replace(r"\*", ".*"), path):
+                continue
+            for l in plines:
+                if l.startswith("! "):
+                    got.pop(l[2:].strip().lower(), None)
+                else:
+                    k, v = l.split(":", 1)
+                    k = k.strip().lower()
+                    got[k] = (got[k] + ", " + v.strip()) if k in got else v.strip()
+        return got
+
+    def fa(path):
+        m = re.search(r"(?:^|;)\s*frame-ancestors\s+([^;]*)", effective(path).get("content-security-policy", ""))
+        return m.group(1).strip() if m else None
+    assert fa("/app") == FC_ANCESTORS[len("frame-ancestors "):], "[security headers] /app must allow exactly the Farcaster ancestors: %r" % fa("/app")
+    for other in ("/", "/index.html", "/app.html", "/t/0x4200000000000000000000000000000000000006", "/t/So11111111111111111111111111111111111111112",
+                  "/badges/0xabc", "/report", "/report/2026-12-13", "/report/robinhood/today.json", "/exit", "/exit/0xabc", "/pairs",
+                  "/fc/icon.png", "/.well-known/farcaster.json", "/app/x"):
+        assert fa(other) == "'none'", "[security headers] %s must keep frame-ancestors 'none', got %r" % (other, fa(other))
+    for img in ("/fc/icon.png", "/fc/splash.png", "/fc/embed.png"):
+        cc = effective(img).get("cache-control", "")
+        assert cc == "public, max-age=3600" and "immutable" not in cc, "[security headers] %s needs Cache-Control: public, max-age=3600 (no immutable, names are not hashed), got %r" % (img, cc)
+    print("[fc framed headers] /app (only) detaches and re-adds the CSP with frame-ancestors = self + farcaster.xyz/*.farcaster.xyz/warpcast.com/*.warpcast.com, rest of the CSP byte-identical; "
+          "/, /t/*, /badges/*, /report*, /exit*, /pairs, /fc/* stay 'none'; /fc/*.png cache 1h without immutable")
 
     print("[security headers] web/_headers /* block: script-src pinned to 'self', "
           "base-uri 'self' (never 'none' — the /t/<address> <base> injection depends on it), "
@@ -1446,6 +1532,201 @@ def check_dex_parity():
                           + "\n  - ".join(problems))
     print("[dex parity] verify_dexes.sh covers all %d routers and %d quoters, "
           "byte for byte" % (len(app_routers), len(app_quoters)))
+
+async def check_fc_miniapp(pw, errors):
+    """[fc sdk gated] / [fc framed] — Farcaster Mini App loader در web/index.html (۱۳ دسامبر ۲۰۲۶).
+
+    (a) بالاترین سطح: هیچ درخواستی برای farcaster-miniapp*.js نمی‌رود و ZXFarcaster تعریف نمی‌شود.
+    (b) داخل iframe با میزبانِ استاب (صفحه‌ی والد که isInMiniApp را جواب می‌دهد و ready() را ثبت می‌کند):
+        ready() دقیقاً یک بار، زیر ۶٫۵ ثانیه، و zxInMiniApp=true.
+    (c) باندل شکست بخورد: صفحه سالم، ready هرگز، zxInMiniApp تعریف نمی‌شود.
+    (d) rAF کار نکند (مسیرِ «پایانِ بوت» بسته): فقط تایمرِ ۶ثانیه‌ای ready را می‌زند، باز هم یک بار و زیر ۶٫۵ ثانیه.
+    (e) index.html واقعی (هشِ واقعی، SDKِ واقعی) داخل قابِ بی‌میزبان: مرورگر SRI را می‌پذیرد، ZXFarcaster تعریف می‌شود،
+        ولی isInMiniApp نادرست است → ready هرگز و zxInMiniApp تعریف نمی‌شود.
+    ⚠️ SDK در (b)/(d) استاب است (پروتکل postMessage میزبان–SDK این‌جا بازسازی نمی‌شود؛ بسته‌ی واقعی از بسته‌ی رسمی ساخته شده و (e) فقط بارگذاری و false‌بودنش را می‌سنجد)."""
+    import functools, http.server, json as _j, threading, time as _t
+    web = os.path.join(HERE, "..")
+    PARENT = """<!doctype html><meta charset=utf-8><body><iframe id=f src="%s" style="width:480px;height:800px"></iframe><script>
+window.zxlog=[];var t0=performance.now();
+addEventListener("message",function(e){var d=e.data||{};
+ if(d.zxq==="isInMiniApp"){zxlog.push(["q",performance.now()-t0]);e.source.postMessage({zxa:d.id,v:true},"*");}
+ else if(d.zxq==="ready"){zxlog.push(["ready",performance.now()-t0]);}});
+</script>"""
+    STUB = """(function(){var n=0;function ask(q){return new Promise(function(r){var id=++n;addEventListener("message",function h(e){
+ if(e.data&&e.data.zxa===id){removeEventListener("message",h);r(e.data.v);}});parent.postMessage({zxq:q,id:id},"*");});}
+ window.ZXFarcaster={sdk:{isInMiniApp:function(){return ask("isInMiniApp");},actions:{ready:function(){parent.postMessage({zxq:"ready"},"*");return Promise.resolve();}}}};})();"""
+
+    class H(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            clean = self.path.split("?")[0]
+            if clean.startswith("/__parent"):
+                target = "/app-real" if clean.endswith("real") else "/app"
+                body = (PARENT % target).encode()
+                self.send_response(200); self.send_header("content-type", "text/html; charset=utf-8")
+                self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                return
+            return super().do_GET()
+
+        def translate_path(self, path):
+            clean = path.split("?")[0]
+            if clean in ("/app", "/app/"):
+                return os.path.join(HERE, "harness.html")
+            if clean == "/app-real":
+                return os.path.join(web, "index.html")
+            if clean == "/stub-ethers.js":
+                return os.path.join(HERE, "stub-ethers.js")
+            return super().translate_path(path)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(H, directory=web))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    origin = "http://127.0.0.1:%d" % srv.server_address[1]
+    b = await pw.chromium.launch()
+    fc_js = os.path.basename(vendor_path("farcaster-miniapp"))
+
+    async def open_pg(url, mode, nort=False, init=None):
+        pg = await b.new_page(viewport={"width": 700, "height": 900})
+        seen, perrs = [], []
+        pg.on("request", lambda r: seen.append(r.url))
+        pg.on("pageerror", lambda e: perrs.append(str(e)))
+
+        async def handle(route):
+            u = route.request.url
+            if not u.startswith(origin):
+                return await route.abort()
+            path = u[len(origin):].split("?")[0]
+            if "/farcaster-miniapp." in path and mode == "stub":
+                return await route.fulfill(status=200, content_type="application/javascript", body=STUB)
+            if "/farcaster-miniapp." in path and mode == "fail":
+                return await route.abort()
+            if path.startswith("/gt/") or path.startswith("/vd/") or path.startswith("/pairs.json") or path.startswith("/cmc/") or path.startswith("/sol/") or path.startswith("/base/"):
+                return await route.fulfill(status=200, content_type="application/json", body='{"data":[],"rows":[],"store":false,"result":null}')
+            if path == "/ev":
+                return await route.fulfill(status=204, body="")
+            return await route.continue_()
+        await pg.route("**/*", handle)
+        if init:
+            await pg.add_init_script(init)
+        if nort:   # rAF هرگز شلیک نمی‌کند → فقط تایمرِ ۶ثانیه‌ای می‌تواند ready را بزند
+            await pg.add_init_script("window.requestAnimationFrame=function(){return 0};")
+        t0 = _t.time()
+        await pg.goto(origin + url)
+        return pg, seen, perrs, t0
+
+    def fc_errs(perrs):
+        return [e for e in perrs if re.search(r"zxFc|farcaster|ZXFarcaster", e, re.I)]
+
+    async def frame_state(pg):
+        fr = [f for f in pg.frames if f != pg.main_frame][0]
+        return await fr.evaluate("() => ({fc: typeof window.ZXFarcaster, mini: window.zxInMiniApp === true, mini_raw: String(window.zxInMiniApp), eth: typeof window.ethers, notices: (document.getElementById('notices')||{}).innerText || ''})")
+
+    try:
+        # (a) بالاترین سطح
+        pg, seen, perrs, t0 = await open_pg("/app", "stub")
+        await pg.wait_for_timeout(3500)
+        st = await pg.evaluate("() => ({fc: typeof window.ZXFarcaster, mini: String(window.zxInMiniApp)})")
+        fcreq = [u for u in seen if "farcaster-miniapp" in u]
+        assert not fcreq, "[fc sdk gated] a top-level visit must not request the SDK bundle, saw %s" % fcreq
+        assert st["fc"] == "undefined" and st["mini"] == "undefined", "[fc sdk gated] top-level visit must define neither ZXFarcaster nor zxInMiniApp: %s" % st
+        assert not fc_errs(perrs), "[fc sdk gated] top-level page errors: %s" % fc_errs(perrs)
+        await pg.close()
+        print("[fc sdk gated] loading /app top-level makes no request for farcaster-miniapp*.js and defines neither window.ZXFarcaster nor window.zxInMiniApp")
+
+        # (b) داخل قاب، میزبانِ استاب
+        pg, seen, perrs, t0 = await open_pg("/__parent", "stub")
+        await pg.wait_for_timeout(8200)
+        log = await pg.evaluate("() => window.zxlog")
+        readies = [x[1] for x in log if x[0] == "ready"]
+        qs = [x for x in log if x[0] == "q"]
+        st = await frame_state(pg)
+        assert qs, "[fc framed] the stub host was never asked isInMiniApp (log %s)" % log
+        assert len(readies) == 1, "[fc framed] ready() must be called exactly once, got %d (%s)" % (len(readies), log)
+        assert readies[0] <= 6500, "[fc framed] ready() came after 6.5s: %.0f ms" % readies[0]
+        assert st["mini"] and st["fc"] == "object", "[fc framed] zxInMiniApp must be true with the SDK present: %s" % st
+        assert not fc_errs(perrs), "[fc framed] page errors: %s" % fc_errs(perrs)
+        assert not any("context" in u and "farcaster" in u for u in seen), "[fc framed] unexpected context request"
+        b_ms = readies[0]
+        await pg.close()
+
+        # (c) باندل شکست بخورد
+        pg, seen, perrs, t0 = await open_pg("/__parent", "fail")
+        await pg.wait_for_timeout(4000)
+        log = await pg.evaluate("() => window.zxlog")
+        st = await frame_state(pg)
+        assert not log, "[fc framed] with the bundle failing the host must hear nothing: %s" % log
+        assert st["mini_raw"] == "undefined" and st["fc"] == "undefined", "[fc framed] failed bundle must leave no flag/global: %s" % st
+        assert st["eth"] == "object", "[fc framed] with the bundle failing the app must still start (window.ethers is %s)" % st["eth"]
+        assert "farcaster" not in st["notices"].lower(), "[fc framed] a failed SDK must not surface a notice: %r" % st["notices"][:120]
+        assert not fc_errs(perrs), "[fc framed] page errors with the bundle failing: %s" % fc_errs(perrs)
+        await pg.close()
+
+        # (d) فقط تایمرِ ۶ثانیه‌ای
+        pg, seen, perrs, t0 = await open_pg("/__parent", "stub", nort=True)
+        await pg.wait_for_timeout(8200)
+        log = await pg.evaluate("() => window.zxlog")
+        readies = [x[1] for x in log if x[0] == "ready"]
+        assert len(readies) == 1, "[fc framed] with rAF dead only the 6s timer may call ready(), exactly once; got %s" % log
+        assert 5500 <= readies[0] <= 6500, "[fc framed] the fallback timer must fire at ~6s, fired at %.0f ms" % readies[0]
+        await pg.close()
+
+        # (e) index.html واقعی با SDKِ واقعی، بی‌میزبان
+        pg, seen, perrs, t0 = await open_pg("/__parent-real", "real")
+        await pg.wait_for_timeout(5000)
+        log = await pg.evaluate("() => window.zxlog")
+        st = await frame_state(pg)
+        assert any(fc_js in u for u in seen), "[fc framed] the real page never requested %s inside a frame" % fc_js
+        assert st["fc"] == "object", "[fc framed] the real bundle did not run with its pinned SRI (ZXFarcaster is %s)" % st["fc"]
+        assert st["mini_raw"] == "undefined" and not [x for x in log if x[0] == "ready"], \
+            "[fc framed] the real SDK without a host must report not-in-mini-app: %s %s" % (st, log)
+        assert not fc_errs(perrs), "[fc framed] page errors with the real SDK: %s" % fc_errs(perrs)
+        await pg.close()
+        # (f) کیف‌پولِ Farcaster: انتخابِ خودکار فقط داخلِ مینی‌اپ، فقط بی‌صدا (eth_accounts)، فقط بدونِ انتخابِ ذخیره‌شده/قطعِ کاربر
+        FAKE = "0x1234567890abcdef1234567890abcdef12345678"
+        SHORT = FAKE[:6] + "…" + FAKE[-4:]
+
+        def wscript(rdns, name, pre=""):
+            # stub-ethers.js هیچ BrowserProvider.getNetwork ندارد؛ بعد از بارشدنِ استاب یکی (Base) می‌گذاریم تا مسیرِ اتصالِ واقعی تا آخر برود
+            return pre + """(function(){var v;Object.defineProperty(window,'ethers',{configurable:true,get:function(){return v;},set:function(x){
+                if(x&&x.BrowserProvider)x.BrowserProvider.prototype.getNetwork=async function(){return {chainId:8453n};};v=x;}});})();
+                window.__m=[];(function(){var ADDR='%s';var prov={request:function(a){window.__m.push(a&&a.method);
+                if(a.method==='eth_accounts')return Promise.resolve([ADDR]);
+                if(a.method==='eth_chainId')return Promise.resolve('0x2105');
+                return Promise.reject(new Error('unexpected method '+a.method));}};
+                window.addEventListener('eip6963:requestProvider',function(){window.dispatchEvent(new CustomEvent('eip6963:announceProvider',
+                {detail:{info:{name:%s,rdns:%s,uuid:'u-1'},provider:prov}}));});})();""" % (FAKE, _j.dumps(name), _j.dumps(rdns))
+
+        async def wallet_case(url, mode, script):
+            pg2, seen2, perrs2, _ = await open_pg(url, mode, init=script)
+            await pg2.wait_for_timeout(3500)
+            if url == "/app":
+                got = await pg2.evaluate("() => [document.getElementById('connectBtn').textContent, window.__m, window.zxInMiniApp === true]")
+            else:
+                fr = [f for f in pg2.frames if f != pg2.main_frame][0]
+                got = await fr.evaluate("() => [document.getElementById('connectBtn').textContent, window.__m, window.zxInMiniApp === true]")
+            await pg2.close()
+            return got
+        FCW = ("xyz.farcaster.miniapp", "Farcaster")
+        g = await wallet_case("/__parent", "stub", wscript(*FCW))
+        assert g[0] == SHORT and g[2] and "eth_requestAccounts" not in g[1] and set(g[1]) <= {"eth_accounts", "eth_chainId"}, \
+            "[fc framed] inside the mini app the announced Farcaster wallet must connect silently through eth_accounts only: %s" % (g,)
+        g = await wallet_case("/__parent", "stub", wscript("test.fake", "Fake Wallet"))
+        assert g[0] == "Connect wallet" and "eth_accounts" not in g[1], "[fc framed] a non-Farcaster wallet must never be auto-selected: %s" % (g,)
+        g = await wallet_case("/__parent", "stub", wscript(FCW[0], FCW[1], "localStorage.setItem('zaexa.base.wallet','test.other');"))
+        assert g[0] == "Connect wallet" and "eth_accounts" not in g[1], "[fc framed] a stored wallet choice must stop the Farcaster auto-select: %s" % (g,)
+        g = await wallet_case("/__parent", "stub", wscript(FCW[0], FCW[1], "localStorage.setItem('zaexa.disconnected','1');"))
+        assert g[0] == "Connect wallet" and "eth_accounts" not in g[1], "[fc framed] a user who disconnected must not be auto-connected: %s" % (g,)
+        g = await wallet_case("/app", "stub", wscript(*FCW))
+        assert g[0] == "Connect wallet" and not g[2] and "eth_accounts" not in g[1], "[fc framed] outside the mini app a Farcaster wallet must never be auto-connected: %s" % (g,)
+        print("[fc framed] wallet: inside the mini app the announced Farcaster wallet connects silently (eth_accounts only, never eth_requestAccounts); "
+              "a non-Farcaster wallet, a stored choice, a user disconnect, or a top-level visit each leave it disconnected")
+        print("[fc framed] framed app with a stub host: isInMiniApp asked, ready() exactly once at %.0f ms (<=6500), zxInMiniApp=true; "
+              "bundle failing -> app still starts, host hears nothing; rAF dead -> only the 6s timer fires ready() once; "
+              "real index.html + real SDK without a host loads under its pinned SRI and stays out of mini-app mode" % b_ms)
+    finally:
+        await b.close()
+        srv.shutdown()
+
 
 async def check_real_page_from_disk(pw):
     """صفحه‌ی *واقعی* را با file:// باز کن و ببین ethers بالا می‌آید.
@@ -10618,6 +10899,7 @@ async def main():
         await check_sol_picker_balance(p, errors)
         await check_base_rpc_fallback(p, errors)
         await check_real_page_from_disk(p)
+        await check_fc_miniapp(p, errors)
         await check_theme_migration(p, errors)
         await check_theme_button(p, errors)
         await check_light_scrollbar(p, errors)
@@ -23745,12 +24027,15 @@ async def check_vendor_parts(p, errors):
         assert m, "[vendor parts] app.html carries window.__zxParts, then the stall notice, right before the chunk loader"
         spec = json.loads(m.group(1))
         src = open(os.path.join(root, "web", "index.html"), encoding="utf-8").read()
-        assert set(spec) == {"ethers", "walletconnect"}, "[vendor parts] both big vendors are split: %s" % list(spec)
+        assert set(spec) == {"ethers", "walletconnect", "farcaster"}, "[vendor parts] exactly the three big vendors are split (ethers, walletconnect, farcaster): %s" % list(spec)
         eth_src = re.search(r'const ETHERS_SRC="\./([^"]+)";', src).group(1)
         eth_sri = re.search(r'const ETHERS_SRI="([^"]+)";', src).group(1)
         assert spec["ethers"]["sri"] == eth_sri, "[vendor parts] the ethers parts carry the pinned ETHERS_SRI"
+        fc_src = re.search(r'const FC_SRC="\./([^"]+)";', src).group(1)
+        fc_sri = re.search(r'const FC_SRI="([^"]+)";', src).group(1)
+        assert spec["farcaster"]["sri"] == fc_sri, "[vendor parts] the farcaster parts carry the pinned FC_SRI"
         import brotli
-        for key, fname in (("ethers", eth_src), ("walletconnect", re.search(r's\.src="\./(walletconnect\.bundle\.[0-9a-f]+\.js)"', src).group(1))):
+        for key, fname in (("ethers", eth_src), ("walletconnect", re.search(r's\.src="\./(walletconnect\.bundle\.[0-9a-f]+\.js)"', src).group(1)), ("farcaster", fc_src)):
             orig = open(os.path.join(root, "web", fname), "rb").read()
             assert open(os.path.join(out, fname), "rb").read() == orig, "[vendor parts] %s itself is still published unchanged" % fname
             joined = "".join(open(os.path.join(out, x.lstrip("/")), encoding="utf-8").read() for x in spec[key]["p"])
@@ -28792,14 +29077,14 @@ def check_badges_static():
     idx = open(os.path.join(HERE, "..", "..", "worker", "index.js"), encoding="utf-8").read()
     assert 'const staticPaths = ["/", "/app", "/pairs", "/api"];' in idx and "badges" not in re.search(r'const staticPaths = [^;]*;', idx).group(0), "[badges static] /badges is not a static sitemap path"
     assert "badges" not in re.search(r"export const ROBOTS_DISALLOW = Object.freeze\(\[(.*?)\]\);", idx, re.S).group(1), "[badges static] /badges must stay crawlable so noindex can be read"
-    assert 'crons = ["17 * * * *", "47 * * * *"]' in open(os.path.join(HERE, "..", "..", "wrangler.toml"), encoding="utf-8").read(), "[badges static] both crons in wrangler.toml"
+    assert 'crons = ["17 * * * *", "47 * * * *", "37 * * * *"]' in open(os.path.join(HERE, "..", "..", "wrangler.toml"), encoding="utf-8").read(), "[badges static] all three crons (report :17, badges :47, Robinhood report :37) in wrangler.toml"
     forb = [BDG_BAN.search(reg[k]) for k in ("js", "html", "modal")]
     assert not any(forb), "[badges forbidden words] banned word in the JS/HTML/modal blocks: %s" % [f.group(0) for f in forb if f]
     inv = re.search(r'<section class="card" id="inviteCard".*?</section>', src, re.S)
     assert inv and re.search(r'<!-- BADGES:HTML:BEGIN.*?id="inviteCard".*?<!-- BADGES:HTML:END -->', src, re.S), "[badges forbidden words] the invite card must sit inside the BADGES:HTML block"
     assert not BDG_BAN.search(inv.group(0)), "[badges forbidden words] banned word in the invite card: %s" % BDG_BAN.search(inv.group(0)).group(0)
     print("[badges forbidden words] none of points, reward(s), eligible, airdrop, season, earn/earned in the BADGES JS, HTML (incl. the invite card) and MODAL blocks")
-    print("[badges static] app and worker agree on the 38 B20 stock addresses, ids/titles/how-to/rule texts are exactly the owner's, none of the banned words in the badge JS/CSS/HTML/modal or worker/badges.js, no localStorage/ev/glow, locked style, CSP allows same-origin art, /badges not in sitemap or robots, both crons")
+    print("[badges static] app and worker agree on the 38 B20 stock addresses, ids/titles/how-to/rule texts are exactly the owner's, none of the banned words in the badge JS/CSS/HTML/modal or worker/badges.js, no localStorage/ev/glow, locked style, CSP allows same-origin art, /badges not in sitemap or robots, all three crons")
 
 
 check_badges_static()

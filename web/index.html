@@ -389,6 +389,9 @@ if(/^\/t\/[^/]+\/?$/.test(location.pathname)||/^\/exit\/[^/]+\/?$/.test(location
 <meta data-og property="og:image:width" content="1200">
 <meta data-og property="og:image:height" content="630">
 <meta data-og property="og:image:alt" content="Zaexa">
+<!-- Farcaster Mini App embed: fc:miniapp + the backward-compatible fc:frame (launch_frame) -->
+<meta name="fc:miniapp" content='{"version":"1","imageUrl":"https://zaexa.com/fc/embed.png","button":{"title":"Open Zaexa","action":{"type":"launch_miniapp","url":"https://zaexa.com/app","name":"Zaexa","splashImageUrl":"https://zaexa.com/fc/splash.png","splashBackgroundColor":"#0a0810"}}}'>
+<meta name="fc:frame" content='{"version":"1","imageUrl":"https://zaexa.com/fc/embed.png","button":{"title":"Open Zaexa","action":{"type":"launch_frame","url":"https://zaexa.com/app","name":"Zaexa","splashImageUrl":"https://zaexa.com/fc/splash.png","splashBackgroundColor":"#0a0810"}}}'>
 <meta data-og name="twitter:card" content="summary_large_image">
 <meta data-og name="twitter:site" content="@zaexadex">
 <meta data-og name="twitter:title" content="Zaexa — DEX aggregator on Base">
@@ -12601,12 +12604,13 @@ function baseWalletsReady(){
   scanWallets();
   return new Promise(r=>setTimeout(r,120));
 }
-async function baseSilentRestore(ready){
+async function baseSilentRestore(ready,noWc){
   try{
     await (ready||baseWalletsReady());
     if(userDisconnected())return;
     let back=false;
-    const wk=getBaseWallet();
+    let wk=getBaseWallet();
+    if(!wk&&window.zxInMiniApp)wk=zxFcWalletKey();   // Farcaster Mini App: همان مسیرِ بی‌صدا، فقط eth_accounts؛ کلیدِ ذخیره نمی‌شود
     if(wk){
       const o=walletOptions().find(x=>x.key===wk);
       if(o){
@@ -12617,12 +12621,79 @@ async function baseSilentRestore(ready){
       }
     }
     // و اگر افزونه‌ای نبود، شاید نشست WalletConnect هنوز زنده باشد
-    if(!back)await restoreWalletConnect();
+    if(!back&&!noWc)await restoreWalletConnect();
   }catch{}
   finally{
     if(!account){baseSessionClear();baseEndPending();}
   }
 }
+/* ---------------------------------------------------------------------
+   Farcaster Mini App (۱۳ دسامبر ۲۰۲۶)
+   ---------------------------------------------------------------------
+   فقط وقتی صفحه داخل یک قاب/WebView است (window.ReactNativeWebView یا self!==top) باندلِ SDK
+   (@farcaster/miniapp-sdk 0.4.0، محلی، با SRI) گرفته می‌شود؛ در بازدیدِ عادی هیچ درخواستی نمی‌رود.
+   SDK خودش کیفِ میزبان را با EIP-6963 معرفی می‌کند، پس در فهرستِ کیف‌پول‌ها بدونِ UI تازه می‌آید.
+   ready() دقیقاً یک بار: بعد از پایانِ بوتِ اپ + یک فریم، یا از تایمرِ ۶ثانیه‌ای تا اسپلش هرگز نماند.
+   ⚠️ sdk.context عمداً هرگز خوانده نمی‌شود و هیچ داده‌ی کاربرِ Farcaster به هیچ‌جا نمی‌رود. */
+const FC_SRC="./farcaster-miniapp.3e30a47e.js";
+const FC_SRI="sha384-kR2d1J+EhTLPoAyDKbiexkHHpaLzfvJcNtTWiOCQj8T/NCORGA/tvKH6lwAdXr/b";
+let zxFcSdk=null,zxFcBooted=false,zxFcForced=false,zxFcReadyDone=false,zxFcWalletTried=false;
+function zxFcWalletKey(){
+  for(const d of discoveredWallets.values()){
+    const i=(d&&d.info)||{};
+    if(/farcaster/i.test(String(i.rdns||""))||/farcaster/i.test(String(i.name||"")))return i.rdns||i.uuid||"";
+  }
+  return "";
+}
+function zxFcReady(){
+  if(zxFcReadyDone||!zxFcSdk)return;
+  zxFcReadyDone=true;
+  try{Promise.resolve(zxFcSdk.actions.ready()).catch(()=>{});}catch{}
+}
+function zxFcMaybeReady(){if(zxFcSdk&&(zxFcBooted||zxFcForced))zxFcReady();}
+async function zxFcWalletTry(){
+  if(zxFcWalletTried||!zxFcSdk||!zxFcBooted)return;
+  zxFcWalletTried=true;
+  try{
+    // فقط نمای Base؛ کاربرِ قطع‌کرده یا با انتخابِ ذخیره‌شده دست‌نخورده می‌ماند؛ ethers باید بار شده باشد
+    if(activeChain!=="base"||solanaReadOnly||!E||account||getBaseWallet()||userDisconnected())return;
+    scanWallets();
+    for(let i=0;i<20&&!zxFcWalletKey();i++)await new Promise(r=>setTimeout(r,100));
+    if(!zxFcWalletKey())return;
+    await baseSilentRestore(Promise.resolve(),true);
+  }catch{}
+}
+function zxFcBootDone(){
+  zxFcBooted=true;
+  try{requestAnimationFrame(()=>{zxFcMaybeReady();zxFcWalletTry();});}catch{zxFcMaybeReady();zxFcWalletTry();}
+}
+function zxFcLoadBundle(){
+  return new Promise((res,rej)=>{
+    const sp=zxPartsFor("farcaster");
+    if(sp&&sp.sri===FC_SRI){zxLoadParts(sp).then(res,rej);return;}
+    const s=document.createElement("script");
+    s.src=FC_SRC;
+    if(/^https?:$/.test(location.protocol)){s.integrity=FC_SRI;s.crossOrigin="anonymous";}
+    s.onload=()=>res();
+    s.onerror=()=>rej(new Error("farcaster sdk could not be loaded"));
+    document.head.appendChild(s);
+  });
+}
+async function zxFcInit(){
+  let framed=false;
+  try{framed=!!window.ReactNativeWebView||window.self!==window.top;}catch{framed=true;}
+  if(!framed)return;                                  // بازدیدِ عادی: هیچ درخواستی، هیچ تغییری
+  setTimeout(()=>{zxFcForced=true;zxFcMaybeReady();},6000);
+  try{
+    await Promise.race([zxFcLoadBundle(),new Promise((_,rej)=>setTimeout(()=>rej(new Error("farcaster sdk timeout")),8000))]);
+    const z=window.ZXFarcaster;
+    if(!z||!z.sdk)return;
+    if(!(await z.sdk.isInMiniApp()))return;
+    zxFcSdk=z.sdk;window.zxInMiniApp=true;
+    zxFcMaybeReady();zxFcWalletTry();
+  }catch{}                                            // شکست: سایتِ عادی ادامه می‌دهد
+}
+zxFcInit();
 async function connect(){ev("wallet:open","","base");openWalletPicker();}
 async function switchNetwork(){
   /* ۶ اکتبر: مالک کنار فانتوم با دکمه‌ی «Switch to Base» بنر E-PR-9A82 را دید؛ این مسیر
@@ -17105,7 +17176,7 @@ $("setBtn").addEventListener("click",()=>{$("tourBtn").hidden=!!tokenPage;});
   // تا refreshButton آخرین وضعیت را ببیند.
   if(baseRestoreDone)await baseRestoreDone;
   refreshButton();
-})();
+})().finally(()=>{try{zxFcBootDone();}catch{}});
 </script>
 <script>window.__zxEnd=1</script>
 </body>

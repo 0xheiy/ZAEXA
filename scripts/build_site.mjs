@@ -164,6 +164,9 @@ export function vendorParts(src, srcDir) {
   };
   if (eth && sri && sri[1]) one("ethers", eth[1], sri[1]);
   if (wc) one("walletconnect", wc[1], null);
+  // ۱۳ دسامبر — SDK مینی‌اپ Farcaster (~۵۰۰KB): همان تکه‌تکه‌کردن؛ sri باید دقیقاً FC_SRIِ منبع باشد، وگرنه ساخت می‌شکند.
+  const fcs = /const FC_SRC="\.\/([^"\/]+)";/.exec(src), fci = /const FC_SRI="([^"]*)";/.exec(src);
+  if (fcs && fci && fci[1]) one("farcaster", fcs[1], fci[1]);
   return { parts: out, files };
 }
 
@@ -190,6 +193,12 @@ export async function build() {
     if (!fs.statSync(p).isFile()) continue;
     if (f === "index.html" || f === "landing.html") continue;
     if (f.endsWith(".html") || f.endsWith(".js") || f === "_headers") copy(p, path.join(OUT, f));
+  }
+  // ۱۳ دسامبر — تصویرهای Farcaster Mini App: web/fc/*.png → _site/fc/ (فقط png؛ خودِ اسکریپت همان خط Build پنل است)
+  const fcDir = path.join(SRC, "fc");
+  if (fs.existsSync(fcDir)) {
+    fs.mkdirSync(path.join(OUT, "fc"), { recursive: true });
+    for (const f of fs.readdirSync(fcDir)) if (f.endsWith(".png") && fs.statSync(path.join(fcDir, f)).isFile()) copy(path.join(fcDir, f), path.join(OUT, "fc", f));
   }
   return app;
 }

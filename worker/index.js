@@ -176,6 +176,7 @@ import { ogTags, ogTitle, pickTokenMeta, pickDsMeta, pickCmcMeta, ogBig } from "
 import { tokenSeo, ogGuarded } from "./tokseo.js";
 import { tokFacts, readTokenShardEntries, IDX_SHARDS as TIDX_SHARDS, idxPassStep, SOL_CHIP_INNER, RH_CHIP_INNER } from "./tokfacts.js";
 import { ogImageResponse } from "./og-image.js";
+import { fcManifestRoute, denyFraming } from "./farcaster.js";
 import { badgesRoute, runBadgesPass, baseRpcList, BADGES_CRON } from "./badges.js";
 import { tokenCardPng, renderable, logoFromJpeg } from "./og-token.js";
 import { logoResponse } from "./logo-image.js";
@@ -5678,7 +5679,7 @@ async function exitPageRoute(request, url, env, ctx) {
     const compute = bot && rateOk(request, "exog", RL_LIMIT, RL_WINDOW_MS);
     sum = exitSummaryCached(wallet, env, ctx, { compute, waitMs: EXIT_PAGE_WAIT_MS }, isSol ? "solana" : "base").catch(() => null);
   }
-  const res = await env.ASSETS.fetch(new Request(new URL("/app", url), request));
+  const res = denyFraming(await env.ASSETS.fetch(new Request(new URL("/app", url), request)));
   const headers = new Headers(res.headers);
   // صفحه‌ی یک کیف خصوصیِ همان کیف است، نه محتوایی برای گوگل؛ خودِ /exit باز می‌ماند
   if (m && m[1]) headers.set("x-robots-tag", "noindex");
@@ -5738,6 +5739,7 @@ export default {
     if (url.pathname.startsWith("/cg/mcap/")) return cgMcapRoute(request, url, ctx, env);
     if (url.pathname.startsWith("/pnl/")) return pnlRoute(request, url, ctx, env);
     if (url.pathname === "/exit/holdings" || url.pathname.startsWith("/exit/holdings/")) return exitHoldingsRoute(request, url, ctx, env);
+    if (url.pathname === "/.well-known/farcaster.json") return fcManifestRoute(request);
     if (url.pathname === "/ev") return collectEv(request, url, env);
     /* تصویر کارت نیست، بایندینگ ASSETS هم نیست — مثل /gt و /ev همیشه باید
        به کد برسد، نه به فایل‌های ثابت. */
@@ -5789,7 +5791,7 @@ export default {
     /* لوگوی مربعی برای فرم‌های فهرست‌شدن — همان دلیلِ og.png: داخلِ کد، نه _site. */
     if (url.pathname === "/logo.png") return logoResponse(request);
     if(/^\/t\/[^/]+\/?$/.test(url.pathname)&&!chainOf(url.pathname.split("/")[2])){
-      const asset=await env.ASSETS.fetch(new Request(new URL("/app",url.origin),request));
+      const asset=denyFraming(await env.ASSETS.fetch(new Request(new URL("/app",url.origin),request)));
       return new Response(asset.body,{status:404,headers:asset.headers});
     }
     /* robots.txt و sitemap.xml هم از کد می‌آیند، نه از `_site` — به همان
@@ -5868,7 +5870,7 @@ export default {
       // خزنده‌ی ایندکس: فقط از KV، صفر تماسِ بالادستی، و سهمیه‌ی «og» را مصرف نمی‌کند
       if (isIndexCrawler(request.headers.get("user-agent") || "")) {
         const storedP = crawlerStored(addr, pageChain, env, deadlineAt).catch(() => ({ meta: null, vd: null, tf: null }));
-        const res = await env.ASSETS.fetch(new Request(new URL("/app", url), request));
+        const res = denyFraming(await env.ASSETS.fetch(new Request(new URL("/app", url), request)));
         const chainLbl = pageChain === "solana" ? "Solana" : pageChain === "robinhood" ? "Robinhood Chain" : "Base";
         return injectOg(res, url, addr, storedP.then((s) => s.meta), storedP.then((s) => s.vd), chainLbl, storedP.then((s) => s.tf));
       }
@@ -5891,7 +5893,7 @@ export default {
          معرفی را باز می‌کند و اپ هرگز بالا نمی‌آید — و چون ۲۰۰ برمی‌گردد،
          هیچ خطایی هم دیده نمی‌شود. بدونِ پسوند، به همان دلیلِ زیر: /app.html
          یک ۳۰۷ به /app می‌دهد و آن ریدایرکت مسیر را جا می‌گذارد. */
-      const res = await env.ASSETS.fetch(new Request(new URL("/app", url), request));
+      const res = denyFraming(await env.ASSETS.fetch(new Request(new URL("/app", url), request)));
       // همان chainOf(addr) که ogFetchVerdict بالاتر برای انتخابِ verdictِ
       // درست به کار می‌برد — یک منبعِ حقیقت، نه تشخیصِ دومی داخلِ og.js.
       const chain = pageChain === "solana" ? "Solana" : pageChain === "robinhood" ? "Robinhood Chain" : "Base";
