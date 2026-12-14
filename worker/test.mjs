@@ -18708,6 +18708,15 @@ console.log(fails === 0
               out += html.slice(last, m.index) + (rm ? "" : m[0]); last = m.index + m[0].length;
             }
             html = out + html.slice(last);
+          } else if (sel === 'link[rel="canonical"]') {
+            // ۱۴ دسامبر: selfCanonical روی /exit — fixtureِ این گروه canonical ندارد، پس معمولاً هیچ‌کاری نمی‌کند
+            let out = "", last = 0;
+            for (const m of html.matchAll(/<link[^>]*\brel="canonical"[^>]*>/g)) {
+              let rm = false, tag = m[0];
+              await hd.element({ remove() { rm = true; }, setAttribute(k, v) { tag = tag.replace(new RegExp(k + '="[^"]*"'), k + '="' + v + '"'); } });
+              out += html.slice(last, m.index) + (rm ? "" : tag); last = m.index + m[0].length;
+            }
+            html = out + html.slice(last);
           } else if (sel === "head > title") {
             const hi = html.indexOf("</head>");
             const m = /<title>([\s\S]*?)<\/title>/.exec(html.slice(0, hi));
@@ -20353,7 +20362,7 @@ console.log(fails === 0
     ok(SEO.tokenSeo(m, v, c, A).noindex === SEO.tokenSeo(m, v, c, A, tf).noindex && SEO.tokenSeo(m, v, c, A).noindex === SEO.tokenNoindex(m, v, c), T("noindex rule identical with and without tf (live pages)"));
   }
   for (const [m, v, c] of [[mS, { v: "nosell", cause: "empty-pool" }, "Base"], [{ ...mS, liquidityUsd: 100 }, null, "Base"]]) {
-    ok(SEO.tokenSeo(m, v, c, A).noindex === true && SEO.tokenSeo(m, v, c, A, null).noindex === true && SEO.tokenSeo(m, v, c, A, { rows: [] }).noindex === true && SEO.tokenSeo(m, v, c, A, tf).noindex === false, T("dead pages: noindex without data, indexable with a report row"));
+    ok(SEO.tokenSeo(m, v, c, A).noindex === true && SEO.tokenSeo(m, v, c, A, null).noindex === false && SEO.tokenSeo(m, v, c, A, { rows: [] }).noindex === true && SEO.tokenSeo(m, v, c, A, tf).noindex === false && SEO.tokenNoindex(m, v, c) === true && SEO.tokenNoindex(m, v, c, { rows: [] }) === true && SEO.tokenNoindex(m, v, c, null) === false, T("dead pages: noindex without data ({rows:[]} or no tf), indexable with a report row, never noindex on unknown (tf null)"));
   }
   ok(SEO.tokenSeo(mS, { v: "sell" }, "Base", A).facts === SEO.tokenSeo(mS, { v: "sell" }, "Base", A, null).facts && !SEO.tokenSeo(mS, { v: "sell" }, "Base", A).facts.includes("tkFactsBox"), T("without tf the facts are exactly the old chips + paragraph"));
   // ogTags: عنوان و توضیحِ تازه فقط وقتی داده شوند
@@ -20642,11 +20651,11 @@ await runBadgesCases(ok, worker);
   ok(!/Liquidity now/.test(r.desc) && !/Liquidity now \$3/.test(r.facts), T("empty-pool still hides the 'now' money"));
   r = S(dead, EMP, "Base", tfOf({ firstDate: null, rows: [{ date: "2026-11-24", row: rowOf({ reserveUsd: null }) }] }));
   ok(banner(r.facts) === "Pool is empty", T("empty-pool without a first-check value: " + banner(r.facts)));
-  // بدونِ ردیف / تایم‌اوت → noindex و بدونِ بنر
-  for (const [lbl, tf] of [["no rows", { rows: [], firstDate: null }], ["tokFacts timeout (null)", null], ["undefined", undefined]]) {
+  // بدونِ ردیف → noindex؛ تایم‌اوت (null) = نامعلوم → noindex نمی‌شود (۱۴ دسامبر)؛ همه‌جا بدونِ بنر
+  for (const [lbl, tf, want] of [["no rows", { rows: [], firstDate: null }, true], ["tokFacts timeout (null)", null, false], ["undefined", undefined, true]]) {
     r = S(dead, null, "Base", tf);
-    ok(r.noindex === true && !/tkDead/.test(r.facts) && r.title === "DED (Base) \u2014 not confirmed \u00b7 Zaexa", T("dead + " + lbl + " -> noindex, no banner, old title"));
-    ok(S(dead, EMP, "Base", tf).noindex === true, T("empty-pool + " + lbl + " -> noindex"));
+    ok(r.noindex === want && !/tkDead/.test(r.facts) && r.title === "DED (Base) \u2014 not confirmed \u00b7 Zaexa", T("dead + " + lbl + " -> noindex " + want + ", no banner, old title"));
+    ok(S(dead, EMP, "Base", tf).noindex === want, T("empty-pool + " + lbl + " -> noindex " + want));
   }
   // زنده → بدونِ تغییر
   const live = { ...dead, liquidity: "$22.5K", liquidityUsd: 22500 };
@@ -20660,7 +20669,7 @@ await runBadgesCases(ok, worker);
     const q = S(m, v, "Base", tfOf());
     ok(!BANNED.test(banner(q.facts) + q.title + q.desc), T("banned words absent"));
   }
-  console.log("[dead index] dead + report row -> indexable with banner/title/description (both variants, unknown values omitted); dead without row, with tokFacts null, or on Robinhood -> noindex and no banner; live pages unchanged; banned words absent");
+  console.log("[dead index] dead + report row -> indexable with banner/title/description (both variants, unknown values omitted); dead without row (rows:[]) or on Robinhood -> noindex and no banner, tokFacts null (unknown) -> no noindex and no banner; live pages unchanged; banned words absent");
 }
 
 /* [crawler] خزنده‌ی ایندکس روی /t/ و /og/t/ هرگز تماسِ بالادستی نمی‌سازد؛ صفحه فقط از ردیف‌های ذخیره‌شده‌ی KV (۸ دسامبر) */
@@ -21390,6 +21399,95 @@ await runBadgesCases(ok, worker);
   const direct = await call("/app", {}, { ASSETS: fcAssets });
   ok(/frame-ancestors 'self' https:\/\/farcaster\.xyz/.test(direct.headers.get("content-security-policy") || ""), T("/app itself is passed through untouched (the exception comes from _headers)"));
   console.log("[fc manifest] /.well-known/farcaster.json: 200 + headers, validator limits, accountAssociation absent/verbatim, https://zaexa.com URLs, denyFraming keeps /t/* and /exit* at 'none'");
+}
+
+/* [canonical] web/index.html declares /app as canonical, but the Worker serves the same document under /t/<address>, /exit and /exit/<address>:
+   selfCanonical (worker/index.js) must point each at itself, and the invalid-token 404 must carry none (۱۴ دسامبر) */
+{
+  const T = (m) => "[canonical] " + m;
+  const PAGE = fs.readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+  const ASSETSC = { fetch: async () => new Response(PAGE, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }) };
+  // HTMLRewriterِ ساختگیِ node: remove / setAttribute / setInnerContent / append روی انتخابگرهایی که این مسیرها می‌زنند؛ بقیه نادیده
+  class CanonRewriter {
+    constructor() { this.h = []; }
+    on(sel, handlers) { this.h.push([sel, handlers]); return this; }
+    transform(res) {
+      const self = this;
+      const run = (async () => {
+        let html = await res.text();
+        for (const [sel, hd] of self.h) {
+          const re = sel === "meta[data-og]" ? /<meta data-og[^>]*>/g : sel === "link[data-og]" ? /<link data-og[^>]*>/g : sel === 'link[rel="canonical"]' ? /<link[^>]*\brel="canonical"[^>]*>/g : null;
+          if (re) {
+            let out = "", last = 0;
+            for (const m of html.matchAll(re)) {
+              let rm = false, tag = m[0];
+              await hd.element({ remove() { rm = true; }, setAttribute(k, v) { tag = tag.replace(new RegExp(k + '="[^"]*"'), k + '="' + v + '"'); } });
+              out += html.slice(last, m.index) + (rm ? "" : tag); last = m.index + m[0].length;
+            }
+            html = out + html.slice(last);
+          } else if (sel === "title" || sel === "head > title") {
+            const hi = html.indexOf("</head>");
+            const m = /<title>([\s\S]*?)<\/title>/.exec(html.slice(0, hi));
+            if (m) {
+              let inner = m[1];
+              await hd.element({ setInnerContent(t, o) { inner = o && o.html ? t : String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;"); } });
+              html = html.slice(0, m.index) + "<title>" + inner + "</title>" + html.slice(m.index + m[0].length);
+            }
+          } else if (sel === "head") {
+            let add = "";
+            await hd.element({ append(c) { add += c; } });
+            html = html.replace("</head>", add + "</head>");
+          }
+        }
+        return html;
+      })();
+      return new Response(new ReadableStream({ async start(c) { c.enqueue(new TextEncoder().encode(await run)); c.close(); } }), { status: res.status, headers: res.headers });
+    }
+  }
+  const savedHR = globalThis.HTMLRewriter, savedFetch = globalThis.fetch, savedCaches = globalThis.caches;
+  globalThis.HTMLRewriter = CanonRewriter;
+  globalThis.fetch = async () => new Response("{}", { status: 500 });
+  { const shelf = new Map(); globalThis.caches = { default: { match: async (r) => { const v = shelf.get(r.url); return v ? v.clone() : undefined; }, put: async (r, v) => { shelf.set(r.url, v); } } }; }
+  const canons = (html) => Array.from(html.matchAll(/<link[^>]*\brel="canonical"[^>]*>/g)).map((m) => (/href="([^"]*)"/.exec(m[0]) || [])[1]);
+  const e = { ASSETS: ASSETSC };
+  let ip = 0;
+  const get = async (path, ua, fixedIp) => call(path, { headers: Object.assign({ "cf-connecting-ip": fixedIp || "203.0.113." + (++ip) }, ua ? { "user-agent": ua } : {}) }, e);
+  const BA = "0x" + "ab".repeat(20), SOLMINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  // الف) فایلِ خودِ سایت: دقیقاً یک canonical به /app (با data-og تا تزریقِ Worker بتواند جایش بگذارد)
+  ok(JSON.stringify(canons(PAGE)) === JSON.stringify(["https://zaexa.com/app"]) && /<link data-og rel="canonical"/.test(PAGE), T("web/index.html has exactly one canonical, https://zaexa.com/app, marked data-og"));
+  // ب) صفحه‌های تزریق‌شده: دقیقاً یکی، خودِ مسیر
+  for (const [path, ua, want, lbl] of [
+    ["/t/" + BA, undefined, "https://zaexa.com/t/" + BA, "/t/<base> normal UA"],
+    ["/t/" + BA, "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", "https://zaexa.com/t/" + BA, "/t/<base> crawler UA"],
+    ["/t/" + SOLMINT, undefined, "https://zaexa.com/t/" + SOLMINT, "/t/<solana mint> normal UA, case kept"],
+    ["/t/" + SOLMINT, "Googlebot/2.1", "https://zaexa.com/t/" + SOLMINT, "/t/<solana mint> crawler UA, case kept"],
+    ["/t/" + BA + "?chain=robinhood", undefined, "https://zaexa.com/t/" + BA + "?chain=robinhood", "/t/<base>?chain=robinhood"],
+    ["/exit", undefined, "https://zaexa.com/exit", "/exit"],
+    ["/exit/" + BA, undefined, "https://zaexa.com/exit/" + BA, "/exit/<addr>"],
+  ]) {
+    const r = await get(path, ua);
+    const c = canons(await r.text());
+    ok(r.status === 200 && c.length === 1 && c[0] === want, T(lbl + " -> one canonical " + want + ", got " + JSON.stringify(c)));
+  }
+  // ج) صفحه‌های بدونِ تزریق (جایی که فقط selfCanonical کار می‌کند): /exit/<نامعتبر> و /t/<آدرس> روی سقفِ نرخ
+  { const r = await get("/exit/not-a-wallet");
+    const c = canons(await r.text());
+    ok(r.status === 200 && JSON.stringify(c) === JSON.stringify(["https://zaexa.com/exit/not-a-wallet"]), T("/exit/<invalid> (no injection) points at itself: " + JSON.stringify(c))); }
+  { const MIXED = "0x" + "Ab".repeat(20);
+    let last = null;
+    for (let i = 0; i < 130; i++) last = await get("/t/" + MIXED, undefined, "203.0.113.250");
+    const h = await last.text();
+    ok(last.status === 200 && h.includes('<link data-og rel="canonical"') && JSON.stringify(canons(h)) === JSON.stringify(["https://zaexa.com/t/" + MIXED]), T("/t/<addr> over the rate limit (no injection, !withinLimit) points at itself, address case as in the path: " + JSON.stringify(canons(h)))); }
+  // د) توکنِ نامعتبر: ۴۰۴ بدونِ canonical
+  { const r = await get("/t/notanaddress");
+    const h = await r.text();
+    ok(r.status === 404 && canons(h).length === 0 && !h.includes('rel="canonical"'), T("invalid /t/ 404 carries no canonical, got " + JSON.stringify(canons(h)))); }
+  // ه) صفحه‌ی معرفی و خودِ /app دست‌نخورده
+  { const r = await get("/app");
+    ok(JSON.stringify(canons(await r.text())) === JSON.stringify(["https://zaexa.com/app"]), T("/app is served untouched with its own canonical")); }
+  globalThis.HTMLRewriter = savedHR; globalThis.fetch = savedFetch; globalThis.caches = savedCaches;
+  if (savedHR === undefined) delete globalThis.HTMLRewriter;
+  console.log("[canonical] web/index.html carries one /app canonical (data-og); /t/<addr> (both UAs, Solana case kept, ?chain=robinhood), /exit, /exit/<addr>, the non-injected rate-limited /t/ page and /exit/<invalid> each end with exactly one canonical pointing at themselves; the invalid-token 404 has none");
 }
 
 process.exit(fails === 0 ? 0 : 1);

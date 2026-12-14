@@ -358,7 +358,8 @@ for (const [mode, label] of [["error", "a 500 from upstream"], ["slow", "an upst
   m = mf(REAL);
   html = await (await m.dispatchFetch("https://zaexa.com/t/" + ADDR)).text();
   await m.dispose();
-  ok(robots(html), "[token seo live] reserve below the report minimum must be noindex");
+  // ۱۴ دسامبر: این اجرا KV ندارد → tokFacts = null (نامعلوم)، و نامعلوم هرگز noindex نمی‌سازد (noindexِ ردیف‌نداشته با {rows:[]} در [token facts live])
+  ok(!robots(html), "[token seo live] reserve below the report minimum, tokFacts unknown (no KV): not noindex");
   upstreamHits = []; upstreamReply = attrs(null, "UNK", "Unknown Reserve");
   m = mf(REAL);
   html = await (await m.dispatchFetch("https://zaexa.com/t/" + ADDR)).text();
@@ -413,7 +414,7 @@ for (const [mode, label] of [["error", "a 500 from upstream"], ["slow", "an upst
   ok(/Exit check: Not confirmed/.test(factsOf(sl)) && !/No sell route|found no sell/.test(factsOf(sl)) && !robots(sl) && /is a token on Solana/.test(sl),
      "[token seo live] a Solana nosell must never be shown");
   const ep = await run(M("EMP", "Empty", 22500, "$22.5K"), { v: "nosell", cause: "empty-pool" }, "Base");
-  ok(/pool is empty/.test(factsOf(ep)) && robots(ep), "[token seo live] empty-pool: pool is empty + noindex");
+  ok(/pool is empty/.test(factsOf(ep)) && !robots(ep), "[token seo live] empty-pool: pool is empty, tokFacts unknown (no KV) -> not noindex");
   const nm = await run(null, null, "Base");
   ok(h1Of(nm) === "\u2014" && /hidden/.test(tag(nm, "tk-facts")) && !robots(nm), "[token seo live] no meta: page unchanged, no noindex");
   await hm.dispose();
@@ -482,8 +483,8 @@ for (const [mode, label] of [["error", "a 500 from upstream"], ["slow", "an upst
   const EPV = { v: "nosell", cause: "empty-pool" };
   const noRows = { rows: [], same: null, range: null, dates: [], firstDate: null };
   ok(robots(await emp(lowM, null, noRows)) === true && robots(await emp(meta("EMP", "Empty"), EPV, noRows)) === true &&
-     robots(await emp(lowM, null, null)) === true && robots(await emp(lowM, null, undefined)) === true &&
-     robots(withTf) === false && robots(sol) === false, "[token facts live] the noindex rule: dead without a report row (or tokFacts null) stays noindex; live pages and Solana unchanged");
+     robots(await emp(lowM, null, null)) === false && robots(await emp(lowM, null, undefined)) === false &&
+     robots(withTf) === false && robots(sol) === false, "[token facts live] the noindex rule: dead with {rows:[]} is noindex, tokFacts null or omitted (injectOg normalises both to null = unknown) is not; live pages and Solana unchanged");
   const deadHtml = await emp(lowM, null, tf), emptyHtml = await emp(meta("EMP", "Empty"), EPV, tf);
   ok(!robots(deadHtml) && !robots(emptyHtml), "[dead index live] dead + report row -> no noindex");
   const inFacts = (h) => /id="tk-facts"[^>]*>(<p class="tkDead">[^<]*<\/p>)/.exec(h);

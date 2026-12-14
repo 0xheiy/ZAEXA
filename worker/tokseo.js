@@ -47,7 +47,9 @@ export function ogGuarded(vd, chainLabel) {
 
 /* ۲ دسامبر — «مرده‌ی دارای داده»: شاهدِ مرگ همان شاهدِ قدیمیِ noindex است (ذخیره‌ی شناخته‌شده
    زیرِ حداقلِ گزارش، یا empty-poolِ اثبات‌شده) و توکن دست‌کم یک ردیفِ گزارشِ واقعی (tf.rows، پس از
-   گاردِ عمومی) دارد. tf نبود/تایم‌اوت (null) = «بی‌داده» → noindex می‌ماند؛ هرگز بر پایه‌ی نامعلوم ایندکس نمی‌شود. */
+   گاردِ عمومی) دارد. ۱۴ دسامبر: tf === null (تایم‌اوت/خطا/بدونِ KV) = «نامعلوم»، نه «بی‌داده» → noindex *نمی‌شود*
+   (نامعلوم هرگز مثلِ «نه» رفتار نمی‌کند). tokFacts وقتی واقعاً داده‌ای نیست {rows:[]} می‌دهد → همان قاعده‌ی قبلی
+   (مرده + بی‌ردیف = noindex). tf === undefined (کالرهایی که tf نمی‌دهند) هم دقیقاً مثلِ قبل noindex می‌ماند. */
 function deadEvidence(meta, vd, chainLabel) {
   const liq = meta && meta.liquidityUsd;
   const low = typeof liq === "number" && Number.isFinite(liq) && liq < REPORT_MIN_RESERVE_USD;
@@ -60,6 +62,7 @@ const hasReportData = (tf) => !!(tf && typeof tf === "object" && Array.isArray(t
 export function tokenNoindex(meta, vd, chainLabel, tf) {
   const e = deadEvidence(meta, vd, chainLabel);
   if (!e.dead) return false;
+  if (tf === null) return false; // نامعلوم (تایم‌اوت/خطا) هرگز noindex نمی‌سازد
   return !hasReportData(tf);
 }
 

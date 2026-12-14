@@ -24665,6 +24665,10 @@ async def check_token_page_seo(p, errors):
         return re.sub(r'const ETHERS_SRI="[^"]*";', 'const ETHERS_SRI="";', src, count=1)
 
     new_src = open(os.path.join(HERE, "..", "index.html"), encoding="utf-8").read()
+    # ۱۴ دسامبر: دقیقاً یک canonical به /app (با data-og تا Worker روی /t/ و /exit جایش را بگیرد؛ selfCanonical در worker/test.mjs)
+    canon = re.findall(r'<link\b[^>]*\brel="canonical"[^>]*>', new_src)
+    assert len(canon) == 1 and 'href="https://zaexa.com/app"' in canon[0] and "data-og" in canon[0], \
+        "[token seo] web/index.html must carry exactly one canonical link to https://zaexa.com/app (marked data-og), got %r" % canon
     ADDR = "0x" + "a" * 40
     OTHER = "0x" + "b" * 40
     FACTS = ('<div class="tkChips"><span class="fbChip n">Exit check: No sell route quoted \u00b7 the sell reverts</span>'

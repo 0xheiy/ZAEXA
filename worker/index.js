@@ -2432,6 +2432,28 @@ async function solFetchVerdict(mint, deadlineAt, ctx, env) {
   return v === null ? { v: null, why: why || "internal" } : { v, basis, ret };
 }
 
+/* ۱۴ دسامبر — web/index.html یک canonical به /app دارد، ولی Worker همان سند را زیرِ /t/<آدرس>، /exit و
+   /exit/<آدرس> هم سرو می‌کند؛ بدونِ این تابع هر صفحه‌ی توکن می‌گفت «canonicalِ من /app است».
+   canonical را روی خودِ مسیر می‌گذارد (حروفِ آدرس همان‌طور که در مسیر آمده؛ سولانا حساس به بزرگی/کوچکی)،
+   و فقط روی /t/<آدرس> با ?chain=robinhood — همان قاعده‌ی pageChainOf — پرچمِ زنجیره را نگه می‌دارد.
+   drop=true (۴۰۴ی توکنِ نامعتبر): تگ برداشته می‌شود، نه اینکه به /app اشاره کند.
+   بیرون از Workers (تستِ node) و برای پاسخِ غیرِ HTML/غیرِ ۲۰۰ دست‌نخورده برمی‌گردد. */
+function selfCanonical(res, url, drop) {
+  if (typeof HTMLRewriter === "undefined") return res;
+  if (!res || res.status !== 200) return res;
+  if (!/text\/html/i.test(res.headers.get("content-type") || "")) return res;
+  let href = null;
+  if (!drop) {
+    let q = "";
+    const tm = /^\/t\/([^/]+)\/?$/.exec(url.pathname);
+    if (tm && pageChainOf(tm[1], url.searchParams) === "robinhood") q = "?chain=robinhood";
+    href = "https://zaexa.com" + url.pathname + q;
+  }
+  return new HTMLRewriter()
+    .on('link[rel="canonical"]', { element(el) { if (drop) el.remove(); else el.setAttribute("href", href); } })
+    .transform(res);
+}
+
 /* تگ‌ها را داخل همان HTML می‌نشاند.
    HTMLRewriter جریانی است، پس ۲۹۰KB صفحه در حافظه بافر نمی‌شود.
    ترتیب مهم است: اول تگ‌های ثابتِ صفحه‌ی اصلی (که با data-og علامت خورده‌اند)
@@ -5725,7 +5747,7 @@ async function exitPageRoute(request, url, env, ctx) {
     const compute = bot && rateOk(request, "exog", RL_LIMIT, RL_WINDOW_MS);
     sum = exitSummaryCached(wallet, env, ctx, { compute, waitMs: EXIT_PAGE_WAIT_MS }, isSol ? "solana" : "base").catch(() => null);
   }
-  const res = denyFraming(await env.ASSETS.fetch(new Request(new URL("/app", url), request)));
+  const res = selfCanonical(denyFraming(await env.ASSETS.fetch(new Request(new URL("/app", url), request))), url);
   const headers = new Headers(res.headers);
   // صفحه‌ی یک کیف خصوصیِ همان کیف است، نه محتوایی برای گوگل؛ خودِ /exit باز می‌ماند
   if (m && m[1]) headers.set("x-robots-tag", "noindex");
@@ -5837,7 +5859,7 @@ export default {
     /* لوگوی مربعی برای فرم‌های فهرست‌شدن — همان دلیلِ og.png: داخلِ کد، نه _site. */
     if (url.pathname === "/logo.png") return logoResponse(request);
     if(/^\/t\/[^/]+\/?$/.test(url.pathname)&&!chainOf(url.pathname.split("/")[2])){
-      const asset=denyFraming(await env.ASSETS.fetch(new Request(new URL("/app",url.origin),request)));
+      const asset=selfCanonical(denyFraming(await env.ASSETS.fetch(new Request(new URL("/app",url.origin),request))),url,true);
       return new Response(asset.body,{status:404,headers:asset.headers});
     }
     /* robots.txt و sitemap.xml هم از کد می‌آیند، نه از `_site` — به همان
@@ -5916,7 +5938,7 @@ export default {
       // خزنده‌ی ایندکس: فقط از KV، صفر تماسِ بالادستی، و سهمیه‌ی «og» را مصرف نمی‌کند
       if (isIndexCrawler(request.headers.get("user-agent") || "")) {
         const storedP = crawlerStored(addr, pageChain, env, deadlineAt).catch(() => ({ meta: null, vd: null, tf: null }));
-        const res = denyFraming(await env.ASSETS.fetch(new Request(new URL("/app", url), request)));
+        const res = selfCanonical(denyFraming(await env.ASSETS.fetch(new Request(new URL("/app", url), request))), url);
         const chainLbl = pageChain === "solana" ? "Solana" : pageChain === "robinhood" ? "Robinhood Chain" : "Base";
         return injectOg(res, url, addr, storedP.then((s) => s.meta), storedP.then((s) => s.vd), chainLbl, storedP.then((s) => s.tf));
       }
@@ -5939,7 +5961,7 @@ export default {
          معرفی را باز می‌کند و اپ هرگز بالا نمی‌آید — و چون ۲۰۰ برمی‌گردد،
          هیچ خطایی هم دیده نمی‌شود. بدونِ پسوند، به همان دلیلِ زیر: /app.html
          یک ۳۰۷ به /app می‌دهد و آن ریدایرکت مسیر را جا می‌گذارد. */
-      const res = denyFraming(await env.ASSETS.fetch(new Request(new URL("/app", url), request)));
+      const res = selfCanonical(denyFraming(await env.ASSETS.fetch(new Request(new URL("/app", url), request))), url);
       // همان chainOf(addr) که ogFetchVerdict بالاتر برای انتخابِ verdictِ
       // درست به کار می‌برد — یک منبعِ حقیقت، نه تشخیصِ دومی داخلِ og.js.
       const chain = pageChain === "solana" ? "Solana" : pageChain === "robinhood" ? "Robinhood Chain" : "Base";
