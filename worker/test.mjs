@@ -20439,19 +20439,38 @@ await runBadgesCases(ok, worker);
   const TFX = await import("./tokfacts.js");
   const IDXM = await import("./index.js");
   const T = (m) => "[sitemap index] " + m;
-  const mkCaches = () => { const shelf = new Map(); return { default: {
+  const SOLM_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+  const mkCaches = () => { const shelf = new Map(); return { shelf, default: {
     match: async (req) => { const v = shelf.get(req.url); return v ? v.clone() : undefined; },
     put: async (req, r) => { shelf.set(req.url, r); } } }; };
   const B1 = "0x" + "Ab".repeat(20), B2 = "0x" + "cd".repeat(20), B3 = "0x" + "ef".repeat(20);
   const S1 = "So11111111111111111111111111111111111111112", S2 = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const S3 = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", S4 = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
   const RHA = "0x" + "12".repeat(20);
-  const toks = [["base", B1, ["2026-11-20", "2026-11-25"]], ["base", B2, ["2026-11-22"]], ["base", B3, ["2026-10-01", "2026-11-30"]], ["solana", S1, ["2026-11-21"]], ["solana", S2, ["2026-11-28"]]];
+  /* ۱۴ دسامبر — «امروز» از ساعتِ واقعی می‌آید (مثلِ خودِ Worker) و تاریخ‌ها نسبت به آن ساخته می‌شوند.
+     ستونِ چهارم = انتظارِ فیلترِ سایت‌مپ: ≥۲ روزِ متمایز، یا آخرین دیدن در ۳ روزِ اخیر (شامل)، وگرنه حذف. */
+  const TODAY = new Date().toISOString().slice(0, 10);
+  const D = (k) => TFX.addDays(TODAY, -k);
+  const toks = [["base", B1, [D(12), D(9)], true], ["base", B2, [D(1)], true], ["base", B3, [D(60), D(2)], true],
+    ["solana", S1, [D(20)], false], ["solana", S2, [D(3)], true], ["solana", S3, [D(4)], false], ["solana", S4, [D(30), D(30)], false]];
   const shards = new Map();
   for (const [c, a, ds] of toks) {
     const k = TFX.tokenKeyOf(c, a), n = TFX.shardOf(k);
     if (!shards.has(n)) shards.set(n, {});
     shards.get(n)[k] = ds;
   }
+  // شاردی که فقط توکنِ حذف‌شونده دارد (نباید در ایندکس بیاید): یک mintِ معتبر در شاردی که هیچ توکنِ نگه‌داشته‌ای ندارد
+  const keptShardSet = new Set(toks.filter((t) => t[3]).map(([c, a]) => TFX.shardOf(TFX.tokenKeyOf(c, a))));
+  let dropOnly = null;
+  for (let i = 0; i < 400 && dropOnly === null; i++) {
+    const cand = "Qq" + "R".repeat(28) + "ABCDEFGHJKLMNPQRSTUVWXYZ"[i % 24] + "ABCDEFGHJKLMNPQRSTUVWXYZ"[(i / 24) | 0] + "zz";
+    const n = TFX.shardOf(TFX.tokenKeyOf("solana", cand));
+    if (!keptShardSet.has(n) && !shards.has(n)) dropOnly = cand;
+  }
+  ok(dropOnly !== null && SOLM_RE.test(dropOnly), T("fixture has a shard that holds only filtered-out tokens"));
+  toks.push(["solana", dropOnly, [D(40)], false]);
+  { const k = TFX.tokenKeyOf("solana", dropOnly), n = TFX.shardOf(k); shards.set(n, { [k]: [D(40)] }); }
+  const dropOnlyShard = TFX.shardOf(TFX.tokenKeyOf("solana", dropOnly));
   // ورودی‌های «غیرِ ایندکس» که هرگز نباید در شارد بیایند: Robinhood، تاریخِ پیش از اولین گزارش، تاریخِ خراب
   for (const [k, ds] of [["robinhood:" + RHA, ["2026-11-25"]], ["base:0x" + "99".repeat(20), ["2026-01-01"]], ["base:0x" + "98".repeat(20), []], ["base:not-an-address", ["2026-11-25"]]]) {
     const n = TFX.shardOf(k);
@@ -20467,7 +20486,7 @@ await runBadgesCases(ok, worker);
   const lastmods = (x) => Array.from(x.matchAll(/<lastmod>([^<]+)<\/lastmod>/g)).map((m) => m[1]);
   const savedFetch = globalThis.fetch, savedCaches = globalThis.caches;
   globalThis.fetch = async () => new Response("{}", { status: 500 });
-  const realShards = new Set(toks.map(([c, a]) => TFX.shardOf(TFX.tokenKeyOf(c, a))));
+  const realShards = new Set(toks.filter((t) => t[3]).map(([c, a]) => TFX.shardOf(TFX.tokenKeyOf(c, a))));
   const shardNums = [...realShards].sort((a, b) => a - b);
 
   // الف) ایندکس: pages + فقط شاردهای غیرِ خالی، با lastmod
@@ -20478,8 +20497,11 @@ await runBadgesCases(ok, worker);
   ok(r.status === 200 && /^application\/xml/.test(r.headers.get("content-type")) && x.includes("<sitemapindex") && !x.includes("<urlset"), T("/sitemap.xml is a sitemapindex"));
   const want = [ORIGIN + "/sitemap-pages.xml"].concat(shardNums.map((n) => ORIGIN + "/sitemap-tokens-" + n + ".xml"));
   ok(JSON.stringify(locs(x)) === JSON.stringify(want), T("index lists pages + only the non-empty shards: " + locs(x).join(" ")));
-  const newestOf = (n) => toks.filter(([c, a]) => TFX.shardOf(TFX.tokenKeyOf(c, a)) === n).flatMap(([, , ds]) => ds).sort().pop();
-  ok(JSON.stringify(lastmods(x).slice(1)) === JSON.stringify(shardNums.map(newestOf)) && lastmods(x)[0] === new Date().toISOString().slice(0, 10), T("lastmod: pages today, shards their newest report date"));
+  const newestOf = (n) => toks.filter(([c, a, , keep]) => keep && TFX.shardOf(TFX.tokenKeyOf(c, a)) === n).flatMap(([, , ds]) => ds).sort().pop();
+  ok(JSON.stringify(lastmods(x).slice(1)) === JSON.stringify(shardNums.map(newestOf)) && lastmods(x)[0] === TODAY, T("lastmod: pages today, shards the newest report date among the kept tokens"));
+  ok(!locs(x).includes(ORIGIN + "/sitemap-tokens-" + dropOnlyShard + ".xml"), T("a shard that is empty after the filter is not listed in the index"));
+  { const keys = [...globalThis.caches.shelf.keys()];
+    ok(keys.some((u) => u.endsWith("/index-v2")) && !keys.some((u) => /index-v1|tokens-idx-v1/.test(u)), T("index cached under the v2 key only: " + keys.join(" "))); }
   ok(r.headers.get("cache-control") === "public, max-age=86400" && kv.reads.length === 16, T("index cached 24h, 16 KV reads once"));
   await call("/sitemap.xml", undefined, { ASSETS, ZX_KV: kv });
   ok(kv.reads.length === 16, T("a warm index makes no KV read"));
@@ -20505,18 +20527,27 @@ await runBadgesCases(ok, worker);
   kv = mkKv();
   r = await call("/sitemap-tokens-" + n0 + ".xml", undefined, { ASSETS, ZX_KV: kv });
   x = await r.text();
-  const inShard = toks.filter(([c, a]) => TFX.shardOf(TFX.tokenKeyOf(c, a)) === n0).map(([c, a, ds]) => ({ c, a: c === "base" ? a.toLowerCase() : a, last: ds.slice().sort().pop() }));
+  const inShard = toks.filter(([c, a, , keep]) => keep && TFX.shardOf(TFX.tokenKeyOf(c, a)) === n0).map(([c, a, ds]) => ({ c, a: c === "base" ? a.toLowerCase() : a, last: ds.slice().sort().pop() }));
   inShard.sort((p, q) => (p.last < q.last ? 1 : p.last > q.last ? -1 : p.a < q.a ? -1 : 1));
   ok(r.status === 200 && JSON.stringify(locs(x)) === JSON.stringify(inShard.map((t) => ORIGIN + "/t/" + t.a)) && JSON.stringify(lastmods(x)) === JSON.stringify(inShard.map((t) => t.last)), T("shard file: only index tokens, newest lastmod, sorted desc, Base lower-case: " + locs(x).join(" ")));
   ok(!x.includes(RHA) && !/[A-F]/.test(locs(x).filter((l) => l.includes("/t/0x")).join("").replace(/\/t\/0x/g, "")), T("no Robinhood, Base addresses lower-case"));
   ok(kv.reads.length === 1 && kv.reads[0] === "tidx:v1:" + n0 && r.headers.get("cache-control") === "public, max-age=86400", T("exactly one KV read of that shard, cached 24h"));
+  ok([...globalThis.caches.shelf.keys()].some((u) => u.endsWith("/tokens-idx-v2-" + n0)) && ![...globalThis.caches.shelf.keys()].some((u) => /tokens-idx-v1/.test(u)), T("shard cached under the v2 key only"));
   await call("/sitemap-tokens-" + n0 + ".xml", undefined, { ASSETS, ZX_KV: kv });
   ok(kv.reads.length === 1, T("warm shard request reads nothing"));
   // همه‌ی توکن‌های ایندکس در مجموعِ شاردها
   globalThis.caches = mkCaches();
   const all = [];
   for (const n of shardNums) all.push(...locs(await (await call("/sitemap-tokens-" + n + ".xml", undefined, { ASSETS, ZX_KV: mkKv() })).text()));
-  ok(all.length === toks.length && new Set(all).size === toks.length, T("every index token appears exactly once across the shards"));
+  const keptN = toks.filter((t) => t[3]).length;
+  ok(all.length === keptN && new Set(all).size === keptN, T("every kept token appears exactly once across the shards; filtered-out ones are absent"));
+  for (const [c, a, , keep] of toks) if (!keep) ok(!all.includes(ORIGIN + "/t/" + (c === "base" ? a.toLowerCase() : a)), T("dropped token absent: " + a.slice(0, 8)));
+  // مرزها: ۱ تاریخِ قدیمی حذف؛ ۱ تاریخ در امروز-۳ می‌ماند و در امروز-۴ حذف؛ ۲ تاریخِ قدیمی می‌ماند؛ تاریخِ تکراری = ۱ روز
+  const has = (a) => all.includes(ORIGIN + "/t/" + a);
+  ok(!has(S1) && has(S2) && !has(S3) && has(B1.toLowerCase()) && !has(S4), T("rule: 1 old date dropped; 1 date at today-3 kept, at today-4 dropped; 2 old dates kept; a repeated date counts once"));
+  // شاردِ فقط-حذف‌شده: urlsetِ خالی با کشِ کوتاه
+  r = await call("/sitemap-tokens-" + dropOnlyShard + ".xml", undefined, { ASSETS, ZX_KV: mkKv() });
+  ok(r.status === 200 && locs(await r.text()).length === 0 && r.headers.get("cache-control") === "public, max-age=300", T("a shard empty after the filter answers an empty urlset with the short cache"));
   // خطا → ۵۰۳، هرگز کش
   globalThis.caches = mkCaches();
   r = await call("/sitemap-tokens-" + n0 + ".xml", undefined, { ASSETS, ZX_KV: mkKv({ boom: true }) });
@@ -20533,8 +20564,56 @@ await runBadgesCases(ok, worker);
   r = await call("/sitemap-tokens-" + emptyN + ".xml", undefined, { ASSETS, ZX_KV: mkKv() });
   ok(r.status === 200 && r.headers.get("cache-control") === "public, max-age=300" && locs(await r.text()).length === 0, T("an empty shard is served short-lived, never cached for a day"));
   ok(/Sitemap: https:\/\/zaexa\.com\/sitemap\.xml/.test(await (await call("/robots.txt")).text()), T("robots.txt still points at /sitemap.xml"));
+
+  // سقفِ هر شارد: ۲۰۰ توکنِ دوروزه در یک شارد → ۱۲۵ تای تازه‌تر، با همان ترتیبِ last نزولی / آدرس صعودی
+  { const big = {}, rows = [];
+    for (let i = 0; i < 200; i++) {
+      const a = "0x" + i.toString(16).padStart(40, "0"), k = Math.floor(i / 4);
+      big["base:" + a] = [D(k), D(k + 1)]; rows.push({ a, last: D(k) });
+    }
+    rows.sort((p, q) => (p.last < q.last ? 1 : p.last > q.last ? -1 : p.a < q.a ? -1 : 1));
+    const bigKv = { reads: [], async get(key) { bigKv.reads.push(key); return key === "tidx:v1:0" ? JSON.stringify({ v: 1, e: big }) : null; } };
+    globalThis.caches = mkCaches();
+    r = await call("/sitemap-tokens-0.xml", undefined, { ASSETS, ZX_KV: bigKv });
+    x = await r.text();
+    ok(r.status === 200 && JSON.stringify(locs(x)) === JSON.stringify(rows.slice(0, 125).map((t) => ORIGIN + "/t/" + t.a)), T("per-shard cap 125 keeps the newest, in last-desc / address-asc order"));
+    ok(locs(x).length === 125 && lastmods(x).every((l, i, arr) => i === 0 || arr[i - 1] >= l) && bigKv.reads.length === 1, T("cap result is ordered, one KV read"));
+    const TFXk = TFX.sitemapKeep(rows.map((t) => ({ chain: "base", addr: t.a, last: t.last, days: 2 })), TODAY);
+    ok(TFXk.length === 125 && TFXk[0].addr === rows[0].a && TFXk[124].addr === rows[124].a && TFX.SITEMAP_SHARD_KEEP === 125 && TFX.SITEMAP_MIN_DAYS === 2 && TFX.SITEMAP_FRESH_DAYS === 3, T("sitemapKeep + exported constants"));
+    // ایندکس: lastmodِ شارد = اولین ورودیِ نگه‌داشته
+    globalThis.caches = mkCaches();
+    const idxKv = { reads: [], async get(key) { idxKv.reads.push(key); return key === "tidx:v1:0" ? JSON.stringify({ v: 1, e: big }) : null; } };
+    x = await (await call("/sitemap.xml", undefined, { ASSETS, ZX_KV: idxKv })).text();
+    ok(locs(x).length === 2 && lastmods(x)[1] === rows[0].last, T("index lastmod = first kept entry's last"));
+  }
+
+  // /vd/sitemap — فقط شمارش
+  { const sel = toks; // همان fixture
+    const dayCount = (ds) => new Set(ds).size;
+    const within = (ds, k) => ds.slice().sort().pop() >= D(k);
+    const want = { total: sel.length, days1: sel.filter((t) => dayCount(t[2]) === 1).length, days2plus: sel.filter((t) => dayCount(t[2]) >= 2).length,
+      last3: sel.filter((t) => within(t[2], 3)).length, last7: sel.filter((t) => within(t[2], 7)).length, last14: sel.filter((t) => within(t[2], 14)).length,
+      keptByRule: sel.filter((t) => t[3]).length, keptAfterCap: sel.filter((t) => t[3]).length };
+    globalThis.caches = mkCaches();
+    kv = mkKv();
+    r = await call("/vd/sitemap", undefined, { ASSETS, ZX_KV: kv });
+    const raw = await r.text(), b = JSON.parse(raw);
+    ok(r.status === 200 && /^application\/json/.test(r.headers.get("content-type")) && kv.reads.length === 16, T("/vd/sitemap: 200 JSON, 16 KV reads"));
+    ok(Object.keys(want).every((k) => b[k] === want[k]), T("/vd/sitemap numbers match the fixture: " + JSON.stringify(b)));
+    ok(b.perShard.length === 16 && b.perShard.reduce((p, q) => p + q, 0) === want.keptAfterCap && b.perShard[dropOnlyShard] === 0 && JSON.stringify(b.rule) === JSON.stringify({ minDays: 2, freshDays: 3, shardKeep: 125 }), T("/vd/sitemap perShard + rule"));
+    ok(!/0x|[1-9A-HJ-NP-Za-km-z]{32}/.test(raw) && toks.every(([, a]) => !raw.toLowerCase().includes(a.toLowerCase().slice(0, 10))), T("/vd/sitemap body holds no address"));
+    ok(Object.keys(b).sort().join() === "days1,days2plus,keptAfterCap,keptByRule,last14,last3,last7,perShard,rule,total", T("/vd/sitemap has exactly the agreed fields"));
+    const kv2 = mkKv();
+    r = await call("/vd/sitemap", undefined, { ASSETS, ZX_KV: kv2 });
+    ok(r.status === 200 && kv2.reads.length === 0 && (await r.json()).total === want.total && [...globalThis.caches.shelf.keys()].some((u) => u.endsWith("/sitemap-stats-v1")), T("/vd/sitemap second call is served from the 1h cache, no KV read"));
+    globalThis.caches = mkCaches();
+    r = await call("/vd/sitemap", undefined, { ASSETS, ZX_KV: mkKv({ boom: true }) });
+    ok(r.status === 503 && /no-store/.test(r.headers.get("cache-control")) && globalThis.caches.shelf.size === 0, T("/vd/sitemap KV error -> 503 no-store, never cached"));
+    r = await call("/vd/sitemap", undefined, { ASSETS, ZX_KV: mkKv() });
+    ok(r.status === 200, T("the 503 was not cached"));
+  }
   globalThis.fetch = savedFetch; globalThis.caches = savedCaches;
-  console.log("[sitemap index] /sitemap.xml indexes sitemap-pages.xml + non-empty token shards (lastmod = newest report date); shard files read one KV key, hold only index tokens (Base lower-case, newest first, never Robinhood), cache 24h on success only; KV failure -> 503 / pages-only, never cached");
+  console.log("[sitemap index] token sitemap keeps only tokens seen on >=2 days or in the last 3 days, capped 125 per shard (v2 cache keys), /vd/sitemap counts only; /sitemap.xml indexes sitemap-pages.xml + non-empty token shards (lastmod = newest report date); shard files read one KV key, hold only index tokens (Base lower-case, newest first, never Robinhood), cache 24h on success only; KV failure -> 503 / pages-only, never cached");
 }
 
 /* [dead index] صفحه‌ی مرده‌ی دارای داده ایندکس می‌ماند، با بنر/عنوان/توضیحِ مخصوص (۲ دسامبر) */

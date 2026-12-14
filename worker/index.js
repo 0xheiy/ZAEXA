@@ -174,7 +174,7 @@ async function gtUpstream(rest, env, opts) {
 
 import { ogTags, ogTitle, pickTokenMeta, pickDsMeta, pickCmcMeta, ogBig } from "./og.js";
 import { tokenSeo, ogGuarded } from "./tokseo.js";
-import { tokFacts, readTokenShardEntries, IDX_SHARDS as TIDX_SHARDS, idxPassStep, SOL_CHIP_INNER, RH_CHIP_INNER } from "./tokfacts.js";
+import { tokFacts, readTokenShardEntries, sitemapKeep, SITEMAP_MIN_DAYS, SITEMAP_FRESH_DAYS, SITEMAP_SHARD_KEEP, IDX_SHARDS as TIDX_SHARDS, idxPassStep, SOL_CHIP_INNER, RH_CHIP_INNER } from "./tokfacts.js";
 import { ogImageResponse } from "./og-image.js";
 import { fcManifestRoute, denyFraming } from "./farcaster.js";
 import { badgesRoute, runBadgesPass, baseRpcList, BADGES_CRON } from "./badges.js";
@@ -3086,6 +3086,10 @@ async function diagVerdict(request, url, env, ctx) {
     return vdDone(200, { passes: maskRelayHost(passes, env) });
   }
 
+  /* GET /vd/sitemap — فقط شمارش‌ها (هرگز آدرس) از ۱۶ شاردِ ایندکسِ توکن، برای دیدنِ اثرِ فیلترِ
+     سایت‌مپ. همان سطلِ نرخِ «vd» بالا؛ JSON یک ساعت در Cache API می‌ماند. خطای KV → ۵۰۳ بی‌کش. */
+  if (url.pathname === "/vd/sitemap") return sitemapStatsResponse(env, ctx);
+
   const addr = url.pathname.slice("/vd/".length);
   const chain = chainOf(addr);
   if (chain === null) return vdDone(400, { error: "bad address" });
@@ -3454,8 +3458,9 @@ async function sitemapResponse(url, env, ctx) {
    • /sitemap-tokens-<n>.xml (n = ۰..۱۵) = یک شاردِ ایندکسِ توکن (tidx:v1:<n>)؛ هر توکنی که در یک گزارش دیده شده،
      lastmod = تازه‌ترین روزِ گزارشش؛ Robinhood هرگز. دقیقاً یک خواندنِ KV؛ ۲۴ ساعت کش؛
      خطا → ۵۰۳ کوتاه‌عمر و هرگز کش نمی‌شود (نه urlsetِ خالیِ یک‌روزه). */
-const SITEMAP_TOK_CACHE_PATH = "/tokens-idx-v1-";
-const SITEMAP_INDEX_CACHE_PATH = "/index-v1";
+const SITEMAP_TOK_CACHE_PATH = "/tokens-idx-v2-"; // ۱۴ دسامبر: v2 تا نسخه‌ی فیلترنشده‌ی v1 تا ۲۴ ساعت سرو نشود
+const SITEMAP_INDEX_CACHE_PATH = "/index-v2";
+const SITEMAP_STATS_CACHE_PATH = "/sitemap-stats-v1";
 const SITEMAP_NS = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"';
 
 async function sitemapIndexResponse(url, env, ctx) {
@@ -3474,7 +3479,8 @@ async function sitemapIndexResponse(url, env, ctx) {
     const res = await Promise.all(Array.from({ length: TIDX_SHARDS }, (_, n) => readTokenShardEntries(kv, n).then((e) => e, () => null)));
     res.forEach((e, n) => {
       if (e === null) { ok = false; return; }
-      if (e.length) parts.push({ n, last: e[0].last });
+      const kept = sitemapKeep(e, today);
+      if (kept.length) parts.push({ n, last: kept[0].last });
     });
   }
   const body = '<?xml version="1.0" encoding="UTF-8"?><sitemapindex ' + SITEMAP_NS + ">" +
@@ -3501,7 +3507,7 @@ async function sitemapShardResponse(url, env, ctx, n) {
   try {
     const kv = env && env.ZX_KV;
     if (!kv) throw new Error("no-kv");
-    entries = await readTokenShardEntries(kv, n);
+    entries = sitemapKeep(await readTokenShardEntries(kv, n), new Date().toISOString().slice(0, 10));
   } catch (e) {
     return new Response("sitemap temporarily unavailable", { status: 503, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "retry-after": "300" } });
   }
@@ -3514,6 +3520,46 @@ async function sitemapShardResponse(url, env, ctx, n) {
     if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(put); else await put;
   }
   return new Response(body, { headers });
+}
+
+/* GET /vd/sitemap — فقط شمارش (۱۶ خواندنِ KV، یک ساعت کش). هرگز آدرس یا کلیدِ توکن در بدنه نیست. */
+async function sitemapStatsResponse(env, ctx) {
+  const store = cacheStore();
+  const cacheKey = store ? new Request("https://" + SITEMAP_CACHE_HOST + SITEMAP_STATS_CACHE_PATH) : null;
+  if (store) {
+    try { const hit = await store.match(cacheKey); if (hit) return hit; } catch (e) { /* کش خراب = بی‌کش */ }
+  }
+  const kv = env && env.ZX_KV;
+  let shards;
+  try {
+    if (!kv) throw new Error("no-kv");
+    shards = await Promise.all(Array.from({ length: TIDX_SHARDS }, (_, n) => readTokenShardEntries(kv, n)));
+  } catch (e) {
+    return vdDone(503, { error: "unavailable" }, { "retry-after": "300" });
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const from = (k) => addDays(today, -k);
+  const st = { total: 0, days1: 0, days2plus: 0, last3: 0, last7: 0, last14: 0, keptByRule: 0, keptAfterCap: 0, perShard: [],
+    rule: { minDays: SITEMAP_MIN_DAYS, freshDays: SITEMAP_FRESH_DAYS, shardKeep: SITEMAP_SHARD_KEEP } };
+  for (const entries of shards) {
+    for (const e of entries) {
+      st.total++;
+      if (e.days >= 2) st.days2plus++; else st.days1++;
+      if (e.last >= from(3)) st.last3++;
+      if (e.last >= from(7)) st.last7++;
+      if (e.last >= from(14)) st.last14++;
+      if (e.days >= SITEMAP_MIN_DAYS || e.last >= from(SITEMAP_FRESH_DAYS)) st.keptByRule++;
+    }
+    const kept = sitemapKeep(entries, today).length;
+    st.keptAfterCap += kept;
+    st.perShard.push(kept);
+  }
+  const res = vdDone(200, st, { "cache-control": "public, max-age=3600" });
+  if (store) {
+    const put = store.put(cacheKey, res.clone());
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(put); else await put;
+  }
+  return res;
 }
 
 /* =====================================================================

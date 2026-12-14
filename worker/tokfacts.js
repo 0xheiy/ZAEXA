@@ -330,7 +330,7 @@ export async function idxPassStep(kv, nowMs, hasRoom) {
 }
 
 /* ---------- sitemap توکن‌ها (۲ دسامبر) ----------
-   یک شاردِ ایندکسِ توکن (tidx:v1:<n>) → [{ chain, addr, last }] مرتب بر حسبِ last نزولی.
+   یک شاردِ ایندکسِ توکن (tidx:v1:<n>) → [{ chain, addr, last, days }] مرتب بر حسبِ last نزولی.
    دقیقاً یک خواندنِ KV. خطای KV/parse پرتاب می‌شود (کالر ۵۰۳ می‌دهد، هرگز urlsetِ خالیِ کش‌شده).
    فقط توکن‌های داخلِ ایندکس (= در یک گزارش دیده شده)؛ آدرس‌ها اعتبارسنجی می‌شوند؛ Base با حروفِ کوچک. */
 export const SITEMAP_SHARD_URL_CAP = 50000;
@@ -348,10 +348,23 @@ export async function readTokenShardEntries(kv, n) {
     if (chain === "base" ? !EVM_ADDR.test(a) : chain === "solana" ? !SOL_MINT.test(a) : true) continue;
     const ds = Array.isArray(p.e[key]) ? p.e[key].filter((d) => dateOk(d) && d >= IDX_FIRST_DATE) : [];
     if (!ds.length) continue;
-    out.push({ chain, addr: chain === "base" ? a.toLowerCase() : a, last: ds.reduce((m, d) => (d > m ? d : m)) });
+    out.push({ chain, addr: chain === "base" ? a.toLowerCase() : a, last: ds.reduce((m, d) => (d > m ? d : m)), days: new Set(ds).size });
   }
   out.sort((x, y) => (x.last < y.last ? 1 : x.last > y.last ? -1 : x.addr < y.addr ? -1 : x.addr > y.addr ? 1 : 0));
   return out.slice(0, SITEMAP_SHARD_URL_CAP);
+}
+
+/* ۱۴ دسامبر — سایت‌مپِ توکن فقط توکن‌هایی را نگه می‌دارد که ارزشِ خزیدن دارند:
+   دست‌کم SITEMAP_MIN_DAYS روزِ متمایز در گزارش دیده شده‌اند، یا آخرین دیدنشان
+   در SITEMAP_FRESH_DAYS روزِ اخیر (شامل خودِ آن روز، تاریخِ UTC) است. بعد سقفِ هر شارد
+   (SITEMAP_SHARD_KEEP) از انتها می‌برد؛ ترتیبِ ورودی (last نزولی) حفظ می‌شود.
+   تابعِ خالص: نه KV، نه ساعت — todayStr از کالر می‌آید. */
+export const SITEMAP_MIN_DAYS = 2;
+export const SITEMAP_FRESH_DAYS = 3;
+export const SITEMAP_SHARD_KEEP = 125;
+export function sitemapKeep(entries, todayStr) {
+  const freshFrom = addDays(todayStr, -SITEMAP_FRESH_DAYS);
+  return entries.filter((e) => e.days >= SITEMAP_MIN_DAYS || e.last >= freshFrom).slice(0, SITEMAP_SHARD_KEEP);
 }
 
 /* ---------- صفحه: tokFacts ---------- */
