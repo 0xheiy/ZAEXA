@@ -7081,6 +7081,56 @@ async def check_stocks(p, errors):
     await pg.context.close()
     print("[stocks fail] one failed quote and a failed pools/multi: that row shows a dash (no NaN, no $0.00) while its Chainlink reference and the other 38 rows stay; volume and change show dashes; total failure keeps 39 dash rows with 'Prices unavailable — retrying' and recovers on the next open")
 
+    # ---- [stocks keep last] ۱۵ دسامبر — تیکِ ناقص/شکست‌خورده مقدارِ خوبِ قبلی را پاک نمی‌کند؛ فقط همان زنجیره؛ پیل کهنگیِ داده را می‌گوید ----
+    pg = await stk_open(b, 1280, 800, "light", errs, init_extra=stk_sol_init(sol=False))
+    await stk_wait_loaded(pg)
+    rows_k0 = {r["sym"]: r for r in await pg.evaluate(STK_ROWS_JS)}
+    assert rows_k0["TSLAc"]["vol"] == "$3.5M" and rows_k0["TSLAc"]["chg"] == "▼ 1.42%", "[stocks keep last] precondition: %s" % rows_k0["TSLAc"]
+    gt0 = await pg.evaluate("() => stkData.gtAt")
+    assert gt0 > 0 and await pg.evaluate("() => stkData.pxAt") > 0, "[stocks keep last] gtAt/pxAt must be stamped by a successful load"
+    pill0 = await pg.inner_text("#stkMktTxt")
+    assert "market data" not in pill0, "[stocks keep last] fresh data must not say 'market data': %r" % pill0
+    await pg.evaluate("""() => { window.__STK__.cfg.failGt = true; window.__STK__.cfg.failQuote = ["NVDAc"];
+        gtCache.clear(); gtInflight.clear(); try { localStorage.removeItem('zaexa.gtcache.v1'); } catch (e) {} gtFails = 0; gtCoolUntil = 0; }""")
+    await pg.evaluate("() => stocksTick()")
+    rows_k1 = {r["sym"]: r for r in await pg.evaluate(STK_ROWS_JS)}
+    for sym_k in STK_ORDER:
+        a_, b_ = rows_k0[sym_k], rows_k1[sym_k]
+        assert b_["vol"] == a_["vol"] and b_["vol"] != "—" and b_["chg"] == a_["chg"] and b_["chg"] != "—", \
+            "[stocks keep last] %s lost its last good 24h change / volume after a failed pools/multi: %s -> %s" % (sym_k, a_, b_)
+    assert rows_k1["NVDAc"]["px"] == rows_k0["NVDAc"]["px"] and rows_k1["NVDAc"]["px"] != "—", "[stocks keep last] NVDAc lost its price when its quote failed on a later tick: %s" % rows_k1["NVDAc"]
+    assert await pg.evaluate("() => stkData.gtOk") is True and await pg.evaluate("() => stkData.gtAt") == gt0, "[stocks keep last] gtOk stays true while we hold values, gtAt must not move on a failed call"
+    await pg.evaluate("() => { stkData.gtAt = Date.now() - 180000; stkPaint(); }")
+    pill1 = await pg.inner_text("#stkMktTxt")
+    assert "market data 3m ago" in pill1 and pill1.startswith("US market ") and "reference updated" in pill1, "[stocks keep last] stale market data must be named in the pill: %r" % pill1
+    rows_k2 = {r["sym"]: r for r in await pg.evaluate(STK_ROWS_JS)}
+    assert rows_k2["TSLAc"]["vol"] == "$3.5M", "[stocks keep last] repaint with a stale gtAt still shows the kept values: %s" % rows_k2["TSLAc"]
+    # زنجیره‌ی دیگر: تعویضِ زنجیره همه‌چیز را پاک می‌کند (stkResetData)، چیزی از Base به سولانا نمی‌ماند
+    await pg.evaluate("() => setChain('solana')")
+    kept = await pg.evaluate("() => ({vol: 'TSLAc' in stkData.vol, px: 'TSLAc' in stkData.px, chg: 'TSLAc' in stkData.chg, chain: stkDataChain})")
+    assert kept == {"vol": False, "px": False, "chg": False, "chain": "solana"}, "[stocks keep last] a chain switch must clear every kept value: %s" % kept
+    await pg.context.close()
+    # هرگز چیزی نرسیده → «—» (نامعلوم، نه صفر)
+    pg = await stk_open(b, 1280, 800, "light", errs, cfg=stk_cfg(failGt=True))
+    await stk_wait_loaded(pg, vol=False)
+    rows_k3 = await pg.evaluate(STK_ROWS_JS)
+    assert all(r["vol"] == "—" for r in rows_k3) and await pg.evaluate("() => stkData.gtAt") == 0 and "market data" not in await pg.inner_text("#stkMktTxt"), \
+        "[stocks keep last] with no GT value ever received the cells stay a dash and the pill says nothing about market data"
+    await pg.context.close()
+    print("[stocks keep last] a failed pools/multi and a failed quote on a later tick keep every 24h change, volume and price from the previous tick (gtOk stays true, gtAt unmoved); a gtAt 3 minutes old adds ' · market data 3m ago' to the pill; a chain switch clears all kept values; a value never received stays a dash")
+
+    # ---- [stocks zero gap] ۱۵ دسامبر — فاصلهٔ مرجعِ کمتر از ۰٫۰۰۵٪ بی‌علامت «ref 0.00%» است، نه «ref −0.00%» ----
+    pg = await stk_open(b, 1280, 800, "light", errs, init_extra=stk_sol_init(sol=False))
+    await stk_wait_loaded(pg)
+    gaps_z = await pg.evaluate("""() => { const out = {}, tr = document.querySelector('#stkTable tr[data-sym="TSLAc"]');
+        const ref = stkData.ref.TSLAc;
+        for (const [k, f] of [["neg", 0.99999], ["pos", 1.00001], ["exact", 1], ["real", 0.99]]) {
+            stkData.px.TSLAc = ref * f; stkPaint(); out[k] = tr.querySelector('.cPx .refGap').textContent; }
+        return out; }""")
+    assert gaps_z == {"neg": "ref 0.00%", "pos": "ref 0.00%", "exact": "ref 0.00%", "real": "ref \u22121.00%"}, "[stocks zero gap] %s" % gaps_z
+    await pg.context.close()
+    print("[stocks zero gap] px = ref*0.99999 / *1.00001 / *1 all read 'ref 0.00%' (no sign); a real -1% gap still reads 'ref −1.00%'")
+
     # ---- [stocks trade] ----
     pg = await stk_open(b, 1280, 800, "light", errs, init_extra=stk_sol_init(sol=False))
     await stk_wait_loaded(pg)
@@ -7598,6 +7648,24 @@ async def check_wallet_watch(p, errors):
     await pg.wait_for_function("() => document.querySelectorAll('.marketWatch[data-chain=base] .av img').length === 3", timeout=3500)
     multi_at_paint = gt_state["multi"]
     imgs = await pg.evaluate("() => [...document.querySelectorAll('.marketWatch[data-chain=base] .watchPair')].map(p => !!p.querySelector('.av img'))")
+    # ---- [mw skeleton] ۱۵ دسامبر — تا قیمت/تغییر نرسیده نوارِ خاکستریِ چشمک‌زن؛ بعد متنِ واقعی و بی‌کلاس ----
+    SK_JS = """() => [...document.querySelectorAll('.marketWatch[data-chain=base] .watchPair')].map(p => {
+        const px = p.querySelector('.watchPrice'), ch = p.querySelector('.watchChange'), r = e => e.getBoundingClientRect();
+        return {pxSk: px.classList.contains('mwSk'), chSk: ch.classList.contains('mwSk'), pxTxt: px.textContent, chTxt: ch.textContent,
+                w: Math.round(r(px).width), h: Math.round(r(px).height), cw: Math.round(r(ch).width), ch_: Math.round(r(ch).height),
+                anim: getComputedStyle(px).animationName, dur: getComputedStyle(px).animationDuration, bg: getComputedStyle(px).backgroundColor,
+                raise: (() => { const t = document.createElement('i'); t.style.background = 'var(--raise)'; document.body.appendChild(t); const c = getComputedStyle(t).backgroundColor; t.remove(); return c; })()}; })"""
+    sk0 = await pg.evaluate(SK_JS)
+    assert len(sk0) == 3 and all(x["pxSk"] and x["chSk"] and x["pxTxt"] == "" and x["chTxt"] == "" for x in sk0), "[mw skeleton] before the data arrives every tile shows skeleton bars and no text: %s" % sk0
+    assert all((x["w"], x["h"], x["cw"], x["ch_"]) == (56, 10, 36, 8) and x["anim"] == "mwSk" and x["dur"] == "1.2s" and x["bg"] == x["raise"] for x in sk0), "[mw skeleton] bar sizes 56x10 / 36x8, --raise, 1.2s mwSk shimmer: %s" % sk0
+    await pg.emulate_media(reduced_motion="reduce")
+    assert await pg.evaluate("() => getComputedStyle(document.querySelector('.marketWatch[data-chain=base] .watchPrice')).animationName") == "none", "[mw skeleton] the shimmer must stop under prefers-reduced-motion"
+    await pg.emulate_media(reduced_motion="no-preference")
+    await pg.wait_for_function("() => [...document.querySelectorAll('.marketWatch[data-chain=base] .watchPrice')].every(e => e.textContent.startsWith('$'))", timeout=30000)
+    await pg.wait_for_function("() => document.querySelectorAll('.marketWatch[data-chain=base] .mwSk').length === 0", timeout=30000)
+    sk1 = await pg.evaluate(SK_JS)
+    assert all(not x["pxSk"] and not x["chSk"] and x["pxTxt"].startswith("$") and x["chTxt"] != "" for x in sk1), "[mw skeleton] once the data is in, real text replaces the skeleton and the class is gone: %s" % sk1
+    print("[mw skeleton] before tokens/multi answers the three Base tiles show 56x10 / 36x8 --raise bars (1.2s mwSk shimmer, none under reduced motion) with empty text; afterwards real prices, no mwSk class left")
     await pg.wait_for_timeout(300)
     on = await pg.evaluate("() => document.querySelectorAll('.marketWatch[data-chain=base] .av img.on').length")
     # لوگویی که قبلاً بارگذاری شده (کش حافظه) باید همان لحظه‌ی ساخته‌شدنِ <img> کلاس on بگیرد و loading=lazy نداشته باشد.
@@ -11124,6 +11192,8 @@ async def main():
         await check_folio_side(p, errors)
         await check_exit_solana(p, errors)
         await check_exit_layout(p, errors)
+        await check_exit_steps(p, errors)
+        await check_tint_bg(p, errors)
         b = await p.chromium.launch()
         pg = await b.new_page(viewport={"width": 1240, "height": 1000}, color_scheme="dark")
         pg.on("console", on_console)
@@ -25717,6 +25787,96 @@ async def check_exit_routes(p, errors):
     finally:
         await b.close()
         env.srv.shutdown()
+
+
+async def check_exit_steps(p, errors):
+    """[exit steps] ۱۵ دسامبر — سه قدمِ حالتِ خالیِ /exit: دیده در ۱۲۸۰ (سه ستون) و ۳۹۰ (یک ستون)، پنهان با شروعِ بررسی و نتیجه، برگشت با خالی‌شدنِ #exitBody."""
+    b = await p.chromium.launch()
+    env = ExitEnv(b, errors)
+    env.serve()
+    STEPS_JS = """() => { const s = document.getElementById('exitSteps'), g = s.querySelector('.exStepGrid'), cs = getComputedStyle(s), gs = getComputedStyle(g);
+        const t = [...s.querySelectorAll('.exStep')], n = t[0].querySelector('.n'), ti = t[0].querySelector('.t'), d = t[0].querySelector('.d');
+        const bd = getComputedStyle(n), tt = getComputedStyle(t[0]), tc = getComputedStyle(ti), dc = getComputedStyle(d);
+        const probe = v => { const e = document.createElement('i'); e.style.color = v; e.style.background = v; document.body.appendChild(e); const c = getComputedStyle(e); const o = [c.color, c.backgroundColor]; e.remove(); return o; };
+        return {vis: s.getBoundingClientRect().height > 0 && cs.display !== 'none', hidden: s.hidden, tiles: t.length, cols: gs.gridTemplateColumns.split(' ').length, gap: gs.columnGap,
+            pad: cs.padding, label: s.getAttribute('aria-label'), texts: t.map(x => x.innerText.replace(/\s+/g, ' ').trim()),
+            badge: [bd.width, bd.height, bd.borderRadius, bd.fontSize, bd.fontWeight, bd.color, bd.backgroundImage.includes('gradient')],
+            tile: [tt.borderRadius, tt.padding, tt.backgroundColor], title: [tc.fontSize, tc.fontWeight, tc.color], txt: [dc.fontSize, dc.lineHeight, dc.color],
+            tx: probe('var(--tx)')[0], tx2: probe('var(--tx2)')[0], card2: probe('var(--card2)')[1], onacc: probe('var(--on-acc)')[0],
+            order: [...document.getElementById('view-exit').children].map(e => e.id || e.className).filter(Boolean).slice(-3),
+            sw: document.documentElement.scrollWidth, iw: innerWidth}; }"""
+    try:
+        pg = await env.open("/exit", vw=1280, vh=900, scheme="light")
+        await pg.wait_for_function("() => document.getElementById('view-exit').classList.contains('on')", timeout=20000)
+        m = await pg.evaluate(STEPS_JS)
+        assert m["vis"] and not m["hidden"] and m["tiles"] == 3 and m["cols"] == 3 and m["gap"] == "14px", "[exit steps] shown with three tiles in a 3-column grid on load at 1280: %s" % m
+        assert m["order"] == ["exitCard", "exitSteps", "exitNote"], "[exit steps] sits between #exitCard and #exitNote: %s" % m["order"]
+        assert m["label"] == "How exit value works" and m["pad"] == "18px 20px", m
+        assert m["texts"] == ["1 Paste an address Any Base or Solana wallet. Nothing to connect or sign.",
+                              "2 Every balance is quoted Each token gets a live sell quote for its full balance, not a market price.",
+                              "3 Paper vs exit See how much of the paper value you could actually take out, token by token."], "[exit steps] copy: %s" % m["texts"]
+        assert m["badge"][:5] == ["24px", "24px", "50%", "12px", "700"] and m["badge"][5] == m["onacc"] and m["badge"][6] is True, "[exit steps] 24px round gradient badge, 12px/700, --on-acc: %s" % m["badge"]
+        assert m["tile"] == ["14px", "14px", m["card2"]] and m["title"] == ["14px", "650", m["tx"]] and m["txt"][0] == "12.5px" and m["txt"][1] == "18.75px" and m["txt"][2] == m["tx2"], "[exit steps] tile/title/text styles: %s" % m
+        assert m["sw"] <= m["iw"], "[exit steps] horizontal overflow: %s" % m
+        # شروعِ بررسی (وضعیتِ «Reading holdings…») → پنهان؛ نتیجه → پنهان؛ خالی‌شدنِ بدنه → دوباره
+        await pg.fill("#exitAddr", EX_W)
+        await pg.click("#exitGo")
+        await pg.wait_for_function("() => document.getElementById('exitBody').childElementCount > 0", timeout=10000)
+        assert await pg.evaluate("() => document.getElementById('exitSteps').hidden && getComputedStyle(document.getElementById('exitSteps')).display === 'none'"), "[exit steps] hidden as soon as a check starts"
+        await ex_wait_done(pg)
+        assert await pg.evaluate("() => document.getElementById('exitSteps').hidden"), "[exit steps] hidden while a result is shown"
+        await pg.evaluate("() => { document.getElementById('exitBody').innerHTML = ''; }")
+        await pg.wait_for_function("() => !document.getElementById('exitSteps').hidden", timeout=5000)
+        await pg.evaluate("() => exitFail('We could not read this wallet.')")
+        await pg.wait_for_function("() => document.getElementById('exitSteps').hidden", timeout=5000)
+        await pg.context.close()
+        # باز کردنِ مستقیمِ /exit/<آدرس>: هیچ‌وقت دیده نمی‌شود
+        pg = await env.open("/exit/" + EX_W, vw=1280, vh=900, scheme="dark")
+        await ex_wait_done(pg)
+        assert await pg.evaluate("() => document.getElementById('exitSteps').hidden"), "[exit steps] /exit/<address> shows the result, not the steps"
+        await pg.context.close()
+        # گوشی: یک ستون، فاصله ۱۰
+        pg = await env.open("/exit", vw=390, vh=844, scheme="light")
+        await pg.wait_for_function("() => document.getElementById('view-exit').classList.contains('on')", timeout=20000)
+        m = await pg.evaluate(STEPS_JS)
+        assert m["vis"] and m["tiles"] == 3 and m["cols"] == 1 and m["gap"] == "10px" and m["sw"] <= m["iw"], "[exit steps] one column with a 10px gap at 390, no horizontal scroll: %s" % m
+        await pg.context.close()
+        # Robinhood: همه‌ی فرزندانِ #view-exit جز .rhNa پنهان‌اند
+        pg = await env.open("/exit", vw=1280, vh=900, scheme="light")
+        await pg.evaluate("() => document.documentElement.setAttribute('data-rh', '')")
+        assert await pg.evaluate("() => getComputedStyle(document.getElementById('exitSteps')).display") == "none", "[exit steps] hidden on Robinhood (html[data-rh] hides every #view-exit child but .rhNa)"
+        await pg.context.close()
+        print("[exit steps] /exit at 1280: three numbered tiles (24px gradient badges, 14/650 titles, 12.5px text) between the card and the note; hidden when a check starts, while a result or error is shown and on /exit/<address>, back when #exitBody empties; one column (gap 10) at 390; hidden under data-rh")
+    finally:
+        await b.close()
+
+
+async def check_tint_bg(p, errors):
+    """[tint bg] ۱۵ دسامبر — درخششِ برند فقط روی /app و /pairs (روشن و تیره)؛ landing و صفحه‌های Worker بی‌گرادیان."""
+    b = await p.chromium.launch()
+    try:
+        for name in ("index.html", "pairs.html", "landing.html"):
+            for scheme in ("light", "dark"):
+                ctx = await b.new_context(viewport={"width": 1280, "height": 800}, color_scheme=scheme)
+                pg = await ctx.new_page()
+                await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith("file:") else r.abort())
+                await pg.goto("file://" + os.path.join(HERE, "..", name), wait_until="domcontentloaded")
+                await pg.wait_for_timeout(500)
+                await pg.evaluate("t => document.documentElement.setAttribute('data-theme', t)", scheme)
+                await pg.wait_for_timeout(500)   # transition:background .25/.3s
+                bg = await pg.evaluate("() => { const c = getComputedStyle(document.body); return {img: c.backgroundImage, att: c.backgroundAttachment, col: c.backgroundColor}; }")
+                if name == "landing.html":
+                    assert "radial-gradient" not in bg["img"], "[tint bg] landing must have no tint: %s" % bg
+                else:
+                    assert bg["img"].count("radial-gradient") == 2 and bg["att"].startswith("fixed"), "[tint bg] %s %s: two fixed radial gradients: %s" % (name, scheme, bg)
+                    a1, a2 = ("0.16", "0.15") if scheme == "dark" else ("0.22", "0.2")
+                    assert "rgba(90, 170, 255, %s)" % a1 in bg["img"] and "rgba(180, 110, 255, %s)" % a2 in bg["img"], "[tint bg] %s %s: alphas: %s" % (name, scheme, bg["img"])
+                    want = "rgb(10, 8, 16)" if scheme == "dark" else "rgb(244, 245, 247)"
+                    assert bg["col"] == want, "[tint bg] %s %s: base colour must stay --bg (%s): %s" % (name, scheme, want, bg)
+                await ctx.close()
+        print("[tint bg] /app and /pairs carry the two-gradient brand tint over --bg in light (.22/.20) and dark (.16/.15) and it follows the theme switch; landing has none")
+    finally:
+        await b.close()
 
 
 async def check_exit_layout(p, errors):

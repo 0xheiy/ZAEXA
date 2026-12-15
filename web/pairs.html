@@ -75,8 +75,8 @@
 /* توکن‌های طراحی — عیناً از web/landing.html (هر دو بلاکِ :root، همان
    کلیدها و همان مقادیر) تا این صفحه از همان سیستمِ رنگ/سایه/انحنا استفاده
    کند و تمِ ذخیره‌شده‌ی کاربر بین دو صفحه یکسان به‌نظر برسد. */
-:root{--bg:#f4f5f7;--card:#fff;--card2:#f4f5f8;--raise:#eceef2;--line:#e8eaee;--line2:#d6dae1;--tx:#14161a;--tx2:#5b6270;--tx3:#667080;--g1:#22EFF6;--g2:#C56CF5;--acc:#5b53e8;--acc-b:#8b5cf6;--on-acc:#fff;--pos:#0d9d6e;--sh:0 18px 44px rgba(20,22,26,.08);--shs:0 1px 2px rgba(20,22,26,.05);--ease:cubic-bezier(.23,1,.32,1);--glowop:.14;--glow:rgba(91,83,232,.12)}
-:root[data-theme=dark]{--bg:#0a0810;--card:#131020;--card2:#191527;--raise:#241e38;--line:#221d33;--line2:#302842;--tx:#f0eef7;--tx2:#a49fb8;--tx3:#8a84a3;color-scheme:dark;scrollbar-color:var(--line2) transparent;--acc:#4fc3f7;--acc-b:#C56CF5;--on-acc:#05121a;--pos:#21d3a0;--sh:0 18px 44px rgba(0,0,0,.42);--glowop:.26;--glow:rgba(79,195,247,.16);--shs:0 1px 2px rgba(0,0,0,.34)}
+:root{--tint:radial-gradient(1200px 600px at 30% -200px,rgba(90,170,255,.22),transparent 70%),radial-gradient(1000px 560px at 80% -160px,rgba(180,110,255,.20),transparent 70%);--bg:#f4f5f7;--card:#fff;--card2:#f4f5f8;--raise:#eceef2;--line:#e8eaee;--line2:#d6dae1;--tx:#14161a;--tx2:#5b6270;--tx3:#667080;--g1:#22EFF6;--g2:#C56CF5;--acc:#5b53e8;--acc-b:#8b5cf6;--on-acc:#fff;--pos:#0d9d6e;--sh:0 18px 44px rgba(20,22,26,.08);--shs:0 1px 2px rgba(20,22,26,.05);--ease:cubic-bezier(.23,1,.32,1);--glowop:.14;--glow:rgba(91,83,232,.12)}
+:root[data-theme=dark]{--tint:radial-gradient(1200px 600px at 30% -200px,rgba(90,170,255,.16),transparent 70%),radial-gradient(1000px 560px at 80% -160px,rgba(180,110,255,.15),transparent 70%);--bg:#0a0810;--card:#131020;--card2:#191527;--raise:#241e38;--line:#221d33;--line2:#302842;--tx:#f0eef7;--tx2:#a49fb8;--tx3:#8a84a3;color-scheme:dark;scrollbar-color:var(--line2) transparent;--acc:#4fc3f7;--acc-b:#C56CF5;--on-acc:#05121a;--pos:#21d3a0;--sh:0 18px 44px rgba(0,0,0,.42);--glowop:.26;--glow:rgba(79,195,247,.16);--shs:0 1px 2px rgba(0,0,0,.34)}
 /* اسکرول‌بارِ تمِ روشن هم‌رنگِ پس‌زمینه */
 :root:not([data-theme=dark]){color-scheme:light;scrollbar-color:var(--line2) var(--bg)}
 :root{--gradwarm:linear-gradient(90deg,#F5A623,#F2704B 55%,#EF4E5F);--wash1:rgba(34,239,246,.10);--wash2:rgba(197,108,245,.09);--grad:linear-gradient(135deg,var(--g1),var(--g2));--pglow:color-mix(in srgb,var(--pos),transparent 87%);--warn:#b5780c;--neg:#dc4c4c}
@@ -98,7 +98,7 @@
 html{scroll-behavior:smooth;-webkit-tap-highlight-color:transparent}
 /* ۱۱ اکتبر: شیارِ اسکرول‌بار همیشه رزرو است تا هدر بین صفحه‌ها نپرد */
 html{scrollbar-gutter:stable}
-body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.55 Manrope,ui-sans-serif,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;transition:background .3s,color .3s}
+body{margin:0;background:var(--tint),var(--bg);background-attachment:fixed;color:var(--tx);font:15px/1.55 Manrope,ui-sans-serif,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;transition:background .3s,color .3s}
 a{color:inherit;text-decoration:none}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .mono{font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
@@ -879,7 +879,7 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
   <div class="footGrid">
     <div class="footBrand">
       <a class="footLock" href="/" aria-label="Zaexa home"><span class="glyph"><svg class="mark" viewBox="0 0 1000 697.98" aria-hidden="true"><use href="#zxMark"/></svg></span><svg class="wordmark" viewBox="0 0 2581.74 300" aria-hidden="true"><use href="#zxWord"/></svg></a>
-      <p class="footTag">A DEX aggregator on Base. One transaction, every pool.</p>
+      <p class="footTag">A DEX aggregator on Base, Solana and Robinhood Chain.</p>
       <div class="social">
         <a href="https://x.com/zaexadex" target="_blank" rel="noopener" title="X">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.9 2H22l-7 8 8.2 12h-6.4l-5-7.3L5.9 22H2.8l7.5-8.6L2.4 2h6.6l4.5 6.6zM17.8 20.1h1.7L7.3 3.8H5.5z"/></svg></a>

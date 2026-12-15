@@ -428,6 +428,8 @@ if(/^\/t\/[^/]+\/?$/.test(location.pathname)||/^\/exit\/[^/]+\/?$/.test(location
    تعریف شده. */
 :root{
   --grad:linear-gradient(135deg,var(--g1),var(--g2));
+  /* ۱۵ دسامبر — درخششِ بسیار کمرنگِ برند در بالای صفحه (فقط /app و /pairs) */
+  --tint:radial-gradient(1200px 600px at 30% -200px,rgba(90,170,255,.22),transparent 70%),radial-gradient(1000px 560px at 80% -160px,rgba(180,110,255,.20),transparent 70%);
 }
 :root[data-theme="light"]{
   --bg:#f4f5f7; --card:#fff; --card2:#f4f5f8; --raise:#eceef2;
@@ -458,6 +460,7 @@ if(/^\/t\/[^/]+\/?$/.test(location.pathname)||/^\/exit\/[^/]+\/?$/.test(location
   --grad:linear-gradient(135deg,#43B5F7,#9C82F9 75%,var(--g2));
 }
 :root[data-theme="dark"]{
+  --tint:radial-gradient(1200px 600px at 30% -200px,rgba(90,170,255,.16),transparent 70%),radial-gradient(1000px 560px at 80% -160px,rgba(180,110,255,.15),transparent 70%);
   /* سطوح تقریباً همان روشنایی قبل را دارند ولی ته‌رنگ آبیِ برند گرفته‌اند —
      میانه‌ی راه بین خاکستری کاملاً خنثای قبلی و obsidian پکیج برند.
      قاعده‌ی «سطوح فریاد نمی‌زنند» سر جایش است؛ فقط دیگر با لوگو غریبه نیستند. */
@@ -486,7 +489,7 @@ html,body{margin:0;padding:0}
 /* ۱۱ اکتبر: شیارِ اسکرول‌بار همیشه رزرو است تا هدر بین صفحه‌های دارای/بدون اسکرول ~۱۰px نپرد */
 html{scrollbar-gutter:stable;-webkit-tap-highlight-color:transparent}
 body{
-  background:var(--bg);color:var(--tx);
+  background:var(--tint),var(--bg);background-attachment:fixed;color:var(--tx);
   font:15px/1.55 ui-sans-serif,-apple-system,"Segoe UI",Inter,Roboto,sans-serif;
   -webkit-font-smoothing:antialiased;transition:background .25s,color .25s;
   /* فوتر باید ته صفحه بماند، نه اینکه بچسبد زیر محتوا. صفحه‌های Portfolio و
@@ -748,8 +751,16 @@ html[data-boot-view="exit"] #view-exit{display:flex;flex-direction:column;gap:18
 .exSharePanel{margin:14px 20px 0}
 .exSharePanel canvas{display:block;width:100%;max-width:600px;height:auto;aspect-ratio:1200/630;border-radius:14px;background:#0a0810;box-shadow:var(--shs)}
 .exSharePanel .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+/* ۱۵ دسامبر — سه قدمِ حالتِ خالی؛ تا وقتی چیزی در #exitBody هست پنهان است (exitStepsSync) */
+.exSteps{padding:18px 20px}
+.exSteps[hidden]{display:none}
+.exStepGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.exStep{background:var(--card2);border-radius:14px;padding:14px;min-width:0}
+.exStep .n{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--grad);color:var(--on-acc);font-size:12px;font-weight:700;line-height:1}
+.exStep .t{margin-top:10px;font-size:14px;font-weight:650;color:var(--tx)}
+.exStep .d{margin-top:4px;font-size:12.5px;line-height:1.5;color:var(--tx2)}
 #view-exit>.note{margin:0;padding:0 6px;border-radius:0;font-size:12px;color:var(--tx3);line-height:1.55}
-@media(max-width:720px){.exTiles{grid-template-columns:1fr}.exField{flex-wrap:wrap}.exField input{flex-basis:100%}.exField .chip{width:100%;justify-content:center}}
+@media(max-width:720px){.exStepGrid{grid-template-columns:1fr;gap:10px}.exTiles{grid-template-columns:1fr}.exField{flex-wrap:wrap}.exField input{flex-basis:100%}.exField .chip{width:100%;justify-content:center}}
 @media(max-width:560px){
   .exTbl,.exTbl tbody,.exTbl tr,.exTbl td{display:block}
   .exTbl thead{display:none}
@@ -1827,6 +1838,12 @@ footer .fine{max-width:78ch;margin:46px 0 0;font-size:11.5px;color:var(--tx3);li
 .watchNumbers{display:flex;gap:8px;align-items:center;font-size:12px;white-space:nowrap}
 .watchPrice{font-weight:650}.watchChange{font-size:10.5px;color:var(--tx3)}
 .watchChange.up{color:var(--pos)}.watchChange.down{color:var(--neg)}
+/* ۱۵ دسامبر — اسکلتِ بارگیری برای قیمت/تغییرِ هنوز نرسیده؛ اگر بارگیری قطعاً شکست بخورد همان «—» می‌ماند (نامعلوم، نه صفر) */
+.watchPair .mwSk{display:inline-block;vertical-align:middle;background:var(--raise);border-radius:4px;animation:mwSk 1.2s ease-in-out infinite}
+.watchPrice.mwSk{width:56px;height:10px}
+.watchChange.mwSk{width:36px;height:8px}
+@keyframes mwSk{0%,100%{opacity:.55}50%{opacity:1}}
+@media(prefers-reduced-motion:reduce){.watchPair .mwSk{animation:none}}
 .watchSpark{flex:none;width:65px;height:28px;color:var(--tx3)}
 .watchSpark svg{width:100%;height:100%;display:block}
 .routeVisual[hidden]{display:none}
@@ -2791,6 +2808,13 @@ try{(function(){
     <div id="exitBody" aria-live="polite"></div>
     <div id="exitShare"></div>
   </section>
+  <section class="card exSteps" id="exitSteps" aria-label="How exit value works">
+    <div class="exStepGrid">
+      <div class="exStep"><span class="n">1</span><div class="t">Paste an address</div><div class="d">Any Base or Solana wallet. Nothing to connect or sign.</div></div>
+      <div class="exStep"><span class="n">2</span><div class="t">Every balance is quoted</div><div class="d">Each token gets a live sell quote for its full balance, not a market price.</div></div>
+      <div class="exStep"><span class="n">3</span><div class="t">Paper vs exit</div><div class="d">See how much of the paper value you could actually take out, token by token.</div></div>
+    </div>
+  </section>
   <p class="note" id="exitNote">Exit value is a floor from live quotes. No quote means unknown, not zero.</p>
 </div>
 
@@ -3119,7 +3143,7 @@ try{(function(){
   <div class="footGrid">
     <div class="footBrand">
       <a class="footLock" href="/" aria-label="Zaexa home"><span class="glyph"><svg class="mark" viewBox="0 0 1000 697.98" fill="none" aria-hidden="true"><use href="#zxMarkArt"/></svg></span><svg class="wordmark" viewBox="0 0 2581.74 300.00" fill="none" aria-hidden="true"><use href="#zxWordArt"/></svg></a>
-      <p class="footTag">A DEX aggregator on Base. One transaction, every pool.</p>
+      <p class="footTag">A DEX aggregator on Base, Solana and Robinhood Chain.</p>
       <div class="social">
         <a id="lnkX" href="#" target="_blank" rel="noopener" title="X">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.9 2H22l-7 8 8.2 12h-6.4l-5-7.3L5.9 22H2.8l7.5-8.6L2.4 2h6.6l4.5 6.6zM17.8 20.1h1.7L7.3 3.8H5.5z"/></svg></a>
@@ -8550,10 +8574,13 @@ function paintMarketWatch(chain){
   box.querySelectorAll(":scope > .watchPair").forEach((el,i)=>{
     const t=tokens[i],di=dkeys.indexOf(keys[i]),row=di>=0?(data[di]||{}):{},change=row.change,cls=change==null?"":change>=0?"up":"down";
     const price=el.querySelector(".watchPrice"),chg=el.querySelector(".watchChange"),sp=el.querySelector(".watchSpark");
-    const pt=watchPrice(row.price);if(price.textContent!==pt)price.textContent=pt;
-    const ct=change==null?"—":(change>=0?"▲ ":"▼ ")+Math.abs(change).toFixed(2)+"%";
+    // هنوز نرسیده (کش نیست، یا این نماد در بارگیریِ در جریان است) = اسکلت؛ بعد از شکستِ قطعی همان «—»
+    const pend=di<0&&(!cached||marketWatchInflight.has(chain)),skP=pend&&row.price==null,skC=change==null&&(pend||row.chgPending===true);
+    const pt=skP?"":watchPrice(row.price);if(price.textContent!==pt)price.textContent=pt;
+    const pc="watchPrice mono"+(skP?" mwSk":"");if(price.className!==pc)price.className=pc;
+    const ct=skC?"":change==null?"—":(change>=0?"▲ ":"▼ ")+Math.abs(change).toFixed(2)+"%";
     if(chg.textContent!==ct)chg.textContent=ct;
-    const cc=`watchChange ${cls} mono`;if(chg.className!==cc)chg.className=cc;
+    const cc=`watchChange ${cls} mono${skC?" mwSk":""}`;if(chg.className!==cc)chg.className=cc;
     const ctitle=change==null?"24h change unavailable":"24h change in USD from pool candles";
     if(chg.title!==ctitle)chg.title=ctitle;
     const svg=watchSpark(row.series);
@@ -8593,7 +8620,7 @@ async function loadMarketWatch(chain){
     }catch{}
     const rows=tokens.map((t,i)=>{const a=metas[watchNorm(chain,addresses[i])]||{};
       const price=a.price_usd==null?NaN:Number(a.price_usd);
-      return {price:Number.isFinite(price)&&price>0?price:null,logo:okLogo(a.image_url)?a.image_url:null,series:[],change:null};});
+      return {price:Number.isFinite(price)&&price>0?price:null,logo:okLogo(a.image_url)?a.image_url:null,series:[],change:null,chgPending:true};});
     const loadedKeys=addresses.map(a=>watchNorm(chain,a));
     marketWatchCache.set(chain,{t:Date.now(),rows,keys:loadedKeys});
     tokens.forEach((t,i)=>{if(rows[i].logo&&!t.native&&t.mint!==SOL_MINT_ADDR)watchLogoSet(chain,t,rows[i].logo);});   // آیکونِ ETH/SOL ثابت و درون‌فایل است، کش نمی‌خواهد   // لوگوی تازه جایگزینِ کش می‌شود
@@ -8605,6 +8632,7 @@ async function loadMarketWatch(chain){
         rows[i].series=last&&now-last.t>=0&&now-last.t<7200?series:[];
         if(first&&last&&last.t-first.t>=23*3600&&last.t-first.t<=25*3600&&now-last.t>=0&&now-last.t<7200){rows[i].change=(last.c/first.c-1)*100;}
       }catch{}
+      rows[i].chgPending=false;
       if(activeChain===chain)paintMarketWatch(chain);
     }));
     // فهرستِ دیده‌بانی وسطِ بارگیری عوض شده؟ یک بار دیگر برای ترکیبِ تازه
@@ -10645,6 +10673,9 @@ function exitRender(){
   body.innerHTML=h;
   exitPaintShare();
 }
+// قدم‌ها فقط وقتی #exitBody خالی است دیده می‌شوند؛ یک ناظر همه‌ی نویسنده‌ها (وضعیت، خطا، نتیجه، پاک‌کردن) را پوشش می‌دهد.
+function exitStepsSync(){const b=$("exitBody"),st=$("exitSteps");if(b&&st)st.hidden=b.childElementCount>0;}
+if($("exitBody")&&$("exitSteps")){new MutationObserver(exitStepsSync).observe($("exitBody"),{childList:true});exitStepsSync();}
 function exitStatus(msg){$("exitBody").innerHTML='<div class="empty"><span class="spin"></span>'+esc(msg)+"</div>";}
 function exitFail(msg){$("exitBody").innerHTML='<div class="empty">'+esc(msg)+"</div>";}
 async function exitRun(raw){
@@ -16048,7 +16079,7 @@ const STK_RH=[
 if(BOOT_RH)BASE_TOKENS.push(...STK_RH.map(s=>({symbol:s.sym,name:s.name,address:s.address,decimals:18})));
 const STK_FEED_ABI=["function latestRoundData() view returns (uint80 roundId,int256 answer,uint256 startedAt,uint256 updatedAt,uint80 answeredInRound)"];
 const STK_REFRESH_MS=60000,STK_RETRY_MS=15000;
-const stkFresh=()=>({px:{},ref:{},vol:{},chg:{},logo:{},refAt:0,gtOk:false,loaded:false,failed:false});
+const stkFresh=()=>({px:{},ref:{},vol:{},chg:{},logo:{},refAt:0,gtAt:0,pxAt:0,gtOk:false,loaded:false,failed:false});
 let stkData=stkFresh(),stkDataChain="base";
 function stkResetData(){stkData=stkFresh();stkDataChain=activeChain;}
 let stkSeq=0,stkRun=0,stkTimer=0,stkFeedIface=null;
@@ -16089,7 +16120,8 @@ function stkPaint(){
     const open=stkMarketOpen(Date.now());
     pill.classList.toggle("open",open);
     txt.textContent=(open?"US market open":"US market closed")+
-      (d.refAt>0?" · reference updated "+stkAgo(Date.now()/1000-d.refAt)+" ago":"");
+      (d.refAt>0?" · reference updated "+stkAgo(Date.now()/1000-d.refAt)+" ago":"")+
+      (d.gtAt>0&&Date.now()-d.gtAt>120000?" · market data "+stkAgo((Date.now()-d.gtAt)/1000)+" ago":"");
   }
   document.querySelectorAll("#stkTable tr[data-sym]").forEach(tr=>{
     const sym=tr.dataset.sym,px=d.px[sym],ref=d.ref[sym];
@@ -16103,7 +16135,7 @@ function stkPaint(){
     const gap=tr.querySelector(".cPx .refGap");
     if(hasPx&&hasRef){ // feed:null → ref نیست → فاصله خالی می‌ماند
       const g=(px/ref-1)*100;
-      gap.textContent="ref "+(g<0?"−":"+")+Math.abs(g).toFixed(2)+"%";
+      gap.textContent=Math.abs(g)<0.005?"ref 0.00%":"ref "+(g<0?"−":"+")+Math.abs(g).toFixed(2)+"%"; // گردِ صفر بی‌علامت: «−0.00%» نشان نمی‌دهیم
       gap.title="Chainlink reference "+stkUsd(ref);
     }else{gap.textContent="";gap.removeAttribute("title");}
     const tv=tr.querySelector(".colVol");
@@ -16170,7 +16202,10 @@ async function stocksLoad(){
       }catch{}
     });
     gotAny=Object.keys(px).length>0||Object.keys(ref).length>0;
-    stkData.px=px;stkData.ref=ref;stkData.refAt=refAt;stkData.loaded=true;stkData.failed=!gotAny;
+    // آخرین مقدارِ خوب می‌ماند: نمادی که این بار جواب نگرفت مقدارِ قبلی‌اش را (در همین زنجیره) نگه می‌دارد.
+    stkData.px={...stkData.px,...px};stkData.ref={...stkData.ref,...ref};stkData.refAt=Math.max(stkData.refAt,refAt);
+    if(Object.keys(px).length)stkData.pxAt=Date.now();
+    stkData.loaded=true;stkData.failed=!gotAny;
     stkPaint();
   }).catch(()=>{if(seq!==stkSeq)return;stkData.failed=true;stkPaint();});
   // ۳۹ استخر از سقفِ ۳۰ کلیدِ GT و سقفِ ۱۱۹۹ نویسه‌ی مسیرِ پراکسی بیشتر است: چند درخواست با stkChunks. شکستِ یک تکه فقط ردیف‌های خودش را «—» می‌گذارد.
@@ -16178,21 +16213,24 @@ async function stocksLoad(){
   const gtChunks=stkChunks(gtPools,`/networks/${CHAIN.gtNetwork}/pools/multi/`);
   const gtP=Promise.all(gtChunks.map(ch=>gtJson(`${GT}/networks/${CHAIN.gtNetwork}/pools/multi/${ch.join(",")}`).catch(()=>null))).then(js=>{
     if(seq!==stkSeq)return;
-    const vol={},chg={};
+    const vol={},chg={};let rows=0;
     for(const j of js){
       for(const row of ((j&&j.data)||[])){
         const a=row&&row.attributes||{};
         const id=String(row&&row.id||a.address||"").replace(/^base_/,"").toLowerCase();
         const s=STK.find(x=>x.pool===id);
         if(!s)continue;
+        rows++;
         const v=Number(a.volume_usd&&a.volume_usd.h24),c=Number(a.price_change_percentage&&a.price_change_percentage.h24);
         if(isFinite(v))vol[s.sym]=v;
         if(isFinite(c))chg[s.sym]=c;
       }
     }
-    stkData.vol=vol;stkData.chg=chg;stkData.gtOk=Object.keys(vol).length>0;
+    stkData.vol={...stkData.vol,...vol};stkData.chg={...stkData.chg,...chg};
+    if(rows>0)stkData.gtAt=Date.now();
+    stkData.gtOk=Object.keys(stkData.vol).length>0;   // مقدارهای نگه‌داشته‌شده هم حساب می‌شوند
     stkPaint();
-  }).catch(()=>{if(seq!==stkSeq)return;stkData.gtOk=false;stkPaint();});
+  }).catch(()=>{if(seq!==stkSeq)return;stkPaint();});
   await Promise.all([chainP,gtP]);
   return !gotAny;
 }
@@ -16251,15 +16289,16 @@ async function stocksLoadGt(){
     const tgot=await Promise.all(tchunks.map(c=>gtJson(`${GT}/networks/${net}/tokens/multi/${c.join(",")}`).catch(()=>null)));
     if(seq!==stkSeq)return;
     const px={...stkData.px},vol={...stkData.vol},logo={...stkData.logo},poolOf={},pools=[];
+    let rows=0,pxRows=0;
     tgot.forEach((j,ci)=>{
       if(!j||!Array.isArray(j.data))return;
-      for(const k of tchunks[ci]){const s=bySym.get(k);if(s){delete px[s.sym];delete vol[s.sym];}}
       for(const row of j.data){
         const a=row&&row.attributes||{};
         const s=bySym.get(sol?a.address:String(a.address||"").toLowerCase());
         if(!s)continue;
+        rows++;
         const p=stkNum(a.price_usd),v=stkNum(a.volume_usd&&a.volume_usd.h24);
-        if(p>0&&isFinite(p))px[s.sym]=p;
+        if(p>0&&isFinite(p)){px[s.sym]=p;pxRows++;}
         if(isFinite(v))vol[s.sym]=v;
         if(typeof a.image_url==="string"&&okLogo(a.image_url)&&a.image_url!==""){
           logo[s.sym]=a.image_url;
@@ -16274,7 +16313,10 @@ async function stocksLoadGt(){
         }
       }
     });
+    // نمادی که این بار ردیف نگرفت مقدارِ قبلی را نگه می‌دارد (px/vol از کپیِ stkData شروع شده‌اند)
     stkData.px=px;stkData.vol=vol;stkData.logo=logo;stkData.gtOk=Object.keys(vol).length>0;
+    if(rows>0)stkData.gtAt=Date.now();
+    if(pxRows>0)stkData.pxAt=Date.now();
     stkPaint();stkPaintLogos();
     if(!pools.length)return;
     const pchunks=stkChunks(pools,`/networks/${net}/pools/multi/`);
@@ -16295,7 +16337,7 @@ async function stocksLoadGt(){
   })().catch(()=>{});
   const refP=sol?stkRefBatch().then(r=>{
     if(seq!==stkSeq||!r)return;
-    stkData.ref=r.ref;stkData.refAt=r.refAt;stkPaint();
+    stkData.ref={...stkData.ref,...r.ref};stkData.refAt=Math.max(stkData.refAt,r.refAt);stkPaint();
   }).catch(()=>{}):Promise.resolve();   // Robinhood: فیدِ مرجع وصل نیست
   await Promise.all([gtP,refP]);
   if(seq!==stkSeq)return false;
