@@ -1053,7 +1053,7 @@ export function fmtDate(ts) {
 }
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-const PAGE_CSS = ":root{--bg:#0a0810;--card:#131020;--line:#221d33;--tx:#f0eef7;--tx2:#a49fb8;--tx3:#736d8a;--g1:#22EFF6;--g2:#C56CF5}" +
+const PAGE_CSS = ":root{--bg:#0a0810;--card:#131020;--line:#221d33;--tx:#f0eef7;--tx2:#a49fb8;--tx3:#8a84a3;--g1:#22EFF6;--g2:#C56CF5}" +
   "*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.55 ui-sans-serif,-apple-system,'Segoe UI',Roboto,sans-serif}" +
   "a{color:inherit;text-decoration:none}header{padding:18px 26px;border-bottom:1px solid var(--line)}" +
   ".brand{display:inline-flex;align-items:center;gap:12px}.mark{height:26.5px;width:auto;display:block}.word{height:12.7px;width:auto;display:block;color:var(--tx)}" +

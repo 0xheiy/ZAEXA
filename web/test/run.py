@@ -2344,6 +2344,51 @@ check_cta_shadow_token()
 check_one_executor_address()
 check_dex_parity()
 check_landing_page()
+
+
+def check_tx3_contrast():
+    """[tx3 contrast] ۱۵ دسامبر — متنِ سوم (--tx3) باید روی --bg/--card/--card2 همان تم از AA (۴٫۵) کم نیاورد.
+    اندازه‌گیریِ زنده: تیره #736d8a ۳٫۶–۴٫۱ و روشن #8b93a1 ۲٫۷–۳٫۱ بود. کفِ این نگهبان عمداً کمی پایین‌تر از
+    ۴٫۵ است (روشن ۴٫۴، تیره ۵٫۰) چون مقدارِ تأییدشده‌ی مالک روشن #667080 است که روی #eef0f3 به ۴٫۴ می‌رسد.
+    هر فایلی که همان توکن را تعریف می‌کند سنجیده می‌شود؛ رنگِ بوم/PNG (index.html کارتِ تصویر) جدا و دست‌نخورده است."""
+    def lin(c):
+        c /= 255.0
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    def lum(h):
+        h = h.lstrip("#")
+        if len(h) == 3:
+            h = "".join(ch * 2 for ch in h)
+        r, g, b = (int(h[k:k + 2], 16) for k in (0, 2, 4))
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    def ratio(a, b):
+        la, lb = sorted((lum(a), lum(b)), reverse=True)
+        return (la + 0.05) / (lb + 0.05)
+    files = ["web/index.html", "web/landing.html", "web/pairs.html", "worker/report_page.js", "worker/badges.js"]
+    root = os.path.join(HERE, "..", "..")
+    seen = {"light": 0, "dark": 0}
+    for f in files:
+        src = open(os.path.join(root, f), encoding="utf-8").read()
+        for m in re.finditer(r"--tx3:\s*(#[0-9a-fA-F]{3,6})\b", src):
+            start = src.rfind(":root", 0, m.start())
+            assert start >= 0, "[tx3 contrast] %s: --tx3 outside a :root block" % f
+            block = src[start:m.end() + 400]
+            tx3 = m.group(1)
+            surfaces = {}
+            for name in ("bg", "card", "card2"):
+                sm = re.search(r"--%s:\s*(#[0-9a-fA-F]{3,6})\b" % name, src[start:m.start()])
+                if sm:
+                    surfaces[name] = sm.group(1)
+            assert "bg" in surfaces and "card" in surfaces, "[tx3 contrast] %s: no --bg/--card before --tx3: %s" % (f, surfaces)
+            theme = "dark" if lum(surfaces["bg"]) < 0.1 else "light"
+            floor = 5.0 if theme == "dark" else 4.4
+            for name, col in surfaces.items():
+                r = ratio(tx3, col)
+                assert r >= floor, "[tx3 contrast] %s %s: --tx3 %s on --%s %s is %.2f:1, below %.1f" % (f, theme, tx3, name, col, r, floor)
+            seen[theme] += 1
+    assert seen["light"] >= 4 and seen["dark"] >= 5, "[tx3 contrast] expected to see every theme block, saw %s" % seen
+    print("[tx3 contrast] --tx3 on --bg/--card(/--card2) is >=4.4:1 light and >=5.0:1 dark in index, landing, pairs, report_page, badges (%s blocks)" % seen)
+
+check_tx3_contrast()
 def check_stock_tokens():
     """۷ اکتبر ۲۰۲۶ — سهام توکنیزه‌ی Coinbase روی Base در استخرهای Aerodrome
     Slipstream با tickSpacing ۱۰ معامله می‌شوند. این نگهبان ثابت می‌کند:
@@ -4479,6 +4524,12 @@ async def check_mobile_compact(p, errors):
     lg = git("show", LANDING_FOOTER_BASE + ":web/landing.html")
     assert lg.returncode == 0, "cannot read %s:web/landing.html (a shallow clone needs: git fetch --deepen=20): %s" % (LANDING_FOOTER_BASE, lg.stderr[-200:])
     land_old = lg.stdout
+    # ۱۵ دسامبر (تغییرِ عمدیِ حسام، بازبینیِ طراحی ۱): --tx3 برای کنتراستِ AA روشن‌تر/تیره‌تر شد و برچسبِ فوتر رابین‌هود را گرفت.
+    # پایه‌ی 1916a01 فقط همین دو چیز را از کارِ تازه می‌گیرد؛ بقیه‌ی فوتر همچنان پیکسل‌به‌پیکسل با پایه قفل است.
+    assert land_old.count('<p class="footTag">A DEX aggregator on Base and Solana.</p>') == 1, "[mobile compact] 1916a01 footTag anchor moved"
+    land_old = land_old.replace('<p class="footTag">A DEX aggregator on Base and Solana.</p>', '<p class="footTag">A DEX aggregator on Base, Solana and Robinhood Chain.</p>')
+    assert land_old.count("</head>") == 1, "[mobile compact] 1916a01 </head> anchor"
+    land_old = land_old.replace("</head>", "<style>:root{--tx3:#667080}:root[data-theme=dark]{--tx3:#8a84a3}</style></head>")
     # Footer parity excludes intentionally changed decorative page backgrounds.
     LFREEZE = "*,*::before,*::after{animation:none!important;transition:none!important}#landingParticles,.page-glow,body::after{display:none!important}"
     async def land_page(html, vw, scheme):
@@ -4504,7 +4555,16 @@ async def check_mobile_compact(p, errors):
                 one.append(await lp.locator(sel_l).evaluate("""e => { const c = getComputedStyle(e); return e.outerHTML + '|' + ['fontSize','fontWeight','lineHeight','color','marginTop','marginBottom','paddingTop','borderTopWidth','borderTopColor','display','maxWidth'].map(k => c[k]).join('|'); }"""))
             shots_l.append(one)
             await lp.close()
-        assert shots_l[0] == shots_l[1], "landing footer brand/fine/bottom at 1440 (%s) differs from the accepted render in %s (differing parts: %s)" % (scheme, LANDING_FOOTER_BASE, [i for i, (x, y) in enumerate(zip(*shots_l)) if x != y])
+        # ۱۵ دسامبر: صفحه‌ی تازه ~۶۸۰px کوتاه‌تر است (فاصله‌ی بخش‌ها)، پس فوتر در y دیگری رنگ‌آمیزی می‌شود و کرومیوم چند پیکسل را
+        # ±۱ از ۲۵۵ متفاوت رنگ می‌کند (نادیدنی). PNGها با «هم‌اندازه و بیشینه‌ی اختلافِ هر کانال ≤ ۲» مقایسه می‌شوند؛ بقیه (تعداد، HTML/سبکِ fine و پایین) دقیق.
+        from PIL import Image as _PI, ImageChops as _PC
+        import io as _io
+        def _same(x, y):
+            if isinstance(x, bytes) and isinstance(y, bytes):
+                ix, iy = _PI.open(_io.BytesIO(x)).convert("RGB"), _PI.open(_io.BytesIO(y)).convert("RGB")
+                return ix.size == iy.size and max(hi for lo, hi in _PC.difference(ix, iy).getextrema()) <= 2
+            return x == y
+        assert len(shots_l[0]) == len(shots_l[1]) and all(_same(x, y) for x, y in zip(*shots_l)), "landing footer brand/fine/bottom at 1440 (%s) differs from the accepted render in %s (differing parts: %s)" % (scheme, LANDING_FOOTER_BASE, [i for i, (x, y) in enumerate(zip(*shots_l)) if not _same(x, y)])
     lp = await land_page(landing_src, 390, "light")
     await foot_collapsed_and_opens(lp, "landing")
     await lp.close()
@@ -4569,7 +4629,7 @@ async def check_first_visit_tour(p, errors):
     TOUR_DEFAULT["on"] = False
     b = await p.chromium.launch()
     errs, ev_seen = [], []
-    TITLES = ["Swap on Base and Solana", "Every token gets an exit check", "Your wallet, your keys",
+    TITLES = ["Swap on Base, Solana and Robinhood Chain", "Every token gets an exit check", "Your wallet, your keys",
               "Your portfolio", "Approvals: exact by default", "Use your own RPC"]
     BODIES = ["Pick what you pay and what you receive. We check every pool and split your order when that pays you more.",
               "Before you buy, we simulate selling it back. “No sell quote” means no venue we cover would buy it back — treat that as a warning, not a bug.",
@@ -5658,7 +5718,10 @@ async def check_report_page(p, errors):
     assert main_src.returncode == 0, "[report body unchanged] cannot read %s:worker/report_page.js (a shallow clone needs: git fetch --deepen=20): %s" % (REPORT_BODY_BASE, main_src.stderr)
     cmp_dir = pathlib.Path(tempfile.mkdtemp(prefix="r11_main_"))
     (cmp_dir / "report_page_main.mjs").write_text(
-        main_src.stdout.replace('from "./report.js"', 'from "%s"' % pathlib.Path(worker_dir, "report.js").resolve().as_uri()), encoding="utf-8")
+        # ۱۵ دسامبر (تغییرِ عمدیِ حسام، بازبینیِ طراحی ۱): پایه همان --tx3ِ تازه‌ی کنتراستِ AA و برچسبِ فوترِ رابین‌هود را می‌گیرد؛ بقیه همچنان قفل.
+        main_src.stdout.replace('from "./report.js"', 'from "%s"' % pathlib.Path(worker_dir, "report.js").resolve().as_uri())
+        .replace("--tx3:#8b93a1", "--tx3:#667080").replace("--tx3:#736d8a", "--tx3:#8a84a3")
+        .replace("A DEX aggregator on Base and Solana.", "A DEX aggregator on Base, Solana and Robinhood Chain."), encoding="utf-8")
 
     def mkrow(i, chain, v, **kw):
         r = {"chain": chain, "address": ("0x%040x" % (5000 + i)) if chain == "base" else ("S%02d" % i + "x" * 40), "symbol": "T%d" % i, "name": "Token %d" % i, "v": v,
@@ -7550,7 +7613,8 @@ async def check_wallet_watch(p, errors):
 
 # ۱۱ اکتبر — ظاهرِ چیپ‌های محتوای /report پیش از جداکردنِ قاعده‌ی .chip از هدر (commit 8d4f175، همین فیکسچر، همین مرورگر).
 # هر کلید "<عرض>-<تم>" است؛ برای چیپِ فشرده/نفشرده و spanهایشان استایلِ computed ثبت شده. اگر قاعده‌ی محتوا عوض شود این قرمز می‌شود.
-REPORT_CHIP_BASELINE = '{"1280-dark":{"n":8,"pressed":{"backgroundColor":"rgb(240, 238, 247)","borderTopColor":"rgb(240, 238, 247)","borderTopLeftRadius":"999px","borderTopStyle":"solid","borderTopWidth":"1px","boxShadow":"none","color":"rgb(10, 8, 16)","fontSize":"12.5px","fontWeight":"600","height":"35.375px","marginLeft":"0px","paddingBottom":"7px","paddingLeft":"13px","paddingRight":"13px","paddingTop":"7px"},"pressedSpan":{"backgroundColor":"rgba(0, 0, 0, 0)","borderTopColor":"rgb(10, 8, 16)","borderTopLeftRadius":"0px","borderTopStyle":"none","borderTopWidth":"0px","boxShadow":"none","color":"rgb(10, 8, 16)","fontSize":"12.5px","fontWeight":"500","height":"auto","marginLeft":"5px","paddingBottom":"0px","paddingLeft":"0px","paddingRight":"0px","paddingTop":"0px"},"span":{"backgroundColor":"rgba(0, 0, 0, 0)","borderTopColor":"rgb(115, 109, 138)","borderTopLeftRadius":"0px","borderTopStyle":"none","borderTopWidth":"0px","boxShadow":"none","color":"rgb(115, 109, 138)","fontSize":"12.5px","fontWeight":"500","height":"auto","marginLeft":"5px","paddingBottom":"0px","paddingLeft":"0px","paddingRight":"0px","paddingTop":"0px"},"unpressed":{"backgroundColor":"rgb(19, 16, 32)","borderTopColor":"rgb(48, 40, 66)","borderTopLeftRadius":"999px","borderTopStyle":"solid","borderTopWidth":"1px","boxShadow":"none","color":"rgb(164, 159, 184)","fontSize":"12.5px","fontWeight":"600","height":"35.375px","marginLeft":"0px","paddingBottom":"7px","paddingLeft":"13px","paddingRight":"13px","paddingTop":"7px"}},"1280-light":{"n":8,"pressed":{"backgroundColor":"rgb(20, 22, 26)","borderTopColor":"rgb(20, 22, 26)","borderTopLeftRadius":"999px","borderTopStyle":"solid","borderTopWidth":"1px","boxShadow":"none","color":"rgb(244, 245, 247)","fontSize":"12.5px","fontWeight":"600","height":"35.375px","marginLeft":"0px","paddingBottom":"7px","paddingLeft":"13px","paddingRight":"13px","paddingTop":"7px"},"pressedSpan":{"backgroundColor":"rgba(0, 0, 0, 0)","borderTopColor":"rgb(244, 245, 247)","borderTopLeftRadius":"0px","borderTopStyle":"none","borderTopWidth":"0px","boxShadow":"none","color":"rgb(244, 245, 247)","fontSize":"12.5px","fontWeight":"500","height":"auto","marginLeft":"5px","paddingBottom":"0px","paddingLeft":"0px","paddingRight":"0px","paddingTop":"0px"},"span":{"backgroundColor":"rgba(0, 0, 0, 0)","borderTopColor":"rgb(139, 147, 161)","borderTopLeftRadius":"0px","borderTopStyle":"none","borderTopWidth":"0px","boxShadow":"none","color":"rgb(139, 147, 161)","fontSize":"12.5px","fontWeight":"500","height":"auto","marginLeft":"5px","paddingBottom":"0px","paddingLeft":"0px","paddingRight":"0px","paddingTop":"0px"},"unpressed":{"backgroundColor":"rgb(255, 255, 255)","borderTopColor":"rgb(214, 218, 225)","borderTopLeftRadius":"999px","borderTopStyle":"solid","borderTopWidth":"1px","boxShadow":"none","color":"rgb(91, 98, 112)","fontSize":"12.5px","fontWeight":"600","height":"35.375px","marginLeft":"0px","paddingBottom":"7px","paddingLeft":"13px","paddingRight":"13px","paddingTop":"7px"}},"390-dark":{"n":8,"pressed":{"backgroundColor":"rgb(240, 238, 247)","borderTopColor":"rgb(240, 238, 247)","borderTopLeftRadius":"999px","borderTopStyle":"solid","borderTopWidth":"1px","boxShadow":"none","color":"rgb(10, 8, 16)","fontSize":"12.5px","fontWeight":"600","height":"35.375px","marginLeft":"0px","paddingBottom":"7px","paddingLeft":"13px","paddingRight":"13px","paddingTop":"7px"},"pressedSpan":{"backgroundColor":"rgba(0, 0, 0, 0)","borderTopColor":"rgb(10, 8, 16)","borderTopLeftRadius":"0px","borderTopStyle":"none","borderTopWidth":"0px","boxShadow":"none","color":"rgb(10, 8, 16)","fontSize":"12.5px","fontWeight":"500","height":"auto","marginLeft":"5px","paddingBottom":"0px","paddingLeft":"0px","paddingRight":"0px","paddingTop":"0px"},"span":{"backgroundColor":"rgba(0, 0, 0, 0)","borderTopColor":"rgb(115, 109, 138)","borderTopLeftRadius":"0px","borderTopStyle":"none","borderTopWidth":"0px","boxShadow":"none","color":"rgb(115, 109, 138)","fontSize":"12.5px","fontWeight":"500","height":"auto","marginLeft":"5px","paddingBottom":"0px","paddingLeft":"0px","paddingRight":"0px","paddingTop":"0px"},"unpressed":{"backgroundColor":"rgb(19, 16, 32)","borderTopColor":"rgb(48, 40, 66)","borderTopLeftRadius":"999px","borderTopStyle":"solid","borderTopWidth":"1px","boxShadow":"none","color":"rgb(164, 159, 184)","fontSize":"12.5px","fontWeight":"600","height":"35.375px","marginLeft":"0px","paddingBottom":"7px","paddingLeft":"13px","paddingRight":"13px","paddingTop":"7px"}},"390-light":{"n":8,"pressed":{"backgroundColor":"rgb(20, 22, 26)","borderTopColor":"rgb(20, 22, 26)","borderTopLeftRadius":"999px","borderTopStyle":"solid","borderTopWidth":"1px","boxShadow":"none","color":"rgb(244, 245, 247)","fontSize":"12.5px","fontWeight":"600","height":"35.375px","marginLeft":"0px","paddingBottom":"7px","paddingLeft":"13px","paddingRight":"13px","paddingTop":"7px"},"pressedSpan":{"backgroundColor":"rgba(0, 0, 0, 0)","borderTopColor":"rgb(244, 245, 247)","borderTopLeftRadius":"0px","borderTopStyle":"none","borderTopWidth":"0px","boxShadow":"none","color":"rgb(244, 245, 247)","fontSize":"12.5px","fontWeight":"500","height":"auto","marginLeft":"5px","paddingBottom":"0px","paddingLeft":"0px","paddingRight":"0px","paddingTop":"0px"},"span":{"backgroundColor":"rgba(0, 0, 0, 0)","borderTopColor":"rgb(139, 147, 161)","borderTopLeftRadius":"0px","borderTopStyle":"none","borderTopWidth":"0px","boxShadow":"none","color":"rgb(139, 147, 161)","fontSize":"12.5px","fontWeight":"500","height":"auto","marginLeft":"5px","paddingBottom":"0px","paddingLeft":"0px","paddingRight":"0px","paddingTop":"0px"},"unpressed":{"backgroundColor":"rgb(255, 255, 255)","borderTopColor":"rgb(214, 218, 225)","borderTopLeftRadius":"999px","borderTopStyle":"solid","borderTopWidth":"1px","boxShadow":"none","color":"rgb(91, 98, 112)","fontSize":"12.5px","fontWeight":"600","height":"35.375px","marginLeft":"0px","paddingBottom":"7px","paddingLeft":"13px","paddingRight":"13px","paddingTop":"7px"}}}'
+# ۱۵ دسامبر (تغییرِ عمدیِ حسام، بازبینیِ طراحی ۱): فقط رنگِ --tx3 در این پایه به مقدارِ تازه‌ی AA عوض شد (#8b93a1→#667080، #736d8a→#8a84a3)؛ بقیه‌ی پایه دست‌نخورده.
+REPORT_CHIP_BASELINE = '{"1280-dark":{"n":8,"pressed":{"backgroundColor":"rgb(240, 238, 247)","borderTopColor":"rgb(240, 238, 247)","borderTopLeftRadius":"999px","borderTopStyle":"solid","borderTopWidth":"1px","boxShadow":"none","color":"rgb(10, 8, 16)","fontSize":"12.5px","fontWeight":"600","height":"35.375px","marginLeft":"0px","paddingBottom":"7px","paddingLeft":"13px","paddingRight":"13px","paddingTop":"7px"},"pressedSpan":{"backgroundColor":"rgba(0, 0, 0, 0)","borderTopColor":"rgb(10, 8, 16)","borderTopLeftRadius":"0px","borderTopStyle":"none","borderTopWidth":"0px","boxShadow":"none","color":"rgb(10, 8, 16)","fontSize":"12.5px","fontWeight":"500","height":"auto","marginLeft":"5px","paddingBottom":"0px","paddingLeft":"0px","paddingRight":"0px","paddingTop":"0px"},"span":{"backgroundColor":"rgba(0, 0, 0, 0)","borderTopColor":"rgb(138, 132, 163)","borderTopLeftRadius":"0px","borderTopStyle":"none","borderTopWidth":"0px","boxShadow":"none","color":"rgb(138, 132, 163)","fontSize":"12.5px","fontWeight":"500","height":"auto","marginLeft":"5px","paddingBottom":"0px","paddingLeft":"0px","paddingRight":"0px","paddingTop":"0px"},"unpressed":{"backgroundColor":"rgb(19, 16, 32)","borderTopColor":"rgb(48, 40, 66)","borderTopLeftRadius":"999px","borderTopStyle":"solid","borderTopWidth":"1px","boxShadow":"none","color":"rgb(164, 159, 184)","fontSize":"12.5px","fontWeight":"600","height":"35.375px","marginLeft":"0px","paddingBottom":"7px","paddingLeft":"13px","paddingRight":"13px","paddingTop":"7px"}},"1280-light":{"n":8,"pressed":{"backgroundColor":"rgb(20, 22, 26)","borderTopColor":"rgb(20, 22, 26)","borderTopLeftRadius":"999px","borderTopStyle":"solid","borderTopWidth":"1px","boxShadow":"none","color":"rgb(244, 245, 247)","fontSize":"12.5px","fontWeight":"600","height":"35.375px","marginLeft":"0px","paddingBottom":"7px","paddingLeft":"13px","paddingRight":"13px","paddingTop":"7px"},"pressedSpan":{"backgroundColor":"rgba(0, 0, 0, 0)","borderTopColor":"rgb(244, 245, 247)","borderTopLeftRadius":"0px","borderTopStyle":"none","borderTopWidth":"0px","boxShadow":"none","color":"rgb(244, 245, 247)","fontSize":"12.5px","fontWeight":"500","height":"auto","marginLeft":"5px","paddingBottom":"0px","paddingLeft":"0px","paddingRight":"0px","paddingTop":"0px"},"span":{"backgroundColor":"rgba(0, 0, 0, 0)","borderTopColor":"rgb(102, 112, 128)","borderTopLeftRadius":"0px","borderTopStyle":"none","borderTopWidth":"0px","boxShadow":"none","color":"rgb(102, 112, 128)","fontSize":"12.5px","fontWeight":"500","height":"auto","marginLeft":"5px","paddingBottom":"0px","paddingLeft":"0px","paddingRight":"0px","paddingTop":"0px"},"unpressed":{"backgroundColor":"rgb(255, 255, 255)","borderTopColor":"rgb(214, 218, 225)","borderTopLeftRadius":"999px","borderTopStyle":"solid","borderTopWidth":"1px","boxShadow":"none","color":"rgb(91, 98, 112)","fontSize":"12.5px","fontWeight":"600","height":"35.375px","marginLeft":"0px","paddingBottom":"7px","paddingLeft":"13px","paddingRight":"13px","paddingTop":"7px"}},"390-dark":{"n":8,"pressed":{"backgroundColor":"rgb(240, 238, 247)","borderTopColor":"rgb(240, 238, 247)","borderTopLeftRadius":"999px","borderTopStyle":"solid","borderTopWidth":"1px","boxShadow":"none","color":"rgb(10, 8, 16)","fontSize":"12.5px","fontWeight":"600","height":"35.375px","marginLeft":"0px","paddingBottom":"7px","paddingLeft":"13px","paddingRight":"13px","paddingTop":"7px"},"pressedSpan":{"backgroundColor":"rgba(0, 0, 0, 0)","borderTopColor":"rgb(10, 8, 16)","borderTopLeftRadius":"0px","borderTopStyle":"none","borderTopWidth":"0px","boxShadow":"none","color":"rgb(10, 8, 16)","fontSize":"12.5px","fontWeight":"500","height":"auto","marginLeft":"5px","paddingBottom":"0px","paddingLeft":"0px","paddingRight":"0px","paddingTop":"0px"},"span":{"backgroundColor":"rgba(0, 0, 0, 0)","borderTopColor":"rgb(138, 132, 163)","borderTopLeftRadius":"0px","borderTopStyle":"none","borderTopWidth":"0px","boxShadow":"none","color":"rgb(138, 132, 163)","fontSize":"12.5px","fontWeight":"500","height":"auto","marginLeft":"5px","paddingBottom":"0px","paddingLeft":"0px","paddingRight":"0px","paddingTop":"0px"},"unpressed":{"backgroundColor":"rgb(19, 16, 32)","borderTopColor":"rgb(48, 40, 66)","borderTopLeftRadius":"999px","borderTopStyle":"solid","borderTopWidth":"1px","boxShadow":"none","color":"rgb(164, 159, 184)","fontSize":"12.5px","fontWeight":"600","height":"35.375px","marginLeft":"0px","paddingBottom":"7px","paddingLeft":"13px","paddingRight":"13px","paddingTop":"7px"}},"390-light":{"n":8,"pressed":{"backgroundColor":"rgb(20, 22, 26)","borderTopColor":"rgb(20, 22, 26)","borderTopLeftRadius":"999px","borderTopStyle":"solid","borderTopWidth":"1px","boxShadow":"none","color":"rgb(244, 245, 247)","fontSize":"12.5px","fontWeight":"600","height":"35.375px","marginLeft":"0px","paddingBottom":"7px","paddingLeft":"13px","paddingRight":"13px","paddingTop":"7px"},"pressedSpan":{"backgroundColor":"rgba(0, 0, 0, 0)","borderTopColor":"rgb(244, 245, 247)","borderTopLeftRadius":"0px","borderTopStyle":"none","borderTopWidth":"0px","boxShadow":"none","color":"rgb(244, 245, 247)","fontSize":"12.5px","fontWeight":"500","height":"auto","marginLeft":"5px","paddingBottom":"0px","paddingLeft":"0px","paddingRight":"0px","paddingTop":"0px"},"span":{"backgroundColor":"rgba(0, 0, 0, 0)","borderTopColor":"rgb(102, 112, 128)","borderTopLeftRadius":"0px","borderTopStyle":"none","borderTopWidth":"0px","boxShadow":"none","color":"rgb(102, 112, 128)","fontSize":"12.5px","fontWeight":"500","height":"auto","marginLeft":"5px","paddingBottom":"0px","paddingLeft":"0px","paddingRight":"0px","paddingTop":"0px"},"unpressed":{"backgroundColor":"rgb(255, 255, 255)","borderTopColor":"rgb(214, 218, 225)","borderTopLeftRadius":"999px","borderTopStyle":"solid","borderTopWidth":"1px","boxShadow":"none","color":"rgb(91, 98, 112)","fontSize":"12.5px","fontWeight":"600","height":"35.375px","marginLeft":"0px","paddingBottom":"7px","paddingLeft":"13px","paddingRight":"13px","paddingTop":"7px"}}}'
 
 
 async def check_report_chain(p, errors):
@@ -11001,6 +11065,8 @@ async def main():
         await check_swap_star_raised(p, errors)
         await check_landing_nav_order(p, errors)
         await check_landing_card_corners(p, errors)
+        await check_landing_spacing(p, errors)
+        await check_gradient_button_ink(p, errors)
         await check_footer_columns(p, errors)
         await check_swap_done_card(p, errors)
         await check_mcap_scope(p, errors)
@@ -24423,6 +24489,56 @@ async def check_landing_card_corners(p, errors):
         assert len(d["ref"]) >= 2 and len(set(d["ref"])) == 1 and d["ref"][0] != "0px/0px", "[landing card corners] reference cards lost their radius: %s" % d["ref"]
         assert len(d["method"]) == 3 and set(d["method"]) == set(d["ref"][:1]), "[landing card corners] method cards must match the return-tool radius: %s" % d
         assert len(d["contrast"]) == 2 and set(d["contrast"]) == set(d["ref"][:1]), "[landing card corners] contrast cards must match the return-tool radius: %s" % d
+    finally:
+        await b.close()
+
+
+async def check_landing_spacing(p, errors):
+    """[landing spacing] ۱۵ دسامبر — بازبینی طراحی ۱: فاصله‌ی عمودیِ بخش‌های landing روی دسکتاپ ×۰٫۶۲؛ هیرو و #return-tools و موبایل دست‌نخورده."""
+    path = os.path.join(HERE, "..", "landing.html")
+    sels = ["#features", "#contrast", "#exit-check", "#how", "#trust", ".capability", "#faq", "#closing"]
+    desk = {"#features": "93/93", "#contrast": "62/62", "#exit-check": "74/74", "#how": "62/62", "#trust": "56/87",
+            ".capability": "19/93", "#faq": "62/62", "#closing": "62/81", "#top": "76/120", "#return-tools": "34/40"}
+    mob = {"#features": "36/90", "#contrast": "70/70", "#exit-check": "120/120", "#how": "70/70", "#trust": "90/90",
+           ".capability": "90/90", "#faq": "70/70", "#closing": "100/130", "#top": "75/24", "#return-tools": "34/40"}
+    js = """sels => Object.fromEntries(sels.map(s => { const c = getComputedStyle(document.querySelector(s));
+        return [s, parseFloat(c.paddingTop) + '/' + parseFloat(c.paddingBottom)]; }))"""
+    b = await p.chromium.launch()
+    try:
+        for w, want in ((390, mob), (941, desk), (1440, desk), (1920, desk)):
+            pg = await b.new_page(viewport={"width": w, "height": 900})
+            pg.on("pageerror", lambda e: errors.append("PAGEERROR %s" % e))
+            await pg.goto("file://" + path)
+            got = await pg.evaluate(js, list(want))
+            await pg.close()
+            assert got == want, "[landing spacing] %dpx section padding top/bottom: %s, expected %s" % (w, got, want)
+        print("[landing spacing] >=941px: #features 93/93, #contrast 62/62, #exit-check 74/74, #how 62/62, #trust 56/87, .capability 19/93, #faq 62/62, #closing 62/81; hero and #return-tools as before; 390px unchanged")
+    finally:
+        await b.close()
+
+
+async def check_gradient_button_ink(p, errors):
+    """[gradient button ink] ۱۵ دسامبر — فرمانِ مالک: رنگِ متنِ دکمه‌های گرادیانی (CTA هیرو، Open the app، Connect wallet، دکمه‌ی سواپ، Trade) در هر دو تم
+    با تغییرِ --tx3 عوض نشود. مقدارها از ساختِ قبل از تغییر اندازه‌گیری و ثابت شده‌اند."""
+    ink = {"light": "rgb(255, 255, 255)", "dark": "rgb(5, 18, 26)"}
+    land_js = """() => ['.button-primary', '.header-cta'].map(s => { const c = getComputedStyle(document.querySelector(s)); return [s, c.color, c.backgroundImage.startsWith('linear-gradient')]; })"""
+    app_js = """() => ['#connectBtn', '#actBtn', '#tk-trade'].map(s => { const e = document.querySelector(s); if (s == '#actBtn') e.disabled = false;
+        const c = getComputedStyle(e); return [s, c.color, c.backgroundImage.startsWith('linear-gradient')]; })"""
+    b = await p.chromium.launch()
+    try:
+        for th in ("light", "dark"):
+            for url, js, n in (("file://" + os.path.join(HERE, "..", "landing.html"), land_js, 2),
+                               ("file://" + os.path.join(HERE, "harness.html") + "#swap", app_js, 3)):
+                pg = await b.new_page(viewport={"width": 1440, "height": 900}, color_scheme=th)
+                pg.on("pageerror", lambda e: errors.append("PAGEERROR %s" % e))
+                await pg.goto(url)
+                await pg.evaluate("t => document.documentElement.dataset.theme = t", th)
+                await pg.wait_for_timeout(300)
+                got = await pg.evaluate(js)
+                await pg.close()
+                assert len(got) == n and all(g[1] == ink[th] and g[2] for g in got), \
+                    "[gradient button ink] %s %s: expected %s on a gradient, got %s" % (th, url.split("/")[-1], ink[th], got)
+        print("[gradient button ink] landing hero CTA + header Open the app, app Connect wallet + swap button + Trade: text rgb(255,255,255) light / rgb(5,18,26) dark on a gradient, unchanged by the --tx3 change")
     finally:
         await b.close()
 

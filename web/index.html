@@ -432,7 +432,7 @@ if(/^\/t\/[^/]+\/?$/.test(location.pathname)||/^\/exit\/[^/]+\/?$/.test(location
 :root[data-theme="light"]{
   --bg:#f4f5f7; --card:#fff; --card2:#f4f5f8; --raise:#eceef2;
   --line:#e8eaee; --line2:#d6dae1;
-  --tx:#14161a; --tx2:#5b6270; --tx3:#8b93a1;
+  --tx:#14161a; --tx2:#5b6270; --tx3:#667080;
   /* ⚠️ ۱۴۰۵/۰۶/۰۷ (۲۰۲۶-۰۸-۲۹): مالک محصول عمداً همین گرادیانِ زندهٔ برند
      (همان شش‌ایستِ نشان) را به‌جای نسخه‌ی پرکنتراستِ قبلی انتخاب کرد — با
      چشمِ باز به قیمتش: سفید روی سرِ فیروزه‌ای‌اش کنتراست ۱.۴۲:۱ می‌دهد، زیرِ
@@ -463,7 +463,7 @@ if(/^\/t\/[^/]+\/?$/.test(location.pathname)||/^\/exit\/[^/]+\/?$/.test(location
      قاعده‌ی «سطوح فریاد نمی‌زنند» سر جایش است؛ فقط دیگر با لوگو غریبه نیستند. */
   --bg:#0a0810; --card:#131020; --card2:#191527; --raise:#241e38;
   --line:#221d33; --line2:#302842;
-  --tx:#f0eef7; --tx2:#a49fb8; --tx3:#736d8a;
+  --tx:#f0eef7; --tx2:#a49fb8; --tx3:#8a84a3;
   /* ۵ اکتبر — به خواستِ مالک، سطوحِ تیره‌ی همه‌ی صفحه‌ها همان بنفشِ تیره‌ی
      landing.html و صفحه‌ی Exit Report شد (پیش‌تر #0b0d13 با ته‌رنگِ آبی). */
   color-scheme:dark; scrollbar-color:var(--line2) transparent;
@@ -3055,7 +3055,7 @@ try{(function(){
 
       <details class="faqItem" open>
         <summary><span class="faqQ"></span>What is ZAEXA?</summary>
-        <div class="faqA"><p>A DEX aggregator on Base and Solana. Solana swaps use Jupiter routing and a Solana wallet; Base uses SwapExecutor. When you enter an amount on Base, it asks every pool it knows about on Base for a price, then builds the route that returns you the most — splitting your order across several pools when that pays better. It all happens in one transaction from your wallet.</p></div>
+        <div class="faqA"><p>A DEX aggregator on Base, Solana and Robinhood Chain. Solana swaps use Jupiter routing and a Solana wallet; Base and Robinhood Chain use SwapExecutor. When you enter an amount on Base, it asks every pool it knows about on Base for a price, then builds the route that returns you the most — splitting your order across several pools when that pays better. It all happens in one transaction from your wallet.</p></div>
       </details>
 
       <details class="faqItem">
@@ -16798,7 +16798,7 @@ $("copyAddrBtn").onclick=(e)=>{
    هیچ نامِ رویدادِ /ev تازه‌ای نیست و هیچ درخواستِ شبکه‌ای. روی Solana همان هدف‌ها با معادلِ سولانا. */
 const TOUR_KEY="zaexa.tour.v1";
 const TOUR_STEPS=[
-  ["Swap on Base and Solana","Pick what you pay and what you receive. We check every pool and split your order when that pays you more."],
+  ["Swap on Base, Solana and Robinhood Chain","Pick what you pay and what you receive. We check every pool and split your order when that pays you more."],
   ["Every token gets an exit check","Before you buy, we simulate selling it back. “No sell quote” means no venue we cover would buy it back — treat that as a warning, not a bug."],
   ["Your wallet, your keys","Zaexa never holds your funds. Every swap is one transaction you sign in your own wallet."],
   ["Your portfolio","After you connect, Portfolio is the first item in your wallet menu — balances and recent swaps in one place."],
