@@ -2075,8 +2075,6 @@ html[data-rh] .rhNa{display:block}
 .rhNaTx{margin:0;padding:14px 20px 20px;color:var(--tx2);font-size:14px;line-height:1.6}
 html[data-rh] #view-exit>*:not(.rhNa),html[data-rh] #view-folio>*:not(.rhNa):not(.folioSide),
 html[data-rh] #view-swap>#rhHero{display:none!important}
-/* ۲۵ نوامبر — سهامِ Robinhood: فیدِ مرجع (Chainlink) وصل نیست؛ سرستون و سلول‌های «Reference» پنهان‌اند. */
-html[data-rh] #view-stocks .colRef{display:none}
 /* نوارِ Market watch هر زنجیره مالِ خودش است: روی Robinhood فقط نوارِ Robinhood (ETH/NVDA/TSLA) دیده می‌شود، روی Base/Solana هرگز */
 html[data-rh] .marketWatch:not([data-chain="robinhood"]){display:none!important}
 html:not([data-rh]) .marketWatch[data-chain="robinhood"]{display:none!important}
@@ -2135,9 +2133,13 @@ html[data-rh] .mktSwitch a[data-mkt="pairs"]{pointer-events:none;opacity:.55}
 #view-stocks td small{display:block;font-size:12px;color:var(--tx3)}
 #view-stocks td small.up{color:var(--pos)}
 #view-stocks td small.dn{color:var(--neg)}
+#view-stocks td .sub{display:flex;justify-content:flex-end;align-items:baseline;gap:8px}
+#view-stocks td small.refGap{order:-1;color:var(--tx3);font-weight:500}
+#view-stocks td small.refGap:empty{display:none}
+#view-stocks td.colVol[data-thin]::before{content:"thin";display:inline-block;font-size:10.5px;font-weight:500;color:var(--tx3);border:1px solid var(--line);border-radius:6px;padding:0 5px;margin-right:6px;vertical-align:1px;line-height:1.5}
 #view-stocks .trade{display:inline-block;gap:0;margin:0;padding:7px 16px;border:0;border-radius:999px;font-size:13px;font-weight:650;line-height:1.3;color:var(--on-acc);background:var(--grad);cursor:pointer}
 #view-stocks .note{margin:0;padding:0 6px;border-radius:0;font-size:12px;color:var(--tx3);line-height:1.55}
-@media(max-width:720px){#view-stocks .colRef,#view-stocks .colVol{display:none}#view-stocks td,#view-stocks th{padding:10px 6px}#view-stocks th:first-child,#view-stocks td:first-child{padding-left:20px}#view-stocks th:last-child,#view-stocks td:last-child{padding-right:20px}#view-stocks .trade{padding:7px 12px}}
+@media(max-width:720px){#view-stocks .colVol,#view-stocks .refGap{display:none}#view-stocks td,#view-stocks th{padding:10px 6px}#view-stocks th:first-child,#view-stocks td:first-child{padding-left:20px}#view-stocks th:last-child,#view-stocks td:last-child{padding-right:20px}#view-stocks .trade{padding:7px 12px}}
 .view #srcChip #srcNetworkIcon{display:flex}
 .view #srcPop svg{object-fit:contain}
 
@@ -2844,9 +2846,9 @@ try{(function(){
       <span class="mkt" id="stkMkt"><i></i><span id="stkMktTxt"></span></span>
     </header>
     <p class="lede" id="stkMsg" role="status" hidden></p>
-    <p class="lede" id="stkLede">Tokenized stocks issued by Coinbase Onchain SPV Ltd (ADGM) as certificates representing a beneficial interest in the underlying share. The listed companies do not issue these tokens. Trade them on-chain any time against USDC; where shown, the reference price comes from Chainlink and moves only while the US market is open. Gold row: Paxos Gold (PAXG), issued by Paxos Trust Company and backed by allocated gold bars.</p>
+    <p class="lede" id="stkLede">Tokenized stocks issued by Coinbase Onchain SPV Ltd (ADGM) as certificates representing a beneficial interest in the underlying share. The listed companies do not issue these tokens. Trade them on-chain any time against USDC; where shown, “ref” is the price gap to the Chainlink reference, which moves only while the US market is open. Gold row: Paxos Gold (PAXG), issued by Paxos Trust Company and backed by allocated gold bars.</p>
     <table id="stkTable">
-      <thead><tr><th class="stkStarTh"></th><th>Stock</th><th>Price</th><th class="colRef">Reference</th><th class="colVol">Volume 24h</th><th></th></tr></thead>
+      <thead><tr><th class="stkStarTh"></th><th>Stock</th><th>Price</th><th class="colVol">Volume 24h</th><th></th></tr></thead>
       <tbody></tbody>
     </table>
   </section>
@@ -16098,13 +16100,17 @@ function stkPaint(){
       ch.className=c<0?"dn":"up";
       ch.textContent=(c<0?"▼ ":"▲ ")+Math.abs(c).toFixed(2)+"%";
     }else{ch.className="";ch.textContent=hasPx&&d.loaded&&!d.gtOk?"—":"";}
-    tr.querySelector(".colRef .v").textContent=hasRef?stkUsd(ref):"—";
-    const gap=tr.querySelector(".colRef small");
+    const gap=tr.querySelector(".cPx .refGap");
     if(hasPx&&hasRef){ // feed:null → ref نیست → فاصله خالی می‌ماند
       const g=(px/ref-1)*100;
-      gap.textContent=(g<0?"−":"+")+Math.abs(g).toFixed(2)+"% pool gap";
-    }else gap.textContent="";
-    tr.querySelector(".colVol").textContent=d.gtOk&&isFinite(d.vol[sym])?stkVol(d.vol[sym]):"—";
+      gap.textContent="ref "+(g<0?"−":"+")+Math.abs(g).toFixed(2)+"%";
+      gap.title="Chainlink reference "+stkUsd(ref);
+    }else{gap.textContent="";gap.removeAttribute("title");}
+    const tv=tr.querySelector(".colVol");
+    tv.textContent=d.gtOk&&isFinite(d.vol[sym])?stkVol(d.vol[sym]):"—";
+    if(d.gtOk&&isFinite(d.vol[sym])&&d.vol[sym]<1000){
+      tv.dataset.thin="1";tv.title="Under $1,000 traded in the last 24h — small trades can move the price";
+    }else{delete tv.dataset.thin;tv.removeAttribute("title");}
   });
 }
 // دسته‌ی multicall؛ اگر کلِ دسته revert کند نصف می‌کنیم (همان درسِ quoteBatch)، و نیمه‌ی شکست‌خورده null می‌دهد نه استثنا.
@@ -16336,9 +16342,9 @@ function stkPaintLogos(){
     tokenLogo(t).then(url=>{if(activeChain==="base")stkAddLogo(av,url,gen);});
   });
 }
-const STK_LEDE_BASE="Tokenized stocks issued by Coinbase Onchain SPV Ltd (ADGM) as certificates representing a beneficial interest in the underlying share. The listed companies do not issue these tokens. Trade them on-chain any time against USDC; where shown, the reference price comes from Chainlink and moves only while the US market is open. Gold row: Paxos Gold (PAXG), issued by Paxos Trust Company and backed by allocated gold bars.";
+const STK_LEDE_BASE="Tokenized stocks issued by Coinbase Onchain SPV Ltd (ADGM) as certificates representing a beneficial interest in the underlying share. The listed companies do not issue these tokens. Trade them on-chain any time against USDC; where shown, “ref” is the price gap to the Chainlink reference, which moves only while the US market is open. Gold row: Paxos Gold (PAXG), issued by Paxos Trust Company and backed by allocated gold bars.";
 const STK_NOTE_BASE="Prices are live quotes from the deepest Aerodrome pool for $100. Issuer terms: not offered to US persons. Not investment advice.";
-const STK_LEDE_SOL="Tokenized shares and ETFs issued by Backed (xStocks), each backed 1:1 by the real asset. Trade them on-chain any time against USDC; where shown, the reference price comes from Chainlink and moves only while the US market is open. Gold row: XAUt0, the omnichain form of Tether Gold (XAUt), backed by physical gold.";
+const STK_LEDE_SOL="Tokenized shares and ETFs issued by Backed (xStocks), each backed 1:1 by the real asset. Trade them on-chain any time against USDC; where shown, “ref” is the price gap to the Chainlink reference, which moves only while the US market is open. Gold row: XAUt0, the omnichain form of Tether Gold (XAUt), backed by physical gold.";
 const STK_NOTE_SOL="Prices are the latest on-chain trade prices from GeckoTerminal; your swap quote comes from Jupiter. Issuer terms: not offered to US persons. Not investment advice.";
 const STK_LEDE_RH="Robinhood Stock Tokens: tokenised debt securities issued by Robinhood Assets (Jersey) Limited, one ERC-20 per stock or ETF. They are not offered to U.S. persons and are restricted in Canada, the United Kingdom and Switzerland. Trade them on-chain any time against USDG.";
 const STK_NOTE_RH="Prices are the latest on-chain trade prices from GeckoTerminal; your swap quote comes from the pools on Robinhood Chain. Not investment advice.";
@@ -16358,11 +16364,10 @@ function stkChainPaint(){
     nm.append(mk("b",null,s.sym),mk("small",null,s.name));
     // سولانا/Base: پسوندِ x/c حذف؛ نمادهای Robinhood پسوند ندارند
     tk.append(mk("span","av",rh||s.kind==="gold"?s.sym.slice(0,4):s.sym.slice(0,-1).slice(0,4)),nm);td1.append(tk);
-    const td2=mk("td","cPx");td2.append(mk("span","v","—"),mk("small"));
-    const td3=mk("td","colRef");td3.append(mk("span","v","—"),mk("small","gap"));
+    const td2=mk("td","cPx");const sub=mk("div","sub");sub.append(mk("small"),mk("small","refGap"));td2.append(mk("span","v","—"),sub);
     const td4=mk("td","colVol","—");
     const td5=mk("td"),bt=mk("button","trade","Trade");bt.type="button";bt.dataset.sym=s.sym;td5.append(bt);
-    tr.append(td0,td1,td2,td3,td4,td5);tb.append(tr);
+    tr.append(td0,td1,td2,td4,td5);tb.append(tr);
   }
   stkStarSync();
 }

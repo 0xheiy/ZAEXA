@@ -6252,7 +6252,7 @@ def stk_expect(sym):
     volt = "$%.1fM" % (v / 1e6) if v >= 1e6 else ("$%dK" % round(v / 1e3) if v >= 1e3 else "$%d" % round(v))
     c = float(chg)
     return {"price": "${:,.2f}".format(price), "ref": "${:,.2f}".format(ref) if ref else "—",
-            "gap": "%s%.2f%% pool gap" % ("−" if gap < 0 else "+", abs(gap)) if ref else "", "vol": volt,
+            "gap": "ref %s%.2f%%" % ("−" if gap < 0 else "+", abs(gap)) if ref else "", "vol": volt,
             "chg": "%s %.2f%%" % ("▼" if c < 0 else "▲", abs(c)), "dn": c < 0}
 
 
@@ -6261,9 +6261,9 @@ STK_ROWS_JS = """() => [...document.querySelectorAll('#view-stocks tr[data-sym]'
     av: tr.querySelector('.av').textContent,
     px: tr.querySelector('.cPx .v').textContent, chg: tr.querySelector('.cPx small').textContent,
     chgCls: tr.querySelector('.cPx small').className,
-    ref: tr.querySelector('.colRef .v').textContent, gap: tr.querySelector('.colRef small').textContent,
+    ref: (t => t ? t.replace('Chainlink reference ', '') : '—')(tr.querySelector('.cPx .refGap').title), gap: tr.querySelector('.cPx .refGap').textContent,
     vol: tr.querySelector('.colVol').textContent,
-    refDisp: getComputedStyle(tr.querySelector('.colRef')).display, volDisp: getComputedStyle(tr.querySelector('.colVol')).display,
+    refDisp: getComputedStyle(tr.querySelector('.cPx .refGap')).display, noColRef: document.querySelector('#stkTable th.colRef') === null && tr.querySelector('.colRef') === null, volDisp: getComputedStyle(tr.querySelector('.colVol')).display,
     trade: tr.querySelector('.trade').textContent }))"""
 
 
@@ -6370,12 +6370,12 @@ STK_SOL_FIX = {
 }
 STK_SOL_BADFEED = ["MSTRx"]
 STK_SOL_LEDE = ("Tokenized shares and ETFs issued by Backed (xStocks), each backed 1:1 by the real asset. Trade them on-chain any time "
-                "against USDC; where shown, the reference price comes from Chainlink and moves only while the US market is open. "
+                "against USDC; where shown, “ref” is the price gap to the Chainlink reference, which moves only while the US market is open. "
                 "Gold row: XAUt0, the omnichain form of Tether Gold (XAUt), backed by physical gold.")
 STK_SOL_NOTE = ("Prices are the latest on-chain trade prices from GeckoTerminal; your swap quote comes from Jupiter. "
                 "Issuer terms: not offered to US persons. Not investment advice.")
 STK_BASE_LEDE = ("Tokenized stocks issued by Coinbase Onchain SPV Ltd (ADGM) as certificates representing a beneficial interest in the underlying share. The listed companies do not issue these tokens. Trade them on-chain any time "
-                 "against USDC; where shown, the reference price comes from Chainlink and moves only while the US market is open. "
+                 "against USDC; where shown, “ref” is the price gap to the Chainlink reference, which moves only while the US market is open. "
                  "Gold row: Paxos Gold (PAXG), issued by Paxos Trust Company and backed by allocated gold bars.")
 STK_BASE_NOTE = ("Prices are live quotes from the deepest Aerodrome pool for $100. Issuer terms: not offered to US persons. "
                  "Not investment advice.")
@@ -6496,7 +6496,7 @@ def stk_sol_expect(base, ref_ok=True, tokens_ok=True, bad=None):
     ref = FEED_ANS[fd.lower()] / 1e8 if (fd and ref_ok and base not in (STK_SOL_BADFEED if bad is None else bad)) else None
     c = float(chg_s)
     out = {"price": "${:,.2f}".format(price) if has_px else "—",
-           "ref": "${:,.2f}".format(ref) if ref else "—",
+           "ref": "${:,.2f}".format(ref) if ref and has_px else "—",  # مرجع فقط در title ِ refGap است و بدونِ قیمت خالی می‌ماند
            "gap": "", "vol": _stk_fmt_vol(float(vol_s)) if tokens_ok else "—",
            "chg": "", "chgCls": ""}
     if has_px:
@@ -6504,7 +6504,7 @@ def stk_sol_expect(base, ref_ok=True, tokens_ok=True, bad=None):
         out["chgCls"] = "dn" if c < 0 else "up"
     if has_px and ref:
         g = (price / ref - 1) * 100
-        out["gap"] = "%s%.2f%% pool gap" % ("−" if g < 0 else "+", abs(g))
+        out["gap"] = "ref %s%.2f%%" % ("−" if g < 0 else "+", abs(g))
     return out
 
 
@@ -6513,7 +6513,7 @@ async def stk_sol_wait(pg):
     await pg.wait_for_function(
         "() => { const t = document.querySelector('#view-stocks tr[data-sym=\"TSLAx\"]');"
         " return t.querySelector('.cPx .v').textContent !== '—' && t.querySelector('.cPx small').textContent !== ''"
-        " && t.querySelector('.colRef small').textContent !== '' && t.querySelector('.colVol').textContent !== '—'; }", timeout=20000)
+        " && t.querySelector('.cPx .refGap').textContent !== '' && t.querySelector('.colVol').textContent !== '—'; }", timeout=20000)
     await pg.wait_for_timeout(200)
 
 
@@ -6672,8 +6672,8 @@ async def check_stocks_sol(p, errors):
     rows = await pg.evaluate(STK_ROWS_JS)
     for (xs, _n, _m, fd), r in zip(STK_SOL_EXPECT, rows):
         e = stk_sol_expect(xs, tokens_ok=False, bad=[])
-        assert r["px"] == "—" and r["vol"] == "—" and r["chg"] == "" and r["gap"] == "" and r["ref"] == e["ref"] and (r["ref"] != "—" or fd is None), \
-            "[stocks sol fail] tokens/multi 500: %s must show a dash price with its reference kept: %s" % (xs, r)
+        assert r["px"] == "—" and r["vol"] == "—" and r["chg"] == "" and r["gap"] == "" and r["ref"] == "—", \
+            "[stocks sol fail] tokens/multi 500: %s must show a dash price and an empty ref gap (no price, nothing to compare): %s" % (xs, r)
     txt = await pg.inner_text("#view-stocks")
     assert "NaN" not in txt and "$0.00" not in txt and "undefined" not in txt, "[stocks sol fail] junk text: %s" % txt[:300]
     await pg.context.close()
@@ -6806,8 +6806,8 @@ async def check_stocks_sol(p, errors):
 
     # ---- [stocks no feed] ۱۱ اکتبر — بدون فید: مرجع «—»، فاصله خالی؛ قیمت و تغییر و حجم سر جایشان ----
     FEEDLESS_JS = """() => Object.fromEntries([...document.querySelectorAll('#stkTable tbody tr')].map(r => [r.dataset.sym, {
-        ref: r.querySelector('.colRef .v').textContent, gap: r.querySelector('.colRef small').textContent, gapCls: r.querySelector('.colRef small').className,
-        refCls: r.querySelector('.colRef .v').className, px: r.querySelector('.cPx .v').textContent, chg: r.querySelector('.cPx small').textContent,
+        ref: (t => t ? t.replace('Chainlink reference ', '') : '—')(r.querySelector('.cPx .refGap').title), gap: r.querySelector('.cPx .refGap').textContent, gapCls: r.querySelector('.cPx .refGap').className,
+        px: r.querySelector('.cPx .v').textContent, chg: r.querySelector('.cPx small').textContent,
         vol: r.querySelector('.colVol').textContent}]))"""
     pg = await open_sol(sol=False)
     await stk_wait_loaded(pg)
@@ -6817,7 +6817,7 @@ async def check_stocks_sol(p, errors):
         r = fr[sym_]
         assert r["px"] == e["price"] and r["chg"] == e["chg"] and r["vol"] == e["vol"], "[stocks no feed] Base %s price/change/volume: %s" % (sym_, r)
         if fd is None:
-            assert r["ref"] == "—" and r["gap"] == "" and r["gapCls"] == "gap" and r["refCls"] == "v", "[stocks no feed] Base %s: dash reference, empty gap, no error class: %s" % (sym_, r)
+            assert r["ref"] == "—" and r["gap"] == "" and r["gapCls"] == "refGap", "[stocks no feed] Base %s: dash reference, empty gap, no error class: %s" % (sym_, r)
         else:
             assert r["ref"] == e["ref"] and r["gap"] == e["gap"], "[stocks no feed] Base %s keeps its reference: %s" % (sym_, r)
     kinds = await pg.evaluate("() => window.__STK__.kinds")
@@ -6834,7 +6834,7 @@ async def check_stocks_sol(p, errors):
     for sym_ in nofeed:
         e = stk_sol_expect(sym_)
         r = fr[sym_]
-        assert r["ref"] == "—" and r["gap"] == "" and r["gapCls"] == "gap" and r["refCls"] == "v", "[stocks no feed] Solana %s: dash reference, empty gap, no error class: %s" % (sym_, r)
+        assert r["ref"] == "—" and r["gap"] == "" and r["gapCls"] == "refGap", "[stocks no feed] Solana %s: dash reference, empty gap, no error class: %s" % (sym_, r)
         assert r["px"] == e["price"] and r["chg"] == e["chg"] and r["vol"] == e["vol"] and r["px"] != "—", "[stocks no feed] Solana %s keeps price/change/volume: %s" % (sym_, r)
     rq = await pg.evaluate("() => window.__STKSOL__")
     assert rq["rpc"] == 9 and sorted(r["body"]["params"][0]["to"].lower() for r in rq["rpcReqs"]) == sorted(f_.lower() for _, _, _, f_ in STK_SOL_EXPECT if f_), \
@@ -6951,10 +6951,10 @@ async def check_stocks(p, errors):
             assert r["trade"] == "Trade", "%s: the last cell must be a Trade button" % ctxn
         t = next(r_ for r_ in rows if r_["sym"] == "TSLAc")
         assert (t["px"], t["ref"], t["gap"], t["vol"], t["chg"], t["chgCls"]) == (
-            "$377.04", "$375.73", "+0.35% pool gap", "$3.5M", "▼ 1.42%", "dn"), "%s: TSLAc row %s" % (ctxn, t)
+            "$377.04", "$375.73", "ref +0.35%", "$3.5M", "▼ 1.42%", "dn"), "%s: TSLAc row %s" % (ctxn, t)
         for r in rows:
-            assert r["refDisp"] == ("none" if vw <= 720 else "table-cell") and r["volDisp"] == ("none" if vw <= 720 else "table-cell"), \
-                "%s: Reference/Volume columns must be hidden on phones only: %s" % (ctxn, r)
+            assert r["noColRef"] and r["refDisp"] == ("none" if vw <= 720 or not r["gap"] else "block") and r["volDisp"] == ("none" if vw <= 720 else "table-cell"), \
+                "%s: no Reference column; the inline ref gap and the Volume column are hidden on phones only: %s" % (ctxn, r)
         txt = await pg.inner_text("#view-stocks")
         assert "NaN" not in txt and "undefined" not in txt and "$0.00" not in txt, "%s: junk in the table: %s" % (ctxn, txt[:300])
         # رنگ‌ها از توکن‌های خودِ اپ در هر دو تم
@@ -6972,7 +6972,38 @@ async def check_stocks(p, errors):
         note = await pg.inner_text("#view-stocks .note")
         assert note == "Prices are live quotes from the deepest Aerodrome pool for $100. Issuer terms: not offered to US persons. Not investment advice.", "%s: note text %r" % (ctxn, note)
         await pg.context.close()
-    print("[stocks view] /app#stocks on first load (1280x800 and 390x844, light and dark): boot view shown from the first paint; 39 rows in the fixed order; TSLAc $377.04 / ref $375.73 / +0.35% pool gap / $3.5M / ▼ 1.42% (dn); every row matches an independent calculation; Reference and Volume columns hidden at 390; colours follow --pos/--neg/--on-acc")
+    print("[stocks view] /app#stocks on first load (1280x800 and 390x844, light and dark): boot view shown from the first paint; 39 rows in the fixed order; TSLAc $377.04 / ref $375.73 / ref +0.35% inline / $3.5M / ▼ 1.42% (dn); every row matches an independent calculation; no Reference column, ref gap inline, Volume columns hidden at 390; colours follow --pos/--neg/--on-acc")
+
+    # ---- [stocks ref inline] ۱۵ دسامبر — ستونِ Reference حذف شد؛ فاصلهٔ مرجع در خطِ دومِ سلولِ قیمت، و نشانِ «thin» روی حجمِ کم ----
+    pg = await stk_open(b, 1280, 800, "light", errs)
+    await stk_wait_loaded(pg)
+    ri = await pg.evaluate("""() => {
+        const th = document.querySelector('#stkTable th.colRef'), ths = document.querySelectorAll('#stkTable thead th').length;
+        const rows = [...document.querySelectorAll('#stkTable tbody tr[data-sym]')];
+        const hs = rows.map(r => r.getBoundingClientRect().height);
+        const gaps = rows.map(r => r.querySelector('.cPx .refGap').textContent);
+        stkData.vol[rows[0].dataset.sym] = 16; stkPaint();
+        const v = rows[0].querySelector('.colVol');
+        return {th: th === null, ths, hmin: Math.min(...hs), hmax: Math.max(...hs), gaps, withGap: gaps.filter(g => g).length, without: gaps.filter(g => !g).length,
+            thin: v.dataset.thin, vtxt: v.textContent, vtitle: v.title, others: rows.slice(1).filter(r => r.querySelector('.colVol').dataset.thin !== undefined).length,
+            disp: getComputedStyle(rows[0].querySelector('.cPx .refGap')).display,
+            geo: (() => { const r = rows.find(x => x.querySelector('.cPx .refGap').textContent); const g = r.querySelector('.cPx .refGap').getBoundingClientRect(),
+                c = r.querySelector('.cPx small').getBoundingClientRect(), v = r.querySelector('.cPx .v').getBoundingClientRect();
+                return {gRight: g.right, cLeft: c.left, cRight: c.right, vRight: v.right}; })()}; }""")
+    assert ri["th"] and ri["ths"] == 5, "[stocks ref inline] no th.colRef and 5 header cells: %s" % ri
+    assert ri["withGap"] >= 1 and ri["without"] >= 1 and ri["hmax"] - ri["hmin"] <= 0.5, "[stocks ref inline] every row has the same height with or without a ref gap: %s" % ri
+    assert all(re.match(r"^ref [+−]\d+\.\d{2}%$", g_) for g_ in ri["gaps"] if g_), "[stocks ref inline] gap text format: %s" % ri["gaps"]
+    assert ri["thin"] == "1" and ri["vtxt"] == "$16" and "thin" not in ri["vtxt"] and ri["vtitle"].startswith("Under $1,000"), "[stocks ref inline] a volume under $1,000 gets data-thin and keeps the plain number: %s" % ri
+    gm = ri["geo"]
+    assert gm["gRight"] <= gm["cLeft"] and abs(gm["cRight"] - gm["vRight"]) <= 1, "[stocks ref inline] the ref gap sits left of the change, and the change stays under the price's right edge: %s" % gm
+    assert ri["others"] == 0, "[stocks ref inline] only rows under $1,000 are thin: %s" % ri
+    await pg.context.close()
+    pg = await stk_open(b, 390, 844, "light", errs)
+    await stk_wait_loaded(pg)
+    d390 = await pg.evaluate("() => [...document.querySelectorAll('#stkTable .refGap')].map(e => getComputedStyle(e).display)")
+    assert d390 and all(x == "none" for x in d390), "[stocks ref inline] .refGap is hidden at 390px: %s" % set(d390)
+    await pg.context.close()
+    print("[stocks ref inline] no th.colRef and 5 header cells; all 39 rows share one height with and without the 'ref +x.xx%' gap on the price cell's second line; a stub volume of $16 sets data-thin + title while .colVol stays '$16'; .refGap is display:none at 390px")
 
     # ---- [stocks pill] وضعیتِ بازار با ساعتِ جعلی: نیویورک در ۷ اکتبر UTC-4 است ----
     import datetime as _dt
@@ -7028,7 +7059,7 @@ async def check_stocks(p, errors):
             e = stk_expect(s)
             assert r["px"] == e["price"] and r["ref"] == e["ref"] and r["gap"] == e["gap"], "[stocks fail] %s must still price from the chain: %s" % (s, r)
             assert r["chg"] in ("", "—"), "[stocks fail] %s change without GT: %s" % (s, r)
-    assert nv["ref"] == stk_expect("NVDAc")["ref"], "[stocks fail] a failed quote must not hide the Chainlink reference: %s" % nv
+    assert nv["ref"] == "—", "[stocks fail] a failed quote has no price, so the ref gap (and its Chainlink title) stays empty: %s" % nv
     pill = await pg.inner_text("#stkMktTxt")
     assert pill.startswith("US market ") and "reference updated" in pill, "[stocks fail] the pill must stay normal when prices mostly work: %r" % pill
     await pg.context.close()
@@ -26589,7 +26620,7 @@ async def check_rh_stocks(p, errors):
         await pg.wait_for_timeout(1500)
         await pg.evaluate("() => window.scrollTo(0, 0)")
         await pg.wait_for_function("() => document.querySelectorAll('#view-stocks .av img.on').length === 66 && [...document.querySelectorAll('#view-stocks .colVol')].every(e => e.textContent !== '—')", timeout=30000)
-        await pg.wait_for_function("() => [...document.querySelectorAll('#view-stocks .cPx small')].every(e => e.textContent !== '')", timeout=30000)
+        await pg.wait_for_function("() => [...document.querySelectorAll('#view-stocks .cPx .sub > small:first-child')].every(e => e.textContent !== '')", timeout=30000)
         rows = await pg.evaluate(RH_STK_VIEW_JS)
         # ---- [rh stocks view] ----
         assert [r["sym"] for r in rows] == [s for s, _n, _a in RH_STK_EXPECT], "[rh stocks view] 42 rows in the file's order: %s" % [r["sym"] for r in rows]
@@ -26600,18 +26631,18 @@ async def check_rh_stocks(p, errors):
             c = rh_stk_chg(i)
             assert r["chg"] == ("▼ " if c < 0 else "▲ ") + "%.2f%%" % abs(c) and r["chgCls"] == ("dn" if c < 0 else "up"), "[rh stocks view] %s 24h change from the top pool: %s" % (s, r)
             assert r["vol"] == rh_stk_vol_txt(rh_stk_vol(i)), "[rh stocks view] %s volume from the string h24: %s want %s" % (s, r["vol"], rh_stk_vol_txt(rh_stk_vol(i)))
-            assert r["refDisp"] == "none" and r["volDisp"] != "none", "[rh stocks view] the Reference cell is hidden, volume stays: %s" % r
+            assert r["noColRef"] and r["gap"] == "" and r["volDisp"] != "none", "[rh stocks view] no Reference column, the inline ref gap is empty, volume stays: %s" % r
             assert r["av"] == s[:4], "[rh stocks view] avatar letters are the symbol (no trailing letter cut): %s" % r
             assert r["star"] is False, "[rh stocks view] the watch star is enabled on Robinhood (watchlist knows robinhood rows; was disabled before 26 Nov): %s" % r
         av = {r["sym"]: r["av"] for r in rows}
         assert av["NVDA"] == "NVDA" and av["TSLA"] == "TSLA" and av["SPY"] == "SPY" and av["GOOGL"] == "GOOG", "[rh stocks view] avatar letters: %s" % av
-        st = await pg.evaluate("""() => ({th: getComputedStyle(document.querySelector('#stkTable th.colRef')).display, thVol: getComputedStyle(document.querySelector('#stkTable th.colVol')).display,
+        st = await pg.evaluate("""() => ({th: document.querySelector('#stkTable th.colRef') === null, gaps: [...document.querySelectorAll('#view-stocks .refGap')].every(e => e.textContent === ''), thVol: getComputedStyle(document.querySelector('#stkTable th.colVol')).display,
             lede: document.getElementById('stkLede').textContent, note: document.getElementById('stkNote').textContent,
             notice: document.querySelectorAll('#view-stocks [data-rhna], #view-stocks .rhNa').length, card: getComputedStyle(document.querySelector('#view-stocks > .card')).display,
             slot: !!document.querySelector('#stocksNetworkSlot #srcMenu'), chip: document.getElementById('srcTx').textContent,
             imgs: [...document.querySelectorAll('#view-stocks .av img')].map(i => i.src), pill: document.getElementById('stkMktTxt').textContent,
             txt: document.getElementById('view-stocks').innerText, ethers: typeof E !== 'undefined' && !!E})""")
-        assert st["th"] == "none" and st["thVol"] != "none", "[rh stocks view] the Reference column header is hidden: %s" % st
+        assert st["th"] and st["gaps"] and st["thVol"] != "none", "[rh stocks view] no Reference column header and every .refGap is empty: %s" % st
         assert st["lede"] == RH_STK_LEDE and st["note"] == RH_STK_NOTE, "[rh stocks view] exact lede/note: %r / %r" % (st["lede"], st["note"])
         assert st["notice"] == 0 and st["card"] != "none" and st["slot"] and st["chip"] == "Robinhood Chain", "[rh stocks view] the normal stocks card with the picker in #stocksNetworkSlot, no notice: %s" % st
         assert all(src == rh_stk_logo(RH_STK_EXPECT[i][0]) for i, src in enumerate(st["imgs"])) and len(st["imgs"]) == 66, "[rh stocks view] logos are the image_url of tokens/multi: %s" % st["imgs"][:3]
@@ -26696,10 +26727,10 @@ async def check_rh_stocks(p, errors):
         pg = await env.open(hash_="#stocks", board=False)
         await pg.wait_for_function("() => typeof activeChain !== 'undefined' && activeChain === 'base' && document.querySelectorAll('#view-stocks tr[data-sym]').length === 39", timeout=25000)
         iso = await pg.evaluate("""() => ({rh: STK_RH.length, base: STK.length, sol: STK_SOL.length, list: stkList() === STK, tokensRh: BASE_TOKENS.some(t => STK_RH.some(s => s.address.toLowerCase() === t.address.toLowerCase())),
-            ref: getComputedStyle(document.querySelector('#stkTable th.colRef')).display,
+            ref: document.querySelector('#stkTable th.colRef') === null,
             av: document.querySelector('#view-stocks tr[data-sym="GOOGLc"] .av').textContent, lede: document.getElementById('stkLede').textContent.slice(0, 40)})""")
         assert iso["rh"] == 66 and iso["base"] == 39 and iso["sol"] == 25 and iso["list"] and not iso["tokensRh"], "[rh stocks isolation] Base keeps its own list and token list: %s" % iso
-        assert iso["ref"] != "none" and iso["av"] == "GOOG" and iso["lede"].startswith("Tokenized stocks issued by Coinbase"), "[rh stocks isolation] Base keeps the Reference column, the c-suffix trimming and its lede: %s" % iso
+        assert iso["ref"] and iso["av"] == "GOOG" and iso["lede"].startswith("Tokenized stocks issued by Coinbase"), "[rh stocks isolation] Base has no Reference column, keeps the c-suffix trimming and its lede: %s" % iso
         await pg.context.close()
         print("[rh stocks isolation] on Base the stocks view still has its 38 c-symbols plus the PAXG gold row, the Reference column, 'GOOG' avatar trimming and the Coinbase lede, and the Base token list holds none of the 66 Robinhood tokens (the existing Base and Solana stocks probes run untouched)")
     finally:
