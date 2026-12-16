@@ -16195,7 +16195,7 @@ function stripAllowedWording(t) {
         ok(res.headers.get("cache-control") === "public, max-age=3600", "[cg mcap] browser cache 3600, got " + res.headers.get("cache-control"));
         ok(res.headers.get("access-control-allow-origin") === "*", "[cg mcap] same CORS policy as /gt");
         ok(!raw.includes(CK) && !JSON.stringify([...res.headers.entries()]).includes(CK), "[cg mcap] key never in the response");
-        ok(puts.length === 1 && puts[0].cc === "public, max-age=43200", "[cg mcap] stored for 12 h, got " + JSON.stringify(puts));
+        ok(puts.length === 2 && puts[0].cc === "public, max-age=43200" && puts[1].u.endsWith("/last/usd-coin") && puts[1].cc === "public, max-age=604800", "[cg mcap] stored for 12 h plus 7-day last-good, got " + JSON.stringify(puts));
       });
       // ب) از کش: صفر تماس بالادست
       await withFetch(() => jb(row("usd-coin", 1, 1)), async () => {
@@ -16204,10 +16204,11 @@ function stripAllowedWording(t) {
         ok(res.status === 200 && b.mc === 70700000000 && log.length === 0, "[cg mcap] cache hit makes zero upstream calls, got " + log.length);
         ok(res.headers.get("cache-control") === "public, max-age=3600", "[cg mcap] cache hit still tells the browser 3600");
       });
-      // پ) شکست: 502، nulls، کش نمی‌شود، تماس بعدی دوباره می‌پرسد
-      shelf.clear(); puts.length = 0;
-      for (const [name, h] of [["500", () => jb({ error: "x" }, 500)], ["throw", () => { throw new TypeError("net"); }],
-                               ["empty", () => jb([])], ["null fields", () => jb(row("bad-coin", null, null))]]) {
+      // پ) شکست: 502، nulls، no-store؛ فقط نشانه‌ی ۵ دقیقه‌ای (نه کشِ ۱۲ ساعته، نه last-good)
+      const CGH = "https://cg-mcap.zaexa.internal/";
+      for (const [name, h] of [["500", () => jb({ error: "x" }, 500)], ["429", () => jb({ error: "x" }, 429)], ["throw", () => { throw new TypeError("net"); }],
+                               ["non-array", () => jb({ status: { error_code: 1 } })]]) {
+        shelf.clear(); puts.length = 0;
         await withFetch(h, async () => {
           _cgKeyDownUntil(0);
           const res = await CGM("bad-coin", envC);
@@ -16215,12 +16216,83 @@ function stripAllowedWording(t) {
           ok(res.status === 502 && b.id === "bad-coin" && b.mc === null && b.fdv === null, "[cg mcap] failure (" + name + ") -> 502 with nulls, got " + res.status + " " + JSON.stringify(b));
           ok(res.headers.get("cache-control") === "no-store", "[cg mcap] failure (" + name + ") is no-store");
         });
-        ok(puts.length === 0 && shelf.size === 0, "[cg mcap] failure (" + name + ") is never cached");
+        ok(puts.length === 1 && puts[0].u === CGH + "fail/bad-coin" && puts[0].cc === "public, max-age=300" && !shelf.has(CGH + "bad-coin") && !shelf.has(CGH + "last/bad-coin"),
+           "[cg mcap] failure (" + name + ") writes only the 5-minute fail marker, got " + JSON.stringify(puts));
       }
+      // پ-۲) دومین درخواست در ۵ دقیقه: صفر تماس، همان ۵۰۲؛ بعد از پاک شدنِ نشانه دوباره می‌پرسد
       await withFetch(() => jb(row("bad-coin", 5, 6)), async () => {
         _cgKeyDownUntil(0);
         const res = await CGM("bad-coin", envC);
-        ok(res.status === 200 && log.length >= 1, "[cg mcap] after a failure the next call asks upstream again, got " + res.status + "/" + log.length);
+        const b = await res.json();
+        ok(res.status === 502 && b.mc === null && b.fdv === null && res.headers.get("cache-control") === "no-store" && log.length === 0,
+           "[cg mcap] second request inside the fail window: same 502, zero upstream calls, got " + res.status + "/" + log.length);
+      });
+      shelf.delete(CGH + "fail/bad-coin");
+      await withFetch(() => jb(row("bad-coin", 5, 6)), async () => {
+        _cgKeyDownUntil(0);
+        const res = await CGM("bad-coin", envC);
+        ok(res.status === 200 && log.length >= 1, "[cg mcap] after the fail window the next call asks upstream again, got " + res.status + "/" + log.length);
+      });
+      // پ-۳) last-good: موفق → ذخیره (۷ روز)؛ بعد شکست → ۲۰۰ stale:true با at قدیمی، max-age=300
+      shelf.clear(); puts.length = 0;
+      let firstAt = null;
+      await withFetch(() => jb(row("usd-coin", 70700000000, 70800000000)), async () => {
+        _cgKeyDownUntil(0);
+        const res = await CGM("usd-coin", envC);
+        const b = await res.json();
+        firstAt = b.at;
+        ok(!("stale" in b), "[cg mcap] fresh success has no stale field");
+        const lp = puts.find((x) => x.u === CGH + "last/usd-coin");
+        ok(puts.length === 2 && lp && lp.cc === "public, max-age=604800" && puts.some((x) => x.u === CGH + "usd-coin" && x.cc === "public, max-age=43200"),
+           "[cg mcap] success stores the 12 h entry and a 7-day last-good, got " + JSON.stringify(puts));
+      });
+      shelf.delete(CGH + "usd-coin");   // کشِ ۱۲ ساعته منقضی شد؛ last-good (۷ روز) می‌ماند
+      puts.length = 0;
+      for (const [name, h] of [["500", () => jb({ error: "x" }, 500)], ["429", () => jb({}, 429)], ["throw", () => { throw new TypeError("net"); }]]) {
+        await withFetch(h, async () => {
+          _cgKeyDownUntil(0);
+          const res = await CGM("usd-coin", envC);
+          const raw = await res.text(), b = JSON.parse(raw);
+          ok(res.status === 200 && b.stale === true && b.mc === 70700000000 && b.fdv === 70800000000 && b.at === firstAt && b.id === "usd-coin",
+             "[cg mcap] CG failure (" + name + ") with last-good -> 200 stale:true with the old at, got " + res.status + " " + raw);
+          ok(res.headers.get("cache-control") === "public, max-age=300", "[cg mcap] stale answer: browser cache 300, got " + res.headers.get("cache-control"));
+          ok(!raw.includes(CK) && !JSON.stringify([...res.headers.entries()]).includes(CK), "[cg mcap] stale answer never carries the key");
+        });
+      }
+      ok(puts.length === 0 && shelf.has(CGH + "last/usd-coin"), "[cg mcap] serving stale writes nothing and keeps the last-good, got " + JSON.stringify(puts));
+      // پ-۴-الف) ردیف هست ولی mc و fdv هر دو null (کوینِ بی‌مارکت‌کپ): «پیدا نشد» است نه شکست — ۴۰۴، کشِ منفیِ ۱ ساعته، last-good را نه می‌نویسد نه برمی‌گرداند
+      shelf.clear(); puts.length = 0;
+      await withFetch(() => jb(row("null-coin", null, null)), async () => {
+        _cgKeyDownUntil(0);
+        const res = await CGM("null-coin", envC);
+        const b = await res.json();
+        ok(res.status === 404 && b.mc === null && b.fdv === null && res.headers.get("cache-control") === "no-store", "[cg mcap] row with null mc and fdv -> 404 nulls, got " + res.status + " " + JSON.stringify(b));
+      });
+      ok(puts.length === 1 && puts[0].u === CGH + "none/null-coin" && puts[0].cc === "public, max-age=3600" && !shelf.has(CGH + "last/null-coin") && !shelf.has(CGH + "fail/null-coin"),
+         "[cg mcap] row with null mc and fdv: 1-hour negative entry only, got " + JSON.stringify(puts));
+      // پ-۴) «پیدا نشد» (۲۰۰ بدون ردیف): nulls، کش منفی ۱ ساعته، صفر تماسِ بعدی، last-good را نمی‌نویسد
+      shelf.clear(); puts.length = 0;
+      await withFetch(() => jb([]), async () => {
+        _cgKeyDownUntil(0);
+        const res = await CGM("not-a-coin", envC);
+        const b = await res.json();
+        ok(res.status === 404 && b.id === "not-a-coin" && b.mc === null && b.fdv === null && res.headers.get("cache-control") === "no-store",
+           "[cg mcap] not found -> nulls (404, no-store), got " + res.status + " " + JSON.stringify(b));
+        ok(log.length === 1, "[cg mcap] not found costs one upstream call, got " + log.length);
+      });
+      ok(puts.length === 1 && puts[0].u === CGH + "none/not-a-coin" && puts[0].cc === "public, max-age=3600" && !shelf.has(CGH + "last/not-a-coin") && !shelf.has(CGH + "not-a-coin"),
+         "[cg mcap] not found: 1-hour negative entry only, never last-good, got " + JSON.stringify(puts));
+      await withFetch(() => jb(row("not-a-coin", 1, 1)), async () => {
+        const res = await CGM("not-a-coin", envC);
+        const b = await res.json();
+        ok(res.status === 404 && b.mc === null && log.length === 0, "[cg mcap] second not-found request inside the hour: zero upstream calls, got " + res.status + "/" + log.length);
+      });
+      // پ-۵) کوینِ دارای last-good که CG برایش «ردیف ندارد» → nulls، last-good دست‌نخورده
+      shelf.clear(); puts.length = 0;
+      shelf.set(CGH + "last/gone-coin", new Response(JSON.stringify({ id: "gone-coin", mc: 9, fdv: 9, at: "2026-01-01T00:00:00.000Z" }), { headers: { "cache-control": "public, max-age=604800" } }));
+      await withFetch(() => jb([]), async () => {
+        const res = await CGM("gone-coin", envC);
+        ok(res.status === 404 && puts.every((x) => x.u !== CGH + "last/gone-coin"), "[cg mcap] not-found never touches last-good");
       });
       // ت) کلید خراب (۴۲۹) → یک تماس بی‌کلید
       shelf.clear(); puts.length = 0; _cgKeyDownUntil(0);
@@ -16268,7 +16340,7 @@ function stripAllowedWording(t) {
     } finally {
       if (savedCaches === undefined) delete globalThis.caches; else globalThis.caches = savedCaches;
     }
-    console.log("[cg mcap] GET /cg/mcap/<id>: bad id -> 400 with zero calls; key only in the x-cg-demo-api-key header; {id,mc,fdv,at} with max-age 3600 and CORS; stored 12 h; cache hit makes zero upstream calls; 5xx/throw/empty/null -> 502 nulls, no-store and never cached; 429 key falls to keyless; own rate-limit bucket; POST 405, OPTIONS 204");
+    console.log("[cg mcap] GET /cg/mcap/<id>: bad id -> 400 with zero calls; key only in the x-cg-demo-api-key header; {id,mc,fdv,at} with max-age 3600 and CORS; stored 12 h + 7-day last-good; cache hit makes zero upstream calls; 5xx/429/throw/non-array -> 502 nulls, no-store, 5-min fail marker (zero calls inside it), or 200 stale:true from last-good (max-age 300); 200 without a row -> 404 nulls, 1 h negative cache, never last-good; 429 key falls to keyless; own rate-limit bucket; POST 405, OPTIONS 204");
   }
 
   // ---------- [pnl] ----------

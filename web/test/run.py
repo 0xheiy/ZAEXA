@@ -362,6 +362,13 @@ def check_gt_proxy_worker():
     r = subprocess.run(["node", t], capture_output=True, text=True, cwd=os.path.dirname(t))
     sys.stdout.write(r.stdout)
     assert r.returncode == 0, "/logo.png failed its tests:\n" + r.stderr
+    # ۱۶ دسامبر: فاویکان‌های واقعی (worker/favicon_test.mjs) — شش فایلِ ثابت از داخلِ Worker.
+    t = os.path.join(HERE, "..", "..", "worker", "favicon_test.mjs")
+    if not os.path.exists(t):
+        raise AssertionError("worker/favicon_test.mjs is missing — the favicon files are untested")
+    r = subprocess.run(["node", t], capture_output=True, text=True, cwd=os.path.dirname(t))
+    sys.stdout.write(r.stdout)
+    assert r.returncode == 0, "the favicon files failed their tests:\n" + r.stdout + r.stderr
 
 def check_asset_cache_headers():
     """باندل‌های وندور یک سال immutable کش می‌شوند (web/_headers) و این فقط
@@ -700,6 +707,15 @@ def parse_css_decls(block):
     return out
 
 
+FAVICON_LINKS = [
+    '<link rel="icon" href="/favicon.ico" sizes="any">',
+    '<link rel="icon" type="image/svg+xml" href="/favicon.svg">',
+    '<link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png">',
+    '<link rel="icon" type="image/png" sizes="96x96" href="/favicon-96.png">',
+    '<link rel="apple-touch-icon" href="/apple-touch-icon.png">',
+]
+
+
 def resolve_css_var(decls, name, _seen=None):
     """اگر مقدارِ یک توکن فقط var(--دیگری) باشد دنبالش می‌رود تا به مقدارِ
     واقعی (هگز/گرادیان) برسد — هر دو داخلِ همان دیکشنری‌ی یک بلوک."""
@@ -781,10 +797,13 @@ def check_brand_palette():
     low = src.lower()
     leaked = [h for h in old_hexes if h.lower() in low]
 
-    fm = re.search(
-        r'<link rel="icon"[^>]*href="data:image/svg\+xml;base64,([A-Za-z0-9+/=]+)"', src)
-    assert fm, "the favicon <link> is gone — this guard has nothing to decode"
-    favicon_svg = base64.b64decode(fm.group(1)).decode("utf-8", "replace")
+    # ۱۶ دسامبر: فاویکون دیگر data: داخلِ صفحه نیست؛ فایلِ واقعیِ /favicon.svg از worker/favicon-images.js سرو می‌شود
+    # (بایت‌به‌بایتِ پکیجِ برند v1.4). همان بررسیِ هگزِ قدیمی روی همان بایت‌ها.
+    assert '<link rel="icon" type="image/svg+xml" href="/favicon.svg">' in src, "the /favicon.svg <link> is gone"
+    fav_js = open(os.path.join(HERE, "..", "..", "worker", "favicon-images.js"), encoding="utf-8").read()
+    fm = re.search(r'const B64_FAVICON_SVG = \[(.*?)\]\.join', fav_js, re.S)
+    assert fm, "worker/favicon-images.js has no favicon.svg constant — this guard has nothing to decode"
+    favicon_svg = base64.b64decode("".join(re.findall(r'"([A-Za-z0-9+/=]+)"', fm.group(1)))).decode("utf-8", "replace")
     leaked_fav = [h for h in old_hexes if h.lower() in favicon_svg.lower()]
     assert not leaked and not leaked_fav, (
         "an old Orchid hex survived the recolor (in the page: %s, inside the decoded "
@@ -1785,11 +1804,13 @@ def check_landing_page():
     # روی دیسک نمی‌گردد؛ خطِ <link rel="icon"> باید *عیناً* — بایت‌به‌بایت —
     # هم در index.html هم در landing.html باشد، وگرنه دو صفحه دو آیکن
     # متفاوت (یا یکی هیچ‌کدام) نشان می‌دهند.
+    # ۱۶ دسامبر: گوگل فاویکونِ data: را قبول نمی‌کند → پنج لینکِ فایلِ واقعی (سروشده از Worker، worker/favicon-images.js)،
+    # عیناً در هر سه HTML و در LANDING_FAVICON_LINK؛ و هیچ فاویکونِ data: نمانده.
     idx_for_icon = open(os.path.join(HERE, "..", "index.html"), encoding="utf-8").read()
-    im = re.search(r'<link rel="icon"[^>]*>', idx_for_icon)
-    assert im, "index.html itself has no <link rel=\"icon\"> any more — nothing to compare against"
-    assert im.group(0) in src, (
-        "web/landing.html is missing the exact favicon <link> that index.html carries — "
+    im = [ln for ln in idx_for_icon.splitlines() if ln.startswith('<link rel="icon"') or ln.startswith('<link rel="apple-touch-icon"')]
+    assert im == FAVICON_LINKS, "index.html's favicon links are not the five real-file links: %s" % im
+    assert "\n".join(FAVICON_LINKS) in src, (
+        "web/landing.html is missing the five favicon <link>s that index.html carries — "
         "zaexa.com (served from landing.html) would show the browser's blank default icon")
 
     # بر اساس دامنه، نه آدرسِ کامل: لینکِ قرارداد شاملِ خودِ آدرس است و آن را
@@ -1896,11 +1917,10 @@ def check_pairs_page():
     # ---- فاویکان — همان خطِ web/landing.html، بایت‌به‌بایت (باگ: تا امروز
     # pairs.html اصلاً <link rel="icon"> نداشت). ----
     lnd_src_for_favicon = open(os.path.join(HERE, "..", "landing.html"), encoding="utf-8").read()
-    favicon_line = next(
-        (ln for ln in lnd_src_for_favicon.splitlines() if ln.startswith('<link rel="icon"')), None)
-    assert favicon_line, "web/landing.html has no <link rel=\"icon\"> line to compare against"
+    favicon_line = "\n".join(FAVICON_LINKS)
+    assert favicon_line in lnd_src_for_favicon, "web/landing.html lost the five favicon links"
     assert favicon_line in src, (
-        "web/pairs.html is missing web/landing.html's exact <link rel=\"icon\"> line")
+        "web/pairs.html is missing web/landing.html's exact five favicon <link>s")
 
     assert "<h1>New pairs</h1>" in src, (
         "web/pairs.html's <h1> must read exactly \"New pairs\"")
@@ -2346,6 +2366,49 @@ check_dex_parity()
 check_landing_page()
 
 
+def check_favicon_links():
+    """[favicon links] ۱۶ دسامبر — گوگل فاویکونِ data: را قبول نمی‌کند (zaexa.com با کره‌ی پیش‌فرض در نتیجه می‌آمد).
+    «/»، «/app» (هم منبع، هم app.htmlِ ساخته‌شده برای دیپلوی) و «/pairs» باید همان پنج لینکِ فایلِ واقعی را داشته باشند و
+    هیچ فاویکونِ data: نه؛ LANDING_FAVICON_LINK (صفحه‌های Worker) هم همان. JSON-LD فقط روی «/»: دقیقاً یک اسکریپتِ
+    ld+json که JSON.parse می‌شود به آرایه‌ی WebSite + Organization (لوگو /logo.png، پنج sameAs)؛ هیچ صفحه‌ی دیگری ندارد."""
+    import json as _jl, tempfile as _tf, shutil as _sh, subprocess
+    root = os.path.join(HERE, "..", "..")
+    data_icon = re.compile(r'<link[^>]*rel="(?:shortcut )?(?:icon|apple-touch-icon)"[^>]*href="data:|<link[^>]*href="data:[^"]*"[^>]*rel="(?:shortcut )?(?:icon|apple-touch-icon)"', re.I)
+    block = "\n".join(FAVICON_LINKS)
+    pages = {}
+    for name, f in (("/", "landing.html"), ("/app", "index.html"), ("/pairs", "pairs.html")):
+        pages[name] = open(os.path.join(HERE, "..", f), encoding="utf-8").read()
+    out = _tf.mkdtemp(prefix="fav_site_")
+    try:
+        r = subprocess.run(["node", os.path.join(root, "scripts", "build_site.mjs"), "--out", out], capture_output=True, text=True, cwd=root)
+        assert r.returncode == 0, "[favicon links] build_site failed: %s" % r.stderr
+        pages["/app (built app.html)"] = open(os.path.join(out, "app.html"), encoding="utf-8").read()
+    finally:
+        _sh.rmtree(out, ignore_errors=True)
+    for name, h in pages.items():
+        head = h[:h.index("</head>")]
+        assert block in head, "[favicon links] %s: the five real-file favicon links are not in <head>" % name
+        assert not data_icon.search(h), "[favicon links] %s still carries a data: favicon" % name
+    rp = open(os.path.join(root, "worker", "report_page.js"), encoding="utf-8").read()
+    m = re.search(r'export const LANDING_FAVICON_LINK = ("(?:[^"\\]|\\.)*");', rp)
+    assert m and _jl.loads(m.group(1)) == block, "[favicon links] LANDING_FAVICON_LINK is not the five links"
+    lds = re.findall(r'<script type="application/ld\+json">(.*?)</script>', pages["/"], re.S)
+    assert len(lds) == 1, "[favicon links] landing must have exactly one ld+json script, got %d" % len(lds)
+    data = _jl.loads(lds[0])
+    assert isinstance(data, list) and [d["@type"] for d in data] == ["WebSite", "Organization"], "[favicon links] ld+json must be [WebSite, Organization]: %s" % data
+    assert all(d["@context"] == "https://schema.org" for d in data)
+    assert data[0]["url"] == "https://zaexa.com/" and data[0]["name"] == "Zaexa"
+    org = data[1]
+    assert org["logo"] == "https://zaexa.com/logo.png" and org["url"] == "https://zaexa.com/", "[favicon links] Organization logo/url: %s" % org
+    assert org["sameAs"] == ["https://x.com/zaexadex", "https://farcaster.xyz/zaexa", "https://github.com/0xheiy/zaexa",
+                             "https://defillama.com/protocol/zaexa", "https://t.me/zaexacheck_bot"], "[favicon links] sameAs: %s" % org["sameAs"]
+    for name in ("/app", "/pairs"):
+        assert "ld+json" not in pages[name], "[favicon links] %s must not carry JSON-LD" % name
+    assert "ld+json" not in rp, "[favicon links] worker-rendered report pages must not carry JSON-LD"
+    assert re.search(r"<title>Zaexa\b", pages["/"]), "[favicon links] landing <title> must start with Zaexa"
+    print("[favicon links] /, /app (source and built), /pairs and the Worker pages carry the five real-file favicon links and no data: favicon; landing has exactly one ld+json (WebSite + Organization, logo /logo.png, 5 sameAs) that parses; no other page has JSON-LD")
+
+
 def check_tx3_contrast():
     """[tx3 contrast] ۱۵ دسامبر — متنِ سوم (--tx3) باید روی --bg/--card/--card2 همان تم از AA (۴٫۵) کم نیاورد.
     اندازه‌گیریِ زنده: تیره #736d8a ۳٫۶–۴٫۱ و روشن #8b93a1 ۲٫۷–۳٫۱ بود. کفِ این نگهبان عمداً کمی پایین‌تر از
@@ -2388,6 +2451,7 @@ def check_tx3_contrast():
     assert seen["light"] >= 4 and seen["dark"] >= 5, "[tx3 contrast] expected to see every theme block, saw %s" % seen
     print("[tx3 contrast] --tx3 on --bg/--card(/--card2) is >=4.4:1 light and >=5.0:1 dark in index, landing, pairs, report_page, badges (%s blocks)" % seen)
 
+check_favicon_links()
 check_tx3_contrast()
 def check_stock_tokens():
     """۷ اکتبر ۲۰۲۶ — سهام توکنیزه‌ی Coinbase روی Base در استخرهای Aerodrome
@@ -5721,7 +5785,11 @@ async def check_report_page(p, errors):
         # ۱۵ دسامبر (تغییرِ عمدیِ حسام، بازبینیِ طراحی ۱): پایه همان --tx3ِ تازه‌ی کنتراستِ AA و برچسبِ فوترِ رابین‌هود را می‌گیرد؛ بقیه همچنان قفل.
         main_src.stdout.replace('from "./report.js"', 'from "%s"' % pathlib.Path(worker_dir, "report.js").resolve().as_uri())
         .replace("--tx3:#8b93a1", "--tx3:#667080").replace("--tx3:#736d8a", "--tx3:#8a84a3")
-        .replace("A DEX aggregator on Base and Solana.", "A DEX aggregator on Base, Solana and Robinhood Chain."), encoding="utf-8")
+        .replace("A DEX aggregator on Base and Solana.", "A DEX aggregator on Base, Solana and Robinhood Chain.")
+        # ۱۶ دسامبر (تغییرِ عمدیِ مالک): /report همان درخششِ برندِ /app و /pairs را گرفت (--tint در :root، پشتِ --bg؛ [tint bg] مقدارها را می‌سنجد).
+        .replace(":root{--s-sell:#3b82f6;", ":root{--tint:radial-gradient(1200px 600px at 30% -200px,rgba(90,170,255,.22),transparent 70%),radial-gradient(1000px 560px at 80% -160px,rgba(180,110,255,.20),transparent 70%);--s-sell:#3b82f6;", 1)
+        .replace(":root[data-theme=dark]{--s-sell:", ":root[data-theme=dark]{--tint:radial-gradient(1200px 600px at 30% -200px,rgba(90,170,255,.16),transparent 70%),radial-gradient(1000px 560px at 80% -160px,rgba(180,110,255,.15),transparent 70%);--s-sell:", 1)
+        .replace("\nbody{overflow-x:hidden}\n", "\nbody{overflow-x:hidden}\nbody{background:var(--tint),var(--bg);background-attachment:fixed}\n", 1), encoding="utf-8")
 
     def mkrow(i, chain, v, **kw):
         r = {"chain": chain, "address": ("0x%040x" % (5000 + i)) if chain == "base" else ("S%02d" % i + "x" * 40), "symbol": "T%d" % i, "name": "Token %d" % i, "v": v,
@@ -25852,7 +25920,7 @@ async def check_exit_steps(p, errors):
 
 
 async def check_tint_bg(p, errors):
-    """[tint bg] ۱۵ دسامبر — درخششِ برند فقط روی /app و /pairs (روشن و تیره)؛ landing و صفحه‌های Worker بی‌گرادیان."""
+    """[tint bg] ۱۵ دسامبر — درخششِ برند روی /app و /pairs (روشن و تیره)، ۱۶ دسامبر: و /report هم؛ landing بی‌گرادیان."""
     b = await p.chromium.launch()
     try:
         for name in ("index.html", "pairs.html", "landing.html"):
@@ -25874,7 +25942,34 @@ async def check_tint_bg(p, errors):
                     want = "rgb(10, 8, 16)" if scheme == "dark" else "rgb(244, 245, 247)"
                     assert bg["col"] == want, "[tint bg] %s %s: base colour must stay --bg (%s): %s" % (name, scheme, want, bg)
                 await ctx.close()
-        print("[tint bg] /app and /pairs carry the two-gradient brand tint over --bg in light (.22/.20) and dark (.16/.15) and it follows the theme switch; landing has none")
+        # ۱۶ دسامبر: /report (renderReportPage واقعی، نه کپی) همان دو گرادیانِ ثابت را در روشن و تیره می‌گیرد.
+        import tempfile as _tf, subprocess as _sp, shutil as _sh
+        rdir = _tf.mkdtemp(prefix="tint_report_")
+        try:
+            gen = (
+                'import fs from "node:fs"; import { renderReportPage } from "./report_page.js";'
+                'const rows=[{chain:"base",address:"0x"+"1".repeat(40),symbol:"T",name:"Tok",v:"sell",checkKind:"sell-quote",checkedAt:"2026-10-04T01:00:00.000Z",poolCreatedAt:null,priceUsd:0.01,reserveUsd:1000,vol24hUsd:10,fdvUsd:1000,dex:"aerodrome",why:null,ret:95}];'
+                'fs.writeFileSync(process.argv[1], renderReportPage({date:"2026-10-04",today:"2026-10-04",firstDate:"2026-09-08",rows,history:[{date:"2026-10-04",b:1,bSell:1,bNo:0,bNa:0,bEmpty:0,bFollowed:0}]}));')
+            r = _sp.run(["node", "--input-type=module", "-e", gen, os.path.join(rdir, "report.html")], capture_output=True, text=True, cwd=os.path.join(HERE, "..", "..", "worker"))
+            assert r.returncode == 0, "[tint bg] could not render /report: %s" % r.stderr
+            for scheme in ("light", "dark"):
+                ctx = await b.new_context(viewport={"width": 1280, "height": 800}, color_scheme=scheme)
+                pg = await ctx.new_page()
+                await pg.route("**/*", lambda r_: r_.continue_() if r_.request.url.startswith("file:") else r_.abort())
+                await pg.goto("file://" + os.path.join(rdir, "report.html"), wait_until="domcontentloaded")
+                await pg.wait_for_timeout(500)
+                await pg.evaluate("t => document.documentElement.setAttribute('data-theme', t)", scheme)
+                await pg.wait_for_timeout(500)
+                bg = await pg.evaluate("() => { const c = getComputedStyle(document.body); return {img: c.backgroundImage, att: c.backgroundAttachment, col: c.backgroundColor}; }")
+                assert bg["img"].count("radial-gradient") == 2 and bg["att"].startswith("fixed"), "[tint bg] /report %s: two fixed radial gradients: %s" % (scheme, bg)
+                a1, a2 = ("0.16", "0.15") if scheme == "dark" else ("0.22", "0.2")
+                assert "rgba(90, 170, 255, %s)" % a1 in bg["img"] and "rgba(180, 110, 255, %s)" % a2 in bg["img"], "[tint bg] /report %s: alphas: %s" % (scheme, bg["img"])
+                want = "rgb(10, 8, 16)" if scheme == "dark" else "rgb(244, 245, 247)"
+                assert bg["col"] == want, "[tint bg] /report %s: base colour must stay --bg (%s): %s" % (scheme, want, bg)
+                await ctx.close()
+        finally:
+            _sh.rmtree(rdir, ignore_errors=True)
+        print("[tint bg] /app, /pairs and the Worker-rendered /report carry the two-gradient brand tint over --bg in light (.22/.20) and dark (.16/.15) and it follows the theme switch; landing has none")
     finally:
         await b.close()
 

@@ -180,6 +180,7 @@ import { fcManifestRoute, denyFraming } from "./farcaster.js";
 import { badgesRoute, runBadgesPass, baseRpcList, BADGES_CRON } from "./badges.js";
 import { tokenCardPng, renderable, logoFromJpeg } from "./og-token.js";
 import { logoResponse } from "./logo-image.js";
+import { isFaviconPath, faviconResponse } from "./favicon-images.js";
 import { measureNearEmpty, VD_NEAR_EMPTY_RET_PCT, fetchVerdict, fetchCounterSell, poolDirectedProof, v4OneWayProof, oneWayCounterFor, VD_VENUES, VD_RPCS, VD_V4_STAGE_COUNTERS,
   WETH_ADDR, USDC_ADDR, sellAmountFrom, canaryCall, canaryUsdPerEth, VD_MAX_ENDPOINTS } from "./verdict.js";
 import { fetchVerdictRh, RH_VD } from "./verdict_rh.js";
@@ -4484,13 +4485,23 @@ async function cmcKlineRoute(request, url, ctx, env) {
    برابر ۴.۳B). هر دو عدد از /coins/markets می‌آیند و هم‌دامنه‌اند.
    🔴 کلید فقط در هدر (x-cg-demo-api-key، همان میزبان و هدرِ gtUpstream — کد فقط
    کلیدِ Demo را می‌شناسد)، هرگز در URL. بدون کلید یا با کلیدِ افتاده → بی‌کلید.
-   فقط پاسخِ موفق ۱۲ ساعت کش می‌شود؛ خطا و «ردیفِ خالی» هرگز. */
+   فقط پاسخِ موفق ۱۲ ساعت کش می‌شود؛ خطا و «ردیفِ خالی» هرگز.
+   ۱۶ دسامبر — ۱۸۷ تا 502 در هفته، همه‌شان شکستِ خودِ CoinGecko (۴۲۹/مهلت)، نه کوینِ ناشناخته. پس سه کشِ تازه،
+   همه فقط Cache API (هیچ KV write، هیچ درخواستِ بیشتر به CoinGecko):
+   • last/<id> — آخرین جوابِ درست، ۷ روز. اگر CoinGecko جواب نداد: همان با ۲۰۰ و stale:true و `at`ِ قدیمی (max-age=300).
+   • fail/<id> — نشانه‌ی شکست، ۵ دقیقه، فقط وقتی last-good نداریم؛ در این بازه بی‌تماس فوراً همان 502.
+   • none/<id> — CoinGecko با ۲۰۰ جواب داد ولی ردیفی برای id نبود («پیدا نشد»، نه شکست): ۴۰۴ با nulls، ۱ ساعت.
+     هرگز جای last-good نمی‌نشیند. «شکست» = وضعیتِ غیر۲۰۰/مهلت/JSONِ خراب/بدنه‌ی غیرآرایه ؛ ردیفی که mc و fdv هر دو null دارد «پیدا نشد» حساب می‌شود. */
 const CG_MARKETS_URL = "https://api.coingecko.com/api/v3/coins/markets";
 const CG_MCAP_ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const CG_MCAP_TIMEOUT_MS = 6000;
 const CG_MCAP_MAX_BYTES = 65536;
 const CG_MCAP_STORE_S = 12 * 3600;
 const CG_MCAP_BROWSER_S = 3600;
+const CG_MCAP_LAST_S = 7 * 86400;
+const CG_MCAP_FAIL_S = 300;
+const CG_MCAP_NONE_S = 3600;
+const CG_MCAP_STALE_BROWSER_S = 300;
 async function cgMcapCall(url, headers) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), CG_MCAP_TIMEOUT_MS);
@@ -4528,12 +4539,24 @@ async function cgMcapRoute(request, url, ctx, env) {
 
   const store = cacheStore();
   const cacheKey = new Request("https://cg-mcap.zaexa.internal/" + id, { method: "GET" });
+  const lastKey = new Request("https://cg-mcap.zaexa.internal/last/" + id, { method: "GET" });
+  const failKey = new Request("https://cg-mcap.zaexa.internal/fail/" + id, { method: "GET" });
+  const noneKey = new Request("https://cg-mcap.zaexa.internal/none/" + id, { method: "GET" });
   const out = (obj, status, cc) => new Response(JSON.stringify(obj), { status, headers: {
     ...CORS, "content-type": "application/json; charset=utf-8", "cache-control": cc } });
+  const keep = async (k, obj, status, seconds) => {
+    if (!store) return;
+    const put = store.put(k, out(obj, status, "public, max-age=" + seconds));
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(put);
+    else await put;
+  };
+  const nulls = { id, mc: null, fdv: null };
   if (store) {
     try {
       const hit = await store.match(cacheKey);
       if (hit) return out(await hit.json(), 200, "public, max-age=" + CG_MCAP_BROWSER_S);
+      if (await store.match(noneKey)) return out(nulls, 404, "no-store");
+      if (await store.match(failKey)) return out(nulls, 502, "no-store");
     } catch (e) { /* کش خراب = بی‌کش */ }
   }
 
@@ -4548,17 +4571,32 @@ async function cgMcapRoute(request, url, ctx, env) {
     if (!r || r.status === 0 || r.status === 429 || r.status === 401 || r.status === 403 || r.status >= 500 || !key)
       r = await cgMcapCall(CG_MARKETS_URL + q, { accept: "application/json" });
   }
-  const row = r && Array.isArray(r.body) ? r.body.find((x) => x && x.id === id) : null;
+  const answered = !!(r && Array.isArray(r.body));
+  const row = answered ? r.body.find((x) => x && x.id === id) : null;
   const mc = row ? cgNum(row.market_cap) : null;
   const fdv = row ? cgNum(row.fully_diluted_valuation) : null;
-  if (mc === null && fdv === null) return out({ id, mc: null, fdv: null }, 502, "no-store");
+  if (answered && (!row || (mc === null && fdv === null))) {
+    // CoinGecko جواب داد و برای این کوین عددی ندارد (ردیف نیست، یا ردیف هست ولی mc و fdv هر دو null): شکست نیست، last-good را هم لمس نمی‌کند
+    await keep(noneKey, nulls, 200, CG_MCAP_NONE_S);   // نشانه‌ی داخلی: همیشه ۲۰۰ تا Cache API هیچ‌وقت وضعیتِ غیرمعمول نبیند
+    return out(nulls, 404, "no-store");
+  }
+  if (mc === null && fdv === null) {
+    if (store) {
+      try {
+        const last = await store.match(lastKey);
+        if (last) {
+          const old = await last.json();
+          return out({ id, mc: old.mc, fdv: old.fdv, at: old.at, stale: true }, 200, "public, max-age=" + CG_MCAP_STALE_BROWSER_S);
+        }
+      } catch (e) { /* کش خراب = بی‌last-good */ }
+    }
+    await keep(failKey, nulls, 200, CG_MCAP_FAIL_S);
+    return out(nulls, 502, "no-store");
+  }
 
   const payload = { id, mc, fdv, at: new Date().toISOString() };
-  if (store) {
-    const put = store.put(cacheKey, out(payload, 200, "public, max-age=" + CG_MCAP_STORE_S));
-    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(put);
-    else await put;
-  }
+  await keep(cacheKey, payload, 200, CG_MCAP_STORE_S);
+  await keep(lastKey, payload, 200, CG_MCAP_LAST_S);
   return out(payload, 200, "public, max-age=" + CG_MCAP_BROWSER_S);
 }
 
@@ -5858,6 +5896,8 @@ export default {
     if (ogEx) return ogExitRoute(request, url, env, ctx, ogEx[1]);
     /* لوگوی مربعی برای فرم‌های فهرست‌شدن — همان دلیلِ og.png: داخلِ کد، نه _site. */
     if (url.pathname === "/logo.png") return logoResponse(request);
+    /* فاویکان‌های واقعی (ico/svg/png/apple-touch) — همان دلیل: داخلِ کد، نه _site. */
+    if (isFaviconPath(url.pathname)) return faviconResponse(request, url.pathname);
     if(/^\/t\/[^/]+\/?$/.test(url.pathname)&&!chainOf(url.pathname.split("/")[2])){
       const asset=selfCanonical(denyFraming(await env.ASSETS.fetch(new Request(new URL("/app",url.origin),request))),url,true);
       return new Response(asset.body,{status:404,headers:asset.headers});
