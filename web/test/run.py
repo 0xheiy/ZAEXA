@@ -2394,10 +2394,12 @@ def check_favicon_links():
     assert m and _jl.loads(m.group(1)) == block, "[favicon links] LANDING_FAVICON_LINK is not the five links"
     lds = re.findall(r'<script type="application/ld\+json">(.*?)</script>', pages["/"], re.S)
     assert len(lds) == 1, "[favicon links] landing must have exactly one ld+json script, got %d" % len(lds)
-    data = _jl.loads(lds[0])
-    assert isinstance(data, list) and [d["@type"] for d in data] == ["WebSite", "Organization"], "[favicon links] ld+json must be [WebSite, Organization]: %s" % data
-    assert all(d["@context"] == "https://schema.org" for d in data)
-    assert data[0]["url"] == "https://zaexa.com/" and data[0]["name"] == "Zaexa"
+    # ۱۶ دسامبر: آرایه‌ی سطحِ بالا را Rich Results Test تشخیص نداد (No items detected، با اینکه HTMLِ دیده‌شده بلوک را داشت)؛ حالا قالبِ @graph مثلِ مثال‌های خودِ گوگل
+    top = _jl.loads(lds[0])
+    assert isinstance(top, dict) and top.get("@context") == "https://schema.org" and isinstance(top.get("@graph"), list), "[favicon links] ld+json must be one object with @context and @graph: %s" % top
+    data = top["@graph"]
+    assert [d["@type"] for d in data] == ["WebSite", "Organization"], "[favicon links] @graph must be [WebSite, Organization]: %s" % data
+    assert data[0]["url"] == "https://zaexa.com/" and data[0]["name"] == "Zaexa" and data[0]["publisher"] == {"@id": data[1]["@id"]} == {"@id": "https://zaexa.com/#organization"}
     org = data[1]
     assert org["logo"] == "https://zaexa.com/logo.png" and org["url"] == "https://zaexa.com/", "[favicon links] Organization logo/url: %s" % org
     assert org["sameAs"] == ["https://x.com/zaexadex", "https://farcaster.xyz/zaexa", "https://github.com/0xheiy/zaexa",
@@ -2406,7 +2408,7 @@ def check_favicon_links():
         assert "ld+json" not in pages[name], "[favicon links] %s must not carry JSON-LD" % name
     assert "ld+json" not in rp, "[favicon links] worker-rendered report pages must not carry JSON-LD"
     assert re.search(r"<title>Zaexa\b", pages["/"]), "[favicon links] landing <title> must start with Zaexa"
-    print("[favicon links] /, /app (source and built), /pairs and the Worker pages carry the five real-file favicon links and no data: favicon; landing has exactly one ld+json (WebSite + Organization, logo /logo.png, 5 sameAs) that parses; no other page has JSON-LD")
+    print("[favicon links] /, /app (source and built), /pairs and the Worker pages carry the five real-file favicon links and no data: favicon; landing has exactly one ld+json @graph (WebSite + Organization, logo /logo.png, 5 sameAs) that parses; no other page has JSON-LD")
 
 
 def check_tx3_contrast():
