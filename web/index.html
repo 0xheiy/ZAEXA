@@ -1316,7 +1316,8 @@ section.card.isDone #actBtn,section.card.isDone #solStatusSlot,section.card.isDo
 .fbBack{font-size:12.5px;color:var(--tx3);padding:4px 0}
 .fbBack:hover{color:var(--tx)}
 #view-flow.fbOn #flowTokBtn,#view-flow.fbOn #flowTfs,#view-flow.fbOn>.card>header{display:none}
-#view-flow.fbOn > p{display:none}   /* یادداشتِ «استخرِ همین توکن» مالِ جریانِ یک توکن است، نه تابلو */
+#view-flow.fbOn > p{display:none}
+#view-flow.fbOn #flowBody>.fbBootHide{display:none}   /* ۱۷ دسامبر: کارتِ «Pick a token» فقط وقتی تابلو خاموش است */   /* یادداشتِ «استخرِ همین توکن» مالِ جریانِ یک توکن است، نه تابلو */
 #view-flow.fbOn #flowBody{max-width:100%;overflow-x:auto}
 @media(min-width:1121px){
   .fbTbl{table-layout:fixed}
@@ -2822,7 +2823,8 @@ try{(function(){
   <p class="note" id="exitNote">Exit value is a floor from live quotes. No quote means unknown, not zero.</p>
 </div>
 
-<div class="view" id="view-flow">
+<!-- ۱۷ دسامبر — fbOn از همان HTML: پیش‌فرضِ Flow تابلوی «Where money is flowing» است؛ بی‌این، رفرش یک فریم کارتِ قدیمیِ «Pick a token» نشان می‌داد -->
+<div class="view fbOn" id="view-flow">
   <nav class="mktSwitch" aria-label="Markets"><a href="/app#flow" data-mkt="flow" class="on" aria-current="page">Flow</a><a href="/pairs" data-mkt="pairs">New pairs</a></nav>
   <section class="card">
     <header>
@@ -2838,14 +2840,14 @@ try{(function(){
         <button data-w="h6">6H</button>
         <button data-w="h24">24H</button>
       </div></header>
-    <div class="fbHead" id="fbHead" hidden>
+    <div class="fbHead" id="fbHead">
       <div class="fbHL"><div class="fbTtl">Where money is flowing</div><div class="fbSub" id="fbSub"></div><div id="fbNetSlot"></div></div>
       <div class="fbCtl"><button type="button" class="fbTog" role="switch" data-fbtog aria-checked="true"><span class="fbSw" aria-hidden="true"></span>Only tokens with a sell route</button>
         <div class="tfs" role="group" aria-label="Token set"><button type="button" data-fbset="new" data-t="New tokens">New tokens</button><button type="button" data-fbset="est" data-t="Established">Established</button></div>
         <div class="tfs" role="group" aria-label="Time window"><button type="button" data-fbw="h1" data-t="1h">1h</button><button type="button" data-fbw="h6" data-t="6h">6h</button></div></div>
     </div>
     <div class="fbBackRow" id="flowBackRow" hidden><button class="fbBack" id="flowBack" type="button">← Back to all tokens</button></div>
-    <div id="flowBody"><div class="empty intro">
+    <div id="flowBody"><div class="empty intro fbBootHide">
       <span class="eTtl">Pick a token to see who is buying</span>
       <p>Swap events are read from the deepest pool on Base — what was bought,
          what was sold, and the largest recent buyers.</p>
@@ -9313,7 +9315,13 @@ const WATCH_LK="zaexa.layout.v1";
 let watchRailSide="right";
 try{const j=JSON.parse(localStorage.getItem(WATCH_LK)||"null");if(j&&typeof j==="object"&&j.rail==="left")watchRailSide="left";}catch{}
 const watchMoveLabel=()=>watchRailSide==="left"?"Move watchlist to the right":"Move watchlist to the left";
-function watchDeskView(){return tokenPage||view==="token"||view==="swap";}
+/* ۱۷ دسامبر (ویدیوی حسام) — پیش از اجرای روتر view هنوز «swap» است؛ رفرشِ /app#flow یک لحظه ریلِ واچ‌لیست و
+   Connect walletِ آن را نشان می‌داد. تا وقتی data-boot-viewِ بوت (نمایی جز swap) سرِ جایش است، سطحِ واچ‌لیست نیست. */
+function watchDeskView(){
+  const bv=document.documentElement.getAttribute("data-boot-view");
+  if(bv&&bv!=="swap"&&bv!=="token")return false;
+  return tokenPage||view==="token"||view==="swap";
+}
 function watchSurfaceOpen(){const r=$("watchRail"),p=$("watchPop");return !!(r&&!r.hidden)||!!(p&&!p.hidden);}
 function watchRailPlace(){
   const r=$("watchRail");if(!r||r.hidden)return;

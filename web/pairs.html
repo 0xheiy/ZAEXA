@@ -381,10 +381,9 @@ h1{font-size:28px;letter-spacing:-.03em;margin:0 0 10px;line-height:1.1}
 .star-btn[aria-pressed="true"]{color:var(--acc)}
 .star-btn:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .star-btn:disabled{opacity:.45;cursor:default}
-/* روی کارت ستاره در گوشه‌ی پایینِ راستِ card-main می‌نشیند تا ردیفِ اول (نماد/نشان/سن) جا را از دست ندهد */
+/* ۱۸ دسامبر (انتخابِ حسام) — ستاره اولِ خطِ ۱ِ کارت، مثلِ ستونِ ستاره‌ی جدولِ دسکتاپ */
 .card-main{position:relative}
-.card-main .star-btn{position:absolute;right:0;bottom:-3px;z-index:2}
-.card-main .card-row2{padding-right:34px}
+.card-row1 .star-btn{position:relative;z-index:2;flex:none;margin-left:-4px}
 .copy-btn.copied{width:auto;padding:0 10px;color:var(--pos);border-color:var(--pos)}
 
 /* جای لوگوی توکن — همیشه ۲۴×۲۴ رزرو می‌شود تا ردیف‌ها هم‌تراز بمانند.
@@ -411,14 +410,20 @@ h1{font-size:28px;letter-spacing:-.03em;margin:0 0 10px;line-height:1.1}
    مستقیماً در همان contextِ .card با card-link مقایسه می‌شود. */
 .card-inner{position:relative;display:flex;align-items:center;gap:10px;padding:10px 12px}
 .card-main{min-width:0;flex:1}
-/* ۱۷ دسامبر (ویدیوی گوشیِ حسام): نمادِ بلند + نشانِ «Unknown» خطِ ۱ را از card-main بیرون می‌زد و «1h ago» زیرِ
-   دکمه‌ی Trade می‌رفت. حالا نماد کوتاه می‌شود (…) و اگر باز هم جا نبود، سن به خطِ بعدیِ همان ستون می‌رود — هرگز زیرِ دکمه. */
-.card-row1{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;min-width:0}
+/* ۱۸ دسامبر — چیدمانِ کارتِ موبایل که حسام بعد از دو ویدیو و چند پیش‌نمایش انتخاب کرد؛ دو ستون، سه خطِ ثابت:
+   ۱) ستاره · لوگو · نماد ……… قیمت (درشت)   ۲) نشان ……… Liq · Vol   ۳) Pool … old · checked … ago ……… Trade · Copy
+   پیش‌تر دکمه‌ها ستونی کنارِ کارت بودند و نماد + نشان + سن در ۱۸۰ پیکسل جا نمی‌شد (سن زیرِ Trade، بعد شکستنِ نامنظم). */
+.card-inner{display:block}
+.card-row1,.card-row2,.card-row3{display:flex;align-items:center;gap:8px;min-width:0;white-space:nowrap}
+.card-row2{margin-top:7px}
+.card-row3{margin-top:8px}
 .card-sym{font-weight:700;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
-.card-row1 .badge{flex:none}
-.card-age{margin-left:auto;padding-left:8px;color:var(--tx3);font-size:11px;white-space:nowrap;flex:none}
-.card-row2{margin-top:4px;font-size:12px;color:var(--tx2);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card-row1 .tok-logo,.card-row2 .badge{flex:none}
+.card-price{margin-left:auto;padding-left:8px;flex:none;font:600 13px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--tx)}
+.card-lv{margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--tx2);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.card-lv .k{color:var(--tx3);font-family:Manrope,ui-sans-serif,-apple-system,"Segoe UI",sans-serif}
+.card-meta{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:11.5px;color:var(--tx3)}
+.card-row3 .card-actions{margin-left:auto}
 .card-actions{position:relative;z-index:2;display:flex;align-items:center;gap:6px;flex:0 0 auto}
 
 /* فوتر — عیناً هم‌ارزِ footer در web/index.html (~۸۴۳-۸۸۴): چهار‌بخشی
@@ -1033,6 +1038,16 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
     else text = Math.floor(mins / (60 * 24)) + 'd ago';
     return { text: text, title: iso };
   }
+  /* ۱۸ دسامبر — خطِ سومِ کارتِ موبایل: «Pool 3h old · checked 1h ago»؛ بی‌زمانِ ساختِ استخر فقط «Checked …» */
+  function cardMetaHtml(row, age, checkedAttr){
+    var chk = '<time class="card-age" datetime="' + checkedAttr + '" title="' + checkedAttr + '">' + esc(age.text) + '</time>';
+    var pc = relTime(row && row.poolCreatedAt);
+    if (pc.title) {
+      var old = String(pc.text) === 'just now' ? 'new' : String(pc.text).replace(/ ago$/, ' old');
+      return '<time class="card-pool" datetime="' + esc(pc.title) + '" title="' + esc(pc.title) + '">Pool ' + esc(old) + '</time> &middot; checked ' + chk;
+    }
+    return 'Checked ' + chk;
+  }
   function relTimeMs(ms){
     if (typeof ms !== 'number' || !isFinite(ms)) return EM_DASH_NUM;
     var mins = Math.floor((Date.now() - ms) / 60000);
@@ -1261,16 +1276,16 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
       return '<a class="card-link" href="' + href + '" aria-label="' + rowAriaLabel + '"></a>' +
         '<div class="card-inner">' +
           '<div class="card-main">' +
-            '<div class="card-row1">' + tokLogoSpan(addr, rawSymForLogo) +
+            '<div class="card-row1">' + starBtnHtml(row, starOn) + tokLogoSpan(addr, rawSymForLogo) +
               '<span class="card-sym">' + symStr + '</span>' +
-              '<span class="badge badge-' + v.cls + '" title="' + esc(v.meaning) + '">' + esc(v.label) + '</span>' +
-              '<time class="card-age" datetime="' + checkedAttr + '" title="' + checkedAttr + '">' + age.text + '</time>' +
+              '<span class="card-price">' + esc(priceStr) + '</span>' +
             '</div>' +
+            '<div class="card-row2"><span class="badge badge-' + v.cls + '" title="' + esc(v.meaning) + '">' + esc(v.label) + '</span>' +
+              '<span class="card-lv"><span class="k">Liq</span> ' + esc(liqStr) + ' &middot; <span class="k">Vol</span> ' + esc(volStr) + '</span></div>' +
             noteHtml +
-            '<div class="card-row2">' + esc(priceStr) + ' &middot; ' + esc(liqStr) + ' &middot; ' + esc(volStr) + '</div>' +
-            starBtnHtml(row, starOn) +
+            '<div class="card-row3"><span class="card-meta">' + cardMetaHtml(row, age, checkedAttr) + '</span>' +
+              '<div class="card-actions">' + actionsHtml + '</div></div>' +
           '</div>' +
-          '<div class="card-actions">' + actionsHtml + '</div>' +
         '</div>';
     }
     return '<td class="col-star">' + starBtnHtml(row, starOn) + '</td>' +

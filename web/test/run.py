@@ -11264,6 +11264,7 @@ async def main():
         await check_exit_layout(p, errors)
         await check_exit_steps(p, errors)
         await check_tint_bg(p, errors)
+        await check_flow_boot(p, errors)
         b = await p.chromium.launch()
         pg = await b.new_page(viewport={"width": 1240, "height": 1000}, color_scheme="dark")
         pg.on("console", on_console)
@@ -18146,11 +18147,16 @@ async def main():
             fpg, ferrs = await open_pairs({"chain": "base", "rows": [LONG_ROW, SELL_ROW, NOSELL_ROW, UNKNOWN_ROW], "store": True},
                                           viewport={"width": vw, "height": 900})
             frep = await fpg.evaluate("""() => [...document.querySelectorAll('#pairsCards .card, .pairs-cards .card')].filter(c => c.getBoundingClientRect().width > 0).map(c => {
-                const age = c.querySelector('.card-age').getBoundingClientRect(), act = c.querySelector('.card-actions').getBoundingClientRect(),
-                      main = c.querySelector('.card-main').getBoundingClientRect(), badge = c.querySelector('.card-row1 .badge').getBoundingClientRect(),
-                      sym = c.querySelector('.card-sym');
-                return {sym: sym.textContent, ageR: age.right, actL: act.left, mainR: main.right, ageW: age.width, badgeW: badge.width,
-                        clip: sym.scrollWidth > sym.clientWidth};
+                const q = s => c.querySelector(s), box = q('.card-inner').getBoundingClientRect(), r1 = q('.card-row1'), r2 = q('.card-row2'), r3 = q('.card-row3');
+                const one = el => [...new Set([...el.children].map(k => { const b = k.getBoundingClientRect(); return Math.round(b.top + b.height / 2); }))].length;
+                const inside = el => { const b = el.getBoundingClientRect(); return b.left >= box.left - 0.5 && b.right <= box.right + 0.5; };
+                return {sym: q('.card-sym').textContent, h: Math.round(c.getBoundingClientRect().height), note: !!q('.verdict-note'),
+                        starRow1: !!q('.card-row1 > .star-btn'), priceRow1: !!q('.card-row1 > .card-price'), badgeRow2: !!q('.card-row2 > .badge'),
+                        lvRow2: /^Liq .+ · Vol .+$/.test(q('.card-row2 > .card-lv').textContent), ageRow3: !!q('.card-row3 .card-age'), actRow3: !!q('.card-row3 > .card-actions'),
+                        lines: [one(r1), one(r2), one(r3)], inside: [r1, r2, r3, q('.card-price'), q('.card-lv'), q('.card-meta'), q('.card-actions')].every(inside),
+                        order: r1.getBoundingClientRect().bottom <= r2.getBoundingClientRect().top + 0.5 && r2.getBoundingClientRect().bottom <= r3.getBoundingClientRect().top + 0.5,
+                        lvClip: q('.card-lv').scrollWidth > q('.card-lv').clientWidth + 1, priceClip: q('.card-price').scrollWidth > q('.card-price').clientWidth + 1,
+                        meta: q('.card-meta').textContent, badgeFont: getComputedStyle(q('.card-row2 > .badge')).fontFamily};
             })""")
             fit_reports.append((vw, frep))
             await fpg.close()
@@ -18158,9 +18164,13 @@ async def main():
         for vw, rows in fit_reports:
             assert rows, "no mobile cards rendered at %d" % vw
             for c in rows:
-                assert c["ageW"] > 0 and c["badgeW"] > 0 and c["ageR"] <= c["actL"] + 0.5 and c["ageR"] <= c["mainR"] + 0.5, \
-                    "[pairs card fit] the age must stay left of Trade/Copy at %d: %s" % (vw, c)
-        print("[pairs card fit] age never slides under Trade on mobile cards (360/390), long symbols ellipsised: %s" % [(w, [(c["sym"], c["clip"]) for c in rows]) for w, rows in fit_reports])
+                assert c["starRow1"] and c["priceRow1"] and c["badgeRow2"] and c["lvRow2"] and c["ageRow3"] and c["actRow3"] and c["lines"] == [1, 1, 1] \
+                    and c["inside"] and c["order"] and not c["lvClip"] and not c["priceClip"] and "monospace" not in c["badgeFont"] \
+                    and (c["meta"].startswith("Pool ") and " · checked " in c["meta"] or c["meta"].startswith("Checked ")), \
+                    "[pairs card fit] card = (star logo symbol … price) / (badge … Liq · Vol) / (Pool … · checked … … Trade Copy), each one line, nothing clipped, at %d: %s" % (vw, c)
+            hs = {c["h"] for c in rows if not c["note"]}
+            assert max(hs) - min(hs) <= 2, "[pairs card fit] cards without a note must share one height at %d: %s" % (vw, rows)
+        print("[pairs card fit] mobile cards are three fixed lines (star·symbol…price / badge…Liq·Vol / pool age·checked…Trade·Copy), nothing clipped, equal heights, nothing under Trade (360/390): %s" % [(w, [(c["sym"], c["lvClip"] or c["priceClip"], c["h"]) for c in rows]) for w, rows in fit_reports])
         print("[pairs legend] always-visible legend under the subtitle: %s" % [(w, r["h"], r["visible"], r["overflow"], r["updOverlap"]) for w, r in legend_reports])
         for vw, rep in legend_reports:
             assert rep["visible"] and rep["below"] and rep["above"], "legend must sit between the subtitle note and the chain tabs at %d: %s" % (vw, rep)
@@ -28315,8 +28325,9 @@ async def check_chart_day(p, errors):
             vx, vy = g["vert"][sl]
             assert abs(c[0] - vx) <= 0.75 and abs(c[1] - vy) <= 0.75, "[own markers real shape] the circle sits on the vertex of its slot %s: %s vs %s" % (sl, c, (vx, vy))
         # ۲) زنده ۱D و ۱W
-        # ۱۶ دسامبر: دو معامله ۳۰۰۰ث از هم فاصله دارند؛ با «حالا منهای ۵ ساعت» حدودِ یک‌پنجمِ اجراها هر دو در یک شمعِ ۴ساعته‌ی ۱W می‌افتادند و یک دایره کشیده می‌شد (شکستِ وابسته به ساعت). حالا مرزِ یک شمعِ ۴ساعته وسطِ دو معامله است
-        await pg.evaluate("() => { const t = Math.floor((Math.floor(Date.now() / 1000) - 5 * 3600) / 14400) * 14400 - 1500; window.__STUB_DAY__.swaps[0].ts = t; window.__STUB_DAY__.swaps[1].ts = t + 3000; window.__DAY.t1 = t; ownCache.clear(); }")
+        # ۱۸ دسامبر: شمع‌های خرد (stub با __STUB_OHLCV_REAL__) به «حالا» ختم می‌شوند، پس مرزِ شمعِ ساعتی دقیقاً «حالا منهای ۵ ساعت» است؛
+        # دو معامله ۱۵۰۰ث این‌ور و آن‌ور همان مرز می‌نشینند. گردکردن به مرزِ ۴ساعته یک‌ششمِ اجراها هر دو را در یک شمعِ ساعتی می‌انداخت (۱W: s1 == s2).
+        await pg.evaluate("() => { const t = Math.floor(Date.now() / 1000) - 5 * 3600 - 1500; window.__STUB_DAY__.swaps[0].ts = t; window.__STUB_DAY__.swaps[1].ts = t + 3000; window.__DAY.t1 = t; ownCache.clear(); }")
         await pg.click("#baseHeroRow [data-dayx]")
         await pg.wait_for_function("() => !zxDay && chartData && !chartData.dated", timeout=20000)
         for tf_ in ("1D", "1W"):
@@ -30953,6 +30964,45 @@ async def only(names):
         for e in errors: print("  ", e)
         sys.exit(1)
     print("   none")
+
+
+async def check_flow_boot(p, errors):
+    """[flow boot] ۱۷ دسامبر (ویدیوی حسام) — رفرشِ /app#flow نباید هیچ فریمی از ریلِ واچ‌لیست / دکمه‌ی ستاره یا کارتِ قدیمیِ
+    «Pick a token» نشان دهد. ناظر از اولین سطرِ سند هر بازشدنِ آن‌ها را ثبت می‌کند (پیش از اجرای روتر)."""
+    srv, origin = fb_serve()
+    b = await p.chromium.launch()
+    WATCH = """(() => { window.__fbBoot = []; const seen = (k) => window.__fbBoot.push(k + '@' + Math.round(performance.now()));
+      const test = () => { const r = document.getElementById('watchRail'), w = document.getElementById('watchWrap'), i = document.querySelector('#flowBody > .intro');
+        if (r && !r.hidden) seen('rail'); if (w && !w.hidden) seen('star');
+        if (i && i.getClientRects().length && getComputedStyle(i).display !== 'none') seen('pickToken'); };
+      new MutationObserver(test).observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class']});
+      document.addEventListener('DOMContentLoaded', test); })();"""
+    try:
+        env = FbEnv(b, origin, [])
+        prow, toks, pls, mk, pools = fb_fixture()
+        env.pairs["body"] = {"store": True, "rows": prow}
+        got = []
+        for vw, vh in ((1600, 900), (1280, 900), (390, 844)):
+            env.gt = fb_gt_for(toks, pls)
+            pg = await env.open(vw=vw, vh=vh, init=[WATCH])
+            await fb_wait_rows(pg)
+            log = await pg.evaluate("() => window.__fbBoot")
+            got.append((vw, log))
+            await pg.context.close()
+        bad = [(vw, log) for vw, log in got if log]
+        assert not bad, "[flow boot] refreshing /app#flow flashed the watchlist rail/star or the old 'Pick a token' card: %s" % bad
+        # کنترلِ مثبت: روی #swap در ۱۶۰۰px ریلِ واچ‌لیست باید واقعاً دیده شود (ناظر کار می‌کند)
+        env.gt = fb_gt_for(toks, pls)
+        pg = await env.open(vw=1600, vh=900, hash_="#swap", board=False, init=[WATCH])
+        await pg.wait_for_timeout(1500)
+        ctl = await pg.evaluate("() => window.__fbBoot")
+        await pg.context.close()
+        assert any(x.startswith(("rail@", "star@")) for x in ctl), "[flow boot] positive control: on #swap the watchlist surface must be seen: %s" % ctl[:5]
+        assert not env.errs, env.errs
+        print("[flow boot] /app#flow refresh shows no watchlist rail/star and no 'Pick a token' frame at 1600/1280/390; control #swap shows the watchlist surface")
+    finally:
+        await b.close()
+        srv.shutdown()
 
 
 if os.environ.get("ZX_ONLY"):
