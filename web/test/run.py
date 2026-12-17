@@ -18139,6 +18139,28 @@ async def main():
                 await lpg.screenshot(path="/tmp/claude-0/shots/pairs-legend-light-%d.png" % vw)
             await lpg.close()
             assert not lerrs, "legend page errors: %s" % lerrs
+        # [pairs card fit] ۱۷ دسامبر — نمادِ بلند + «Unknown» + سن در کارتِ موبایل: سن نباید زیرِ Trade برود
+        fit_reports = []
+        LONG_ROW = dict(UNKNOWN_ROW, address="0x" + "4" * 40, symbol="INTISMERANLONG", checkedAt="2020-01-01T00:00:00.000Z")
+        for vw in (360, 390):
+            fpg, ferrs = await open_pairs({"chain": "base", "rows": [LONG_ROW, SELL_ROW, NOSELL_ROW, UNKNOWN_ROW], "store": True},
+                                          viewport={"width": vw, "height": 900})
+            frep = await fpg.evaluate("""() => [...document.querySelectorAll('#pairsCards .card, .pairs-cards .card')].filter(c => c.getBoundingClientRect().width > 0).map(c => {
+                const age = c.querySelector('.card-age').getBoundingClientRect(), act = c.querySelector('.card-actions').getBoundingClientRect(),
+                      main = c.querySelector('.card-main').getBoundingClientRect(), badge = c.querySelector('.card-row1 .badge').getBoundingClientRect(),
+                      sym = c.querySelector('.card-sym');
+                return {sym: sym.textContent, ageR: age.right, actL: act.left, mainR: main.right, ageW: age.width, badgeW: badge.width,
+                        clip: sym.scrollWidth > sym.clientWidth};
+            })""")
+            fit_reports.append((vw, frep))
+            await fpg.close()
+            assert not ferrs, "pairs card page errors: %s" % ferrs
+        for vw, rows in fit_reports:
+            assert rows, "no mobile cards rendered at %d" % vw
+            for c in rows:
+                assert c["ageW"] > 0 and c["badgeW"] > 0 and c["ageR"] <= c["actL"] + 0.5 and c["ageR"] <= c["mainR"] + 0.5, \
+                    "[pairs card fit] the age must stay left of Trade/Copy at %d: %s" % (vw, c)
+        print("[pairs card fit] age never slides under Trade on mobile cards (360/390), long symbols ellipsised: %s" % [(w, [(c["sym"], c["clip"]) for c in rows]) for w, rows in fit_reports])
         print("[pairs legend] always-visible legend under the subtitle: %s" % [(w, r["h"], r["visible"], r["overflow"], r["updOverlap"]) for w, r in legend_reports])
         for vw, rep in legend_reports:
             assert rep["visible"] and rep["below"] and rep["above"], "legend must sit between the subtitle note and the chain tabs at %d: %s" % (vw, rep)
@@ -25681,6 +25703,11 @@ async def check_exit_failures(p, errors):
         env.holdings = lambda a: (200, {"eth": "0", "tokens": [], "more": False}, 0)
         pg = await env.open("/exit/" + EX_W)
         await pg.wait_for_function("() => /holds no ETH/.test(document.getElementById('exitBody').innerText)", timeout=30000)
+        # ۱۷ دسامبر — یک همگام‌سازیِ حساب (exitSyncAccount) نباید پیامِ کیفِ خالی را با کاشی‌های Unknown عوض کند
+        await pg.evaluate("() => exitSyncAccount()")
+        await pg.wait_for_timeout(300)
+        assert "holds no ETH" in await pg.inner_text("#exitBody") and await pg.evaluate("() => document.querySelectorAll('.exTiles').length") == 0, \
+            "[exit failures] an account sync must keep the empty-wallet message, not repaint 'Unknown · 0 tokens counted'"
         await pg.context.close()
         # ---- همه‌ی کوت‌ها شکست می‌خورند: Unknown، نه صفر؛ شمارش ----
         env.holdings = lambda a: (200, ex_holdings_body(env.tok), 0)

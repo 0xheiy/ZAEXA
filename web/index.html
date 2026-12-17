@@ -10792,7 +10792,9 @@ function exitSyncAccount(){
   const i=$("exitAddr");
   if(!i)return;
   if(account&&!i.value.trim()&&!exitTouched)i.value=account;
-  if(exitState)exitRender();
+  /* ۱۷ دسامبر — کیفِ خالی exitState با rows:[] می‌گذارد و پیامِ «holds no ETH» را نشان می‌دهد؛ رندرِ دوباره اینجا
+     همان پیام را با کاشی‌های «Unknown · 0 tokens counted» جایگزین می‌کرد (یافته‌ی [exit failures] که گاهی شکست می‌خورد). */
+  if(exitState&&exitState.rows&&exitState.rows.length)exitRender();
 }
 function exitBootStart(seg){
   let a="";

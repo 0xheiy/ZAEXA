@@ -411,9 +411,12 @@ h1{font-size:28px;letter-spacing:-.03em;margin:0 0 10px;line-height:1.1}
    مستقیماً در همان contextِ .card با card-link مقایسه می‌شود. */
 .card-inner{position:relative;display:flex;align-items:center;gap:10px;padding:10px 12px}
 .card-main{min-width:0;flex:1}
-.card-row1{display:flex;align-items:center;gap:8px;min-width:0}
-.card-sym{font-weight:700;white-space:nowrap}
-.card-age{margin-left:auto;padding-left:8px;color:var(--tx3);font-size:11px;white-space:nowrap}
+/* ۱۷ دسامبر (ویدیوی گوشیِ حسام): نمادِ بلند + نشانِ «Unknown» خطِ ۱ را از card-main بیرون می‌زد و «1h ago» زیرِ
+   دکمه‌ی Trade می‌رفت. حالا نماد کوتاه می‌شود (…) و اگر باز هم جا نبود، سن به خطِ بعدیِ همان ستون می‌رود — هرگز زیرِ دکمه. */
+.card-row1{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;min-width:0}
+.card-sym{font-weight:700;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.card-row1 .badge{flex:none}
+.card-age{margin-left:auto;padding-left:8px;color:var(--tx3);font-size:11px;white-space:nowrap;flex:none}
 .card-row2{margin-top:4px;font-size:12px;color:var(--tx2);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card-actions{position:relative;z-index:2;display:flex;align-items:center;gap:6px;flex:0 0 auto}
