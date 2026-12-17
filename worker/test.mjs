@@ -20507,6 +20507,17 @@ console.log(fails === 0
   ok(box.includes('class="k">Liquidity</div><div class="v">$250.5K</div>') && box.includes('class="k">FDV</div><div class="v">$9.88M</div>') && box.includes('class="k">Volume 24h</div><div class="v">$123.5K</div>') && !/First check|Exit checks|In Exit Report|tkfPanel|tkfPool/.test(box), T("facts box: Now tiles only"));
   const noTiles = SEO.tokenSeo({ ...meta, liquidity: null, vol24: null, fdvUsd: null }, null, RHL, A, tf);
   ok(!/tkFactsBox/.test(noTiles.facts), T("no meta numbers -> no empty box"));
+  { // ۱۷ دسامبر — توکنِ دارای شناسه‌ی کوین‌گکو: Market cap به‌جای FDVِ فقط-همین-شبکه
+    const cgS = SEO.tokenSeo({ ...meta, cgId: "aerodrome-finance", mcUsd: 52482497.7 }, null, RHL, A, tf);
+    const cgBox = (/<section class="tkFactsBox"[\s\S]*<\/section>/.exec(cgS.facts) || [""])[0];
+    ok(cgBox.includes('class="k">Market cap</div><div class="v">$52.48M</div>') && !/class="k">FDV</.test(cgBox), T("[token facts] a CoinGecko-listed token shows Market cap and no FDV: " + cgBox.slice(0, 400)));
+    const noMc = SEO.tokenSeo({ ...meta, cgId: "aerodrome-finance", mcUsd: null }, null, RHL, A, tf);
+    ok(!/class="k">FDV</.test(noMc.facts) && !/Market cap/.test(noMc.facts), T("[token facts] CoinGecko-listed with no market cap: neither tile, never the per-network FDV"));
+    const pm = (await import("./og.js")).pickTokenMeta({ data: { attributes: { name: "Aerodrome", symbol: "AERO", market_cap_usd: "52482497.69", fdv_usd: "631748768.6", coingecko_coin_id: "aerodrome-finance" } } });
+    ok(pm.cgId === "aerodrome-finance" && Math.round(pm.mcUsd) === 52482498, T("[token facts] pickTokenMeta reads market_cap_usd and coingecko_coin_id"));
+    const bad = (await import("./og.js")).pickTokenMeta({ data: { attributes: { name: "X", symbol: "X", coingecko_coin_id: "<script>" } } });
+    ok(bad.cgId === null && bad.mcUsd === null, T("[token facts] a malformed coingecko_coin_id is dropped"));
+  }
 
   // ogTags: زنجیره روی og:image / og:url / canonical / alt
   const tags = OGM.ogTags(meta, A, "https://zaexa.com", null, RHL, undefined, { title: seo.title, desc: seo.desc });

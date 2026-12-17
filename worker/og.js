@@ -88,12 +88,20 @@ export function pickTokenMeta(body) {
   // FDV عددی (جعبه‌ی Token facts، «Now»): از fdv_usd خودِ GT؛ نبود/غیرمتناهی/≤۰ → null، نه ۰
   const fv = a.fdv_usd;
   const fn = fv == null || (typeof fv === "string" && !fv.trim()) ? NaN : Number(fv);
+  /* ۱۷ دسامبر — مارکت‌کپ و شناسه‌ی کوین‌گکو: برای توکنی که در کوین‌گکو هست، fdv_usdِ GT فقط عرضه‌ی روی همین
+     شبکه را می‌شمارد (AERO: ۶۳۲ میلیون در برابرِ مارکت‌کپِ ۵۲ میلیون) — همان مشکلِ ۵ نوامبرِ اپ؛ جعبه برای این‌ها
+     Market cap نشان می‌دهد و FDV را نه، عیناً مثلِ mcFdvOf در web/index.html */
+  const mv = a.market_cap_usd;
+  const mn = mv == null || (typeof mv === "string" && !mv.trim()) ? NaN : Number(mv);
+  const cgId = typeof a.coingecko_coin_id === "string" && /^[a-z0-9-]{1,80}$/.test(a.coingecko_coin_id) ? a.coingecko_coin_id : null;
   return {
     name: ogClean(a.name, 48),
     symbol: ogClean(a.symbol, 16),
     liquidity: ogBig(a.total_reserve_in_usd),
     liquidityUsd: Number.isFinite(rn) && rn >= 0 ? rn : null,
     fdvUsd: Number.isFinite(fn) && fn > 0 ? fn : null,
+    mcUsd: Number.isFinite(mn) && mn > 0 ? mn : null,
+    cgId,
     vol24: ogBig(a.volume_usd && a.volume_usd.h24),
     decimals,
     priceUsd,

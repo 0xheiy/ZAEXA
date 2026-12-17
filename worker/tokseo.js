@@ -244,9 +244,12 @@ export function tokenFactsBox(meta, vd, chainLabel, addr, tf) {
   const nowLiq = emptyPool ? null : meta.liquidity || null;
   const nowVol = emptyPool ? null : meta.vol24 || null;
   const nowFdv = emptyPool ? null : ogBig(meta.fdvUsd);
+  /* ۱۷ دسامبر — توکنِ دارای شناسه‌ی کوین‌گکو: FDVِ GT (و FDVِ ذخیره‌شده‌ی روزِ اول) فقط عرضه‌ی همین شبکه است → به‌جایش Market cap */
+  const cgTok = !!meta.cgId;
+  const nowMc = emptyPool ? null : ogBig(meta.mcUsd);
   const tiles =
     tile("Liquidity", firstRow ? ogBig(firstRow.reserveUsd) : null, firstDay, nowLiq) +
-    tile("FDV", firstRow ? ogBig(firstRow.fdvUsd) : null, firstDay, nowFdv) +
+    (cgTok ? tile("Market cap", null, null, nowMc) : tile("FDV", firstRow ? ogBig(firstRow.fdvUsd) : null, firstDay, nowFdv)) +
     tile("Volume 24h", firstRow ? ogBig(firstRow.vol24hUsd) : null, firstDay, nowVol);
 
   let pool = "";
