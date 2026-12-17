@@ -25202,6 +25202,26 @@ async def check_mcap_scope(p, errors):
             r3 = await pg.evaluate("k => window.__rows(k)", kind)
             assert r3["Market cap"] == "$70.70B" and r3["FDV"] == "—" and not r3["note"], \
                 "%s: CG failure -> GT market cap, FDV —: %s" % (tag, r3)
+            # [mcap gt fallback] ۱۶ دسامبر: حصاری دور رفتارِ فعلی — /cg/mcap 502 → مارکت‌کپِ GT (۱۲۳۴۵۶۷۸۹) و FDV «—»؛ stale:true عادی؛ در انتظار = همان رفتارِ فعلی (مارکت‌کپِ GT، نه خالی)
+            gtfb = dict(VOL, coingecko_coin_id="gtfb-502-" + kind, market_cap_usd="123456789", fdv_usd="999999999999")
+            await pg.evaluate("([k, a]) => { window.__pend = window.__draw(k, a); }", [kind, gtfb])
+            await cg_wait("gtfb-502-" + kind)
+            rp = await pg.evaluate("k => window.__rows(k)", kind)
+            assert rp["Market cap"] == "$123.46M" and rp["FDV"] == "—" and not rp["note"] and not rp["hidden"], \
+                "[mcap gt fallback] %s: pending shows the existing UI (GT market cap, FDV —, never GT's fdv): %s" % (kind, rp)
+            await answer("gtfb-502-" + kind, 502, {"id": "gtfb-502-" + kind, "mc": None, "fdv": None})
+            await settle(kind, None)
+            rf = await pg.evaluate("k => window.__rows(k)", kind)
+            assert rf["Market cap"] == "$123.46M" and rf["FDV"] == "—" and not rf["note"] and not rf["hidden"], \
+                "[mcap gt fallback] %s: CG 502 -> GT market_cap_usd 123456789 shown, FDV stays — (GT fdv is Base-only): %s" % (kind, rf)
+            gtst = dict(gtfb, coingecko_coin_id="gtfb-stale-" + kind)
+            await pg.evaluate("([k, a]) => { window.__pend = window.__draw(k, a); }", [kind, gtst])
+            await cg_wait("gtfb-stale-" + kind)
+            await answer("gtfb-stale-" + kind, 200, {"id": "gtfb-stale-" + kind, "mc": 5000000, "fdv": 6000000, "at": "2026-12-01T00:00:00Z", "stale": True})
+            await settle(kind, None)
+            rs = await pg.evaluate("k => window.__rows(k)", kind)
+            assert rs["Market cap"] == "$5.00M" and rs["FDV"] == "$6.00M" and not rs["note"], \
+                "[mcap gt fallback] %s: a stale:true 200 is shown normally: %s" % (kind, rs)
             # پ) بدون id: رفتار قبلی، هیچ تماس /cg/mcap
             n0 = await pg.evaluate("() => window.__cgCalls.length")
             imp = dict(VOL, market_cap_usd="72860000000", fdv_usd="4260000000")
@@ -28268,7 +28288,8 @@ async def check_chart_day(p, errors):
             vx, vy = g["vert"][sl]
             assert abs(c[0] - vx) <= 0.75 and abs(c[1] - vy) <= 0.75, "[own markers real shape] the circle sits on the vertex of its slot %s: %s vs %s" % (sl, c, (vx, vy))
         # ۲) زنده ۱D و ۱W
-        await pg.evaluate("() => { const t = Math.floor(Date.now() / 1000) - 5 * 3600; window.__STUB_DAY__.swaps[0].ts = t; window.__STUB_DAY__.swaps[1].ts = t + 3000; window.__DAY.t1 = t; ownCache.clear(); }")
+        # ۱۶ دسامبر: دو معامله ۳۰۰۰ث از هم فاصله دارند؛ با «حالا منهای ۵ ساعت» حدودِ یک‌پنجمِ اجراها هر دو در یک شمعِ ۴ساعته‌ی ۱W می‌افتادند و یک دایره کشیده می‌شد (شکستِ وابسته به ساعت). حالا مرزِ یک شمعِ ۴ساعته وسطِ دو معامله است
+        await pg.evaluate("() => { const t = Math.floor((Math.floor(Date.now() / 1000) - 5 * 3600) / 14400) * 14400 - 1500; window.__STUB_DAY__.swaps[0].ts = t; window.__STUB_DAY__.swaps[1].ts = t + 3000; window.__DAY.t1 = t; ownCache.clear(); }")
         await pg.click("#baseHeroRow [data-dayx]")
         await pg.wait_for_function("() => !zxDay && chartData && !chartData.dated", timeout=20000)
         for tf_ in ("1D", "1W"):

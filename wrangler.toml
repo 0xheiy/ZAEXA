@@ -90,3 +90,9 @@ crons = ["17 * * * *", "47 * * * *", "37 * * * *"]
 [[kv_namespaces]]
 binding = "ZX_KV"
 id = "3735c16a3bec4032859edada86eb9f4d"
+
+# ۱۶ دسامبر — شمارشِ مصرفِ کلیدِ CoinGecko به تفکیکِ مسیر (gt | t-meta | cg-mcap | cron). فقط Analytics Engine، نه KV؛
+# نبودنِ بایندینگ خطا نیست (کد بی‌صدا رد می‌شود و /vd/usage هنوز شمارشِ حافظه را می‌دهد). دیتاست خودش ساخته می‌شود.
+[[analytics_engine_datasets]]
+binding = "CG_USAGE"
+dataset = "zaexa_cg_usage"

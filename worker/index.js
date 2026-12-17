@@ -118,6 +118,37 @@ function makeDeadline(ac, ms) {
   if (!currentPace()) arm();
   return { arm, clear };
 }
+/* ۱۶ دسامبر — شمارشِ مصرفِ کلیدِ CoinGecko، بدونِ KV و بدونِ تماسِ شبکه. هر درخواستی که هدرِ کلید را می‌برد یک رکورد می‌نویسد:
+   Analytics Engine (env.CG_USAGE، اگر بود) + شمارنده‌ی حافظه‌ی همین isolate برای GET /vd/usage. برچسب مسیر: gt | t-meta | cg-mcap | cron | other.
+   کلید، IP و آدرس هرگز اینجا نمی‌آید؛ ASN فقط به‌صورت شمارش (۱۰ تای اول برای هر مسیر). */
+export const HOSTING_ASNS = new Set([16276, 24940, 14061, 16509, 14618, 396982, 8075, 63949, 51167, 20473]);
+const usageMem = { day: "", started: new Date().toISOString(), counts: new Map(), asn: new Map() };
+const USAGE_ASN_CAP = 200;
+function usageDay() { return new Date().toISOString().slice(0, 10); }
+function usageReset(day) { if (usageMem.day !== day) { usageMem.day = day; usageMem.counts = new Map(); usageMem.asn = new Map(); } }
+function cgUsage(env, route, status, asn) {
+  try {
+    const st = String(status), as = asn ? String(asn) : "";
+    usageReset(usageDay());
+    const byStatus = usageMem.counts.get(route) || new Map();
+    byStatus.set(st, (byStatus.get(st) || 0) + 1);
+    usageMem.counts.set(route, byStatus);
+    if (as) {
+      const m = usageMem.asn.get(route) || new Map();
+      if (m.has(as) || m.size < USAGE_ASN_CAP) m.set(as, (m.get(as) || 0) + 1);
+      usageMem.asn.set(route, m);
+    }
+    const ds = env && env.CG_USAGE;
+    if (ds && typeof ds.writeDataPoint === "function") ds.writeDataPoint({ blobs: [route, st, as], doubles: [1], indexes: [route] });
+  } catch (e) { /* شمارنده نباید پاسخ را بشکند */ }
+}
+function usageSnapshot() {
+  usageReset(usageDay());
+  const counts = {}, topAsn = {};
+  for (const [r, m] of usageMem.counts) counts[r] = Object.fromEntries(m);
+  for (const [r, m] of usageMem.asn) topAsn[r] = [...m].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([asn, n]) => ({ asn, n }));
+  return { day: usageMem.day, isolateStartedAt: usageMem.started, counts, topAsn, note: "per-isolate, resets on deploy/evict" };
+}
 async function gtUpstream(rest, env, opts) {
   const key = (env && typeof env.CG_KEY === "string" && env.CG_KEY) || "";
   const sig = opts && opts.signal ? { signal: opts.signal } : {};
@@ -156,8 +187,13 @@ async function gtUpstream(rest, env, opts) {
   if (pc && dl) dl.arm();
   if (key && cgKeyDownUntil <= Date.now()) {
     try {
-      const res = await fetch(UPSTREAM_KEYED + "/" + rest,
-        { headers: { accept: "application/json", "x-cg-demo-api-key": key }, ...sig });
+      const uRoute = reportContext.getStore() ? "cron" : (opts && opts.route) || "other";
+      let res;
+      try {
+        res = await fetch(UPSTREAM_KEYED + "/" + rest,
+          { headers: { accept: "application/json", "x-cg-demo-api-key": key }, ...sig });
+      } catch (e) { cgUsage(env, uRoute, 0, opts && opts.asn); throw e; }
+      cgUsage(env, uRoute, res.status, opts && opts.asn);
       if (res.status === 429 || res.status === 401 || res.status === 403) {
         cgKeyDownUntil = Date.now() + CG_KEY_DOWN_MS; // سقف/کلید خراب → کنار بگذار
       } else {
@@ -573,7 +609,7 @@ async function proxyGt(request, url, ctx, env) {
     /* هیچ‌کدام از هدرهای کاربر (کوکی، Referer، …) به بالادست نمی‌رود؛ هدرها
        در gtUpstream از نو ساخته می‌شوند. کلید فقط در هدر است — نه در URL
        (وگرنه در کش و در لاگ‌ها می‌نشست) و نه در هیچ پاسخی که برمی‌گردانیم. */
-    ({ res: up, src } = await gtUpstream(restQ, env));
+    ({ res: up, src } = await gtUpstream(restQ, env, { route: "gt", asn: request.cf?.asn }));
   } catch (e) {
     return fail(502, "the price service is unreachable");
   }
@@ -662,7 +698,7 @@ export const VD_CACHE_HOST = "zaexa-verdict.internal";
    signal.aborted می‌گوید تایم‌اوت بود یا نه) از «بدنه‌ی غیرقابلِ‌پارس/شکلِ
    بد» فقط با دو مرحله‌ی جدا ممکن است — یک try مشترک هر دو را زیرِ یک
    catch گم می‌کرد. */
-async function ogFetchMetaDetail(addr, env, chainKey) {
+async function ogFetchMetaDetail(addr, env, chainKey, asn) {
   // شبکه از رویِ خودِ آدرس، نه از رویِ OG_NETWORK — از امروز این تابع هم
   // برای Base هم برای سولانا صدا زده می‌شود (/t/<mint سولانا> دیگر ۴۰۴
   // نمی‌گیرد)، و همین یک خط بدونِ هیچ تغییری هر دو را درست می‌فهمد.
@@ -693,7 +729,7 @@ async function ogFetchMetaDetail(addr, env, chainKey) {
   try {
     let up;
     try {
-      ({ res: up } = await gtUpstream(rest, env, { signal: ac.signal, dl }));
+      ({ res: up } = await gtUpstream(rest, env, { signal: ac.signal, dl, route: "t-meta", asn }));
     } catch (e) {
       out = { meta: null, why: ac.signal.aborted ? "meta:timeout" : "meta:0" };
     }
@@ -753,8 +789,8 @@ async function dsFetchMeta(addr, chain, env) {
   }
 }
 
-async function ogFetchMeta(addr, env, chainKey) {
-  return (await ogFetchMetaDetail(addr, env, chainKey)).meta;
+async function ogFetchMeta(addr, env, chainKey, asn) {
+  return (await ogFetchMetaDetail(addr, env, chainKey, asn)).meta;
 }
 
 /* نسخه‌ی دسته‌ایِ ogFetchMetaDetail — فقط Base، فقط برایِ گذرِ گزارش (worker/
@@ -3054,7 +3090,7 @@ async function diagSrc(env) {
     { accept: "application/json", "x-zaexa-relay": rl.key }, false) : Promise.resolve({ s: "unset" });
   const cmcK = cmcKey(env);
   const [cg, gt, ds, relay, cmc] = await Promise.all([
-    key ? probe(UPSTREAM_KEYED + "/" + rest, { accept: "application/json", "x-cg-demo-api-key": key }, true)
+    key ? probe(UPSTREAM_KEYED + "/" + rest, { accept: "application/json", "x-cg-demo-api-key": key }, true).then((o) => { cgUsage(env, "other", o.s); return o; })
         : Promise.resolve({ s: "nokey", code: null }),
     probe(UPSTREAM_FREE + "/" + rest, { accept: "application/json" }, false),
     probe("https://api.dexscreener.com/token-pairs/v1/base/0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
@@ -3112,6 +3148,9 @@ async function diagVerdict(request, url, env, ctx) {
   /* GET /vd/sitemap — فقط شمارش‌ها (هرگز آدرس) از ۱۶ شاردِ ایندکسِ توکن، برای دیدنِ اثرِ فیلترِ
      سایت‌مپ. همان سطلِ نرخِ «vd» بالا؛ JSON یک ساعت در Cache API می‌ماند. خطای KV → ۵۰۳ بی‌کش. */
   if (url.pathname === "/vd/sitemap") return sitemapStatsResponse(env, ctx);
+
+  /* GET /vd/usage — شمارش‌های درون‌حافظه‌ی همین isolate از درخواست‌های کلیددار (روز UTC ← مسیر ← status). بدونِ کلید/IP؛ ASN فقط شمارشِ ۱۰ تای اول. */
+  if (url.pathname === "/vd/usage") return vdDone(200, usageSnapshot());
 
   const addr = url.pathname.slice("/vd/".length);
   const chain = chainOf(addr);
@@ -4565,6 +4604,7 @@ async function cgMcapRoute(request, url, ctx, env) {
   let r = null;
   if (key && cgKeyDownUntil <= Date.now()) {
     r = await cgMcapCall(CG_MARKETS_URL + q, { accept: "application/json", "x-cg-demo-api-key": key });
+    cgUsage(env, "cg-mcap", r.status, request.cf?.asn);
     if (r.status === 429 || r.status === 401 || r.status === 403) { cgKeyDownUntil = Date.now() + CG_KEY_DOWN_MS; r = null; }
   }
   if (!r || !r.body) {
@@ -5126,7 +5166,10 @@ async function cgGetJson(url, env, maxBytes) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), EXIT_KNOWN_TIMEOUT_MS);
   try {
-    const res = await fetch(url, { headers: key ? { accept: "application/json", "x-cg-demo-api-key": key } : { accept: "application/json" }, signal: ac.signal });
+    let res;
+    try { res = await fetch(url, { headers: key ? { accept: "application/json", "x-cg-demo-api-key": key } : { accept: "application/json" }, signal: ac.signal }); }
+    catch (e) { if (key) cgUsage(env, reportContext.getStore() ? "cron" : "other", 0); throw e; }
+    if (key) cgUsage(env, reportContext.getStore() ? "cron" : "other", res.status);
     if (!res.ok || !res.body) return null;
     const chunks = []; let n = 0;
     const rd = res.body.getReader();
@@ -5976,13 +6019,19 @@ export default {
       /* ۲۷ نوامبر: زنجیره‌ی صفحه — فقط ?chain=robinhood روی آدرسِ EVM آن را Robinhood می‌کند؛ بقیه‌ی مقدارها نادیده‌اند */
       const pageChain = pageChainOf(addr, url.searchParams);
       // خزنده‌ی ایندکس: فقط از KV، صفر تماسِ بالادستی، و سهمیه‌ی «og» را مصرف نمی‌کند
-      if (isIndexCrawler(request.headers.get("user-agent") || "")) {
+      /* ۱۶ دسامبر — ترتیبِ شرط‌ها: ۱) خزنده‌ی ایندکس (UA) ۲) رباتِ پیش‌نمایش (PREVIEW_UA) همیشه مسیرِ زنده‌ی کارتِ OG را می‌گیرد، حتی از ASNِ ابری و بدونِ سقفِ tpage
+         ۳) ASNِ میزبانی (HOSTING_ASNS) ۴) سقفِ tpage (۱۰ در دقیقه برای هر IP) — فقط وقتی تا اینجا کسی مسیرِ فقط-KV نشده، پس سهمیه‌اش را فقط درخواستِ کلیددار می‌خورد.
+         هیچ‌کدام بلاک نیست: صفحه کامل ۲۰۰ می‌شود، فقط متای سروری تازه گرفته نمی‌شود. */
+      const ua = request.headers.get("user-agent") || "";
+      const kvOnly = isIndexCrawler(ua)
+        || (!PREVIEW_UA.test(ua) && (HOSTING_ASNS.has(Number(request.cf?.asn)) || !rateOk(request, "tpage", 10, 60000)));
+      if (kvOnly) {
         const storedP = crawlerStored(addr, pageChain, env, deadlineAt).catch(() => ({ meta: null, vd: null, tf: null }));
         const res = selfCanonical(denyFraming(await env.ASSETS.fetch(new Request(new URL("/app", url), request))), url);
         const chainLbl = pageChain === "solana" ? "Solana" : pageChain === "robinhood" ? "Robinhood Chain" : "Base";
         return injectOg(res, url, addr, storedP.then((s) => s.meta), storedP.then((s) => s.vd), chainLbl, storedP.then((s) => s.tf));
       }
-      const metaPromise = withinLimit ? ogFetchMeta(addr, env, pageChain) : null;
+      const metaPromise = withinLimit ? ogFetchMeta(addr, env, pageChain, request.cf?.asn) : null;
       /* verdict فقط بعد از متادیتا معنا دارد (به decimals/priceUsd همان
          نیاز دارد)، پس زنجیر می‌شود، نه موازیِ کامل — ولی چون خودش هم یک
          Promise جداست، صفحه هنوز پشتِ آن صف نمی‌ایستد؛ هر دو Promise با

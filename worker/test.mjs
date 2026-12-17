@@ -20810,6 +20810,79 @@ await runBadgesCases(ok, worker);
   console.log("[crawler] index crawlers (UA bot/crawl/spider/slurp/headless, minus link-preview bots) get /t/ pages built only from stored KV rows with zero upstream fetches and /og/t/ redirects to the generic card; users and preview bots keep the live path; robinhood and empty rows give no meta");
 }
 
+/* [cg quota] ۱۶ دسامبر — ASNِ میزبانی و سقفِ tpage روی /t/ مسیرِ فقط-KV می‌گیرند (بدونِ بلاک)، رباتِ پیش‌نمایش دست‌نخورده؛ و شمارشِ مصرفِ کلید */
+{
+  const IDXQ = await import("./index.js");
+  const savedFetchQ = globalThis.fetch; globalThis.fetch = trackingFetch;
+  const T = (m) => "[cg quota] " + m;
+  const A = "0x" + "cd".repeat(20);
+  const UA_CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+  const UA_TG = "TelegramBot (like TwitterBot)";
+  const HTML = { fetch: async () => new Response("<html><head><title>x</title></head><body>app</body></html>", { status: 200, headers: { "content-type": "text/html" } }) };
+  const withCf = (req, cf) => { Object.defineProperty(req, "cf", { value: cf }); return req; };
+  const tPage = (ua, ip, asn, e) => { sent = []; return worker.fetch(withCf(new Request(ORIGIN + "/t/" + A, { headers: { "user-agent": ua, "cf-connecting-ip": ip } }), asn === undefined ? {} : { asn }), e || { ASSETS: HTML }, {}); };
+  ok(IDXQ.HOSTING_ASNS instanceof Set && [16276, 24940, 14061, 16509, 14618, 396982, 8075, 63949, 51167, 20473].every((n) => IDXQ.HOSTING_ASNS.has(n)) && IDXQ.HOSTING_ASNS.size === 10, T("HOSTING_ASNS is the ten listed numbers"));
+  reply = json({ data: {} });
+  let res = await tPage(UA_CHROME, "198.51.100.1", 16276);
+  ok(res.status === 200 && sent.length === 0, T("Chrome from OVH (16276) -> 200, ZERO upstream fetches, got " + res.status + "/" + sent.length));
+  ok((await res.text()).includes("app"), T("hosting-ASN page still carries the app HTML"));
+  res = await tPage(UA_CHROME, "198.51.100.2", 12880);
+  ok(res.status === 200 && sent.length >= 1, T("Chrome from a normal ASN (12880) -> normal path, fetches " + sent.length));
+  res = await tPage(UA_TG, "198.51.100.3", 16509);
+  ok(res.status === 200 && sent.length >= 1, T("TelegramBot from Amazon (16509) keeps the full OG path, fetches " + sent.length));
+  // سقف tpage: ده درخواست اول عادی، یازدهم فقط-KV؛ رباتِ پیش‌نمایش از سقفِ tpage معاف است
+  const nSent = [];
+  for (let i = 1; i <= 11; i++) { await tPage(UA_CHROME, "198.51.100.50", 12880); nSent.push(sent.length); }
+  ok(nSent.slice(0, 10).every((n) => n >= 1) && nSent[10] === 0, T("requests 1-10 per minute per IP are live, the 11th is KV-only: " + JSON.stringify(nSent)));
+  await tPage(UA_TG, "198.51.100.50", 12880);
+  ok(sent.length >= 1, T("a preview bot is not held back by the tpage bucket"));
+  // ASN ناشناخته / نبودنِ cf
+  res = await tPage(UA_CHROME, "198.51.100.4", undefined);
+  ok(res.status === 200 && sent.length >= 1, T("no request.cf -> normal path"));
+
+  // شمارشِ مصرف
+  const pts = [];
+  const CG_USAGE = { writeDataPoint: (p) => pts.push(p) };
+  const KENV = { ASSETS: HTML, CG_KEY: "SECRET-KEY-VALUE", CG_USAGE };
+  reply = json({ data: [] }); sentHeaders = [];
+  res = await worker.fetch(withCf(new Request(ORIGIN + "/gt/networks/base/tokens/0xabc", { headers: { "cf-connecting-ip": "198.51.100.60" } }), { asn: 12880 }), KENV, {});
+  ok(res.status === 200 && pts.length === 1 && pts[0].blobs[0] === "gt" && pts[0].blobs[1] === "200" && pts[0].blobs[2] === "12880" && pts[0].doubles[0] === 1 && pts[0].indexes[0] === "gt", T("keyed /gt writes one data point {gt,200,12880}: " + JSON.stringify(pts)));
+  ok(sentHeaders[0] && sentHeaders[0]["x-cg-demo-api-key"] === "SECRET-KEY-VALUE", T("key still travels in the header"));
+  pts.length = 0;
+  reply = json({ data: {} }, 429);
+  await worker.fetch(withCf(new Request(ORIGIN + "/gt/networks/base/tokens/0xdef", { headers: { "cf-connecting-ip": "198.51.100.61" } }), {}), KENV, {});
+  ok(pts.length === 1 && pts[0].blobs[0] === "gt" && pts[0].blobs[1] === "429" && pts[0].blobs[2] === "", T("a 429 from the keyed call is recorded with its status: " + JSON.stringify(pts)));
+  pts.length = 0; IDXQ._cgKeyDownUntil(0);   // the 429 above put the key into its cool-down
+  reply = json({ data: {} });
+  await tPage(UA_CHROME, "198.51.100.62", 12880, KENV);
+  ok(pts.some((p) => p.blobs[0] === "t-meta" && p.blobs[1] === "200" && p.blobs[2] === "12880"), T("/t/ meta records route t-meta: " + JSON.stringify(pts)));
+  pts.length = 0;
+  await tPage(UA_CHROME, "198.51.100.63", 16276, KENV);
+  ok(pts.length === 0, T("hosting-ASN /t/ makes no keyed call and writes no data point"));
+  pts.length = 0;
+  reply = json([{ id: "tether", market_cap: 1, fully_diluted_valuation: 2 }]);
+  await worker.fetch(withCf(new Request(ORIGIN + "/cg/mcap/tether", { headers: { "cf-connecting-ip": "198.51.100.64" } }), { asn: 14061 }), KENV, {});
+  ok(pts.length === 1 && pts[0].blobs[0] === "cg-mcap" && pts[0].blobs[1] === "200" && pts[0].blobs[2] === "14061", T("/cg/mcap records cg-mcap: " + JSON.stringify(pts)));
+  // بدونِ بایندینگ: خطا نیست
+  reply = json({ data: [] });
+  reply = json({ data: [] });
+  res = await worker.fetch(new Request(ORIGIN + "/gt/networks/base/tokens/0xabc2", { headers: { "cf-connecting-ip": "198.51.100.65" } }), { ASSETS: HTML, CG_KEY: "SECRET-KEY-VALUE" }, {});
+  ok(res.status === 200, T("works with env.CG_USAGE absent"));
+  // بایندینگِ خراب: پرتاب نباید پاسخ را بشکند
+  reply = json({ data: [] });
+  res = await worker.fetch(new Request(ORIGIN + "/gt/networks/base/tokens/0xabc3", { headers: { "cf-connecting-ip": "198.51.100.66" } }), { ASSETS: HTML, CG_KEY: "SECRET-KEY-VALUE", CG_USAGE: { writeDataPoint() { throw new Error("boom"); } } }, {});
+  ok(res.status === 200, T("a throwing writeDataPoint does not break the response"));
+  // /vd/usage
+  res = await worker.fetch(new Request(ORIGIN + "/vd/usage", { headers: { "cf-connecting-ip": "198.51.100.70" } }), KENV, {});
+  const ut = await res.text(); const uj = JSON.parse(ut);
+  ok(res.status === 200 && res.headers.get("cache-control") === "no-store", T("/vd/usage 200 + no-store"));
+  ok(/^\d{4}-\d\d-\d\d$/.test(uj.day) && typeof uj.isolateStartedAt === "string" && uj.note === "per-isolate, resets on deploy/evict", T("/vd/usage shape: " + ut.slice(0, 200)));
+  ok(uj.counts.gt && uj.counts.gt["200"] >= 1 && uj.counts.gt["429"] >= 1 && uj.counts["t-meta"] && uj.counts["cg-mcap"], T("/vd/usage counts per route/status: " + JSON.stringify(uj.counts)));
+  ok(!ut.includes("SECRET-KEY-VALUE") && !/198\.51\.100\./.test(ut), T("/vd/usage exposes no key and no IP"));
+  globalThis.fetch = savedFetchQ;
+  console.log("[cg quota] hosting ASNs and the 11th /t/ request per minute take the KV-only path (never blocked), preview bots keep the full OG path, keyed calls are counted per route (gt, t-meta, cg-mcap) via CG_USAGE and /vd/usage without exposing keys or IPs");
+}
+
 /* ---- [rh vd] Robinhood: حکمِ فروشِ سمتِ سرور — فقط sell یا نامعلوم، هرگز nosell ---- */
 {
   const rh = await import("./verdict_rh.js");
@@ -21549,7 +21622,8 @@ await runBadgesCases(ok, worker);
     let last = null;
     for (let i = 0; i < 130; i++) last = await get("/t/" + MIXED, undefined, "203.0.113.250");
     const h = await last.text();
-    ok(last.status === 200 && h.includes('<link data-og rel="canonical"') && JSON.stringify(canons(h)) === JSON.stringify(["https://zaexa.com/t/" + MIXED]), T("/t/<addr> over the rate limit (no injection, !withinLimit) points at itself, address case as in the path: " + JSON.stringify(canons(h)))); }
+    /* 16 Dec: after 10 hits/min the tpage bucket sends this IP down the KV-only path (injectOg writes the canonical itself, no data-og marker) — still exactly one self-canonical */
+    ok(last.status === 200 && JSON.stringify(canons(h)) === JSON.stringify(["https://zaexa.com/t/" + MIXED]), T("/t/<addr> over the rate limit (no injection, !withinLimit) points at itself, address case as in the path: " + JSON.stringify(canons(h)))); }
   // د) توکنِ نامعتبر: ۴۰۴ بدونِ canonical
   { const r = await get("/t/notanaddress");
     const h = await r.text();
