@@ -2228,6 +2228,12 @@ function isSolidlyReqId(id) { return PROBE_KIND_BY_ID.get(id) === "SOLIDLY"; }
 {
   const { RL_LIMIT: RL, PATH_OK: PATH_OK_2 } = await import("./index.js");
   const ADDR = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+  { // ۱۷ دسامبر — ۳۰ مینتِ سولانا (۴۴ نویسه) در یک tokens/multi باید بگذرد؛ قبلاً سقفِ ۱۲۰۰ ردش می‌کرد
+    const mint = "So11111111111111111111111111111111111111112";
+    const thirty = Array.from({ length: 30 }, () => mint + "x").map(m => m.slice(0, 44)).join(",");
+    ok(thirty.length >= 1340 && PATH_OK_2.test("networks/solana/tokens/multi/" + thirty), "[gt path] 30 Solana mints in one tokens/multi segment must be accepted (len " + thirty.length + ")");
+    ok(!PATH_OK_2.test("networks/solana/tokens/multi/" + "a".repeat(1401)), "[gt path] a segment over 1400 characters is still refused");
+  }
 
   // الف) شکلِ درست، متادیتا موفق؛ همان fetch جعلی برای هر تلاشِ RPC هم
   // صدا زده می‌شود ولی هیچ‌وقت شکلِ یک batch واقعی را ندارد → v:null.
