@@ -20876,7 +20876,7 @@ await runBadgesCases(ok, worker);
   res = await worker.fetch(new Request(ORIGIN + "/vd/usage", { headers: { "cf-connecting-ip": "198.51.100.70" } }), KENV, {});
   const ut = await res.text(); const uj = JSON.parse(ut);
   ok(res.status === 200 && res.headers.get("cache-control") === "no-store", T("/vd/usage 200 + no-store"));
-  ok(/^\d{4}-\d\d-\d\d$/.test(uj.day) && typeof uj.isolateStartedAt === "string" && uj.note === "per-isolate, resets on deploy/evict", T("/vd/usage shape: " + ut.slice(0, 200)));
+  ok(/^\d{4}-\d\d-\d\d$/.test(uj.day) && typeof uj.isolateStartedAt === "string" && !uj.isolateStartedAt.startsWith("1970") && uj.isolateStartedAt !== "" && uj.note === "per-isolate, resets on deploy/evict", T("/vd/usage shape: " + ut.slice(0, 200)));
   ok(uj.counts.gt && uj.counts.gt["200"] >= 1 && uj.counts.gt["429"] >= 1 && uj.counts["t-meta"] && uj.counts["cg-mcap"], T("/vd/usage counts per route/status: " + JSON.stringify(uj.counts)));
   ok(!ut.includes("SECRET-KEY-VALUE") && !/198\.51\.100\./.test(ut), T("/vd/usage exposes no key and no IP"));
   globalThis.fetch = savedFetchQ;

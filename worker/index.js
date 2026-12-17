@@ -122,10 +122,11 @@ function makeDeadline(ac, ms) {
    Analytics Engine (env.CG_USAGE، اگر بود) + شمارنده‌ی حافظه‌ی همین isolate برای GET /vd/usage. برچسب مسیر: gt | t-meta | cg-mcap | cron | other.
    کلید، IP و آدرس هرگز اینجا نمی‌آید؛ ASN فقط به‌صورت شمارش (۱۰ تای اول برای هر مسیر). */
 export const HOSTING_ASNS = new Set([16276, 24940, 14061, 16509, 14618, 396982, 8075, 63949, 51167, 20473]);
-const usageMem = { day: "", started: new Date().toISOString(), counts: new Map(), asn: new Map() };
+// ۱۷ دسامبر: در سطحِ ماژولِ ورکر ساعت صفر است (۱۹۷۰ نشان می‌داد)؛ زمانِ شروع در اولین استفاده داخلِ درخواست ثبت می‌شود
+const usageMem = { day: "", started: "", counts: new Map(), asn: new Map() };
 const USAGE_ASN_CAP = 200;
 function usageDay() { return new Date().toISOString().slice(0, 10); }
-function usageReset(day) { if (usageMem.day !== day) { usageMem.day = day; usageMem.counts = new Map(); usageMem.asn = new Map(); } }
+function usageReset(day) { if (!usageMem.started) usageMem.started = new Date().toISOString(); if (usageMem.day !== day) { usageMem.day = day; usageMem.counts = new Map(); usageMem.asn = new Map(); } }
 function cgUsage(env, route, status, asn) {
   try {
     const st = String(status), as = asn ? String(asn) : "";
