@@ -7113,6 +7113,42 @@ async def check_stocks(p, errors):
             await pg.context.close()
     print("[stocks edges] 1280 and 390, light and dark: title, lede and first column start 20px from the card's left edge; all 39 Trade buttons end 20px from its right edge; no horizontal page scroll")
 
+    # ---- [stocks lede fold] ۱۸ دسامبر: گوشی = دو خط + دکمه؛ ۳۶۰px = جدول داخلِ کارت (با is_mobile تا اسکرول‌بار عرض را نخورد) ----
+    FOLD_JS = """() => { const l = document.getElementById('stkLede'), m = document.getElementById('stkLedeMore'), c = document.querySelector('#view-stocks .card').getBoundingClientRect(),
+        lh = parseFloat(getComputedStyle(l).lineHeight);
+        return {lines: Math.round(l.clientHeight / lh), cut: l.scrollHeight > l.clientHeight + 2, txt: l.textContent, btn: getComputedStyle(m).display, label: m.textContent,
+                exp: m.getAttribute('aria-expanded'), h: m.getBoundingClientRect().height, table: c.right - document.getElementById('stkTable').getBoundingClientRect().right,
+                trade: Math.min(...[...document.querySelectorAll('#view-stocks .trade')].map(t => c.right - t.getBoundingClientRect().right)),
+                star: document.querySelector('#view-stocks tr[data-sym] .stkStar').getBoundingClientRect().left - c.left, sw: document.documentElement.scrollWidth, iw: innerWidth}; }"""
+    for chain in ("base", "robinhood", "solana"):
+        for vw, vh in ((390, 844), (360, 780)):
+            for scheme in ("light", "dark"):
+                tag = "[stocks lede fold] %s %d %s" % (chain, vw, scheme)
+                ctx = await b.new_context(viewport={"width": vw, "height": vh}, color_scheme=scheme, is_mobile=True, has_touch=True)
+                pg = await ctx.new_page()
+                pg.on("pageerror", lambda e: errs.append("PAGEERROR %s" % e))
+                await pg.add_init_script(STK_INIT_JS % _stkjson.dumps(stk_cfg()))
+                await pg.goto(URL.rsplit("#", 1)[0] + "#stocks")
+                await stk_wait_loaded(pg)
+                if chain != "base":
+                    await pg.evaluate("c => { document.getElementById('stkLede').textContent = c === 'solana' ? STK_LEDE_SOL : STK_LEDE_RH; }", chain)
+                f = await pg.evaluate(FOLD_JS)
+                assert f["lines"] == 2 and f["cut"] and f["btn"] != "none" and f["label"] == "Read more" and f["exp"] == "false" and f["h"] >= 32, "%s: folded to two lines with a button: %s" % (tag, f)
+                assert f["table"] >= -0.5 and f["trade"] >= 13.5 and f["star"] >= 13.5 and f["sw"] <= f["iw"], "%s: the table and every Trade button stay inside the card: %s" % (tag, f)
+                await pg.click("#stkLedeMore")
+                o = await pg.evaluate(FOLD_JS)
+                assert o["lines"] > 4 and not o["cut"] and o["label"] == "Show less" and o["exp"] == "true" and o["txt"] == f["txt"], "%s: the whole text opens: %s" % (tag, o)
+                await pg.click("#stkLedeMore")
+                z = await pg.evaluate(FOLD_JS)
+                assert z["lines"] == 2 and z["exp"] == "false" and z["label"] == "Read more", "%s: folds again: %s" % (tag, z)
+                await ctx.close()
+    pg = await stk_open(b, 1280, 800, "light", errs)
+    await stk_wait_loaded(pg)
+    f = await pg.evaluate(FOLD_JS)
+    assert f["btn"] == "none" and not f["cut"], "[stocks lede fold] desktop keeps the whole text and no button: %s" % f
+    await pg.context.close()
+    print("[stocks lede fold] phones (390 and 360, light and dark, all three networks' texts): two lines plus Read more / Show less with aria-expanded, full text always in the DOM; at 360 the table and all Trade buttons stay inside the card; desktop unchanged")
+
     # ---- [stocks fail] ----
     pg = await stk_open(b, 1280, 800, "light", errs, cfg=stk_cfg(failQuote=["NVDAc"], failGt=True))
     await stk_wait_loaded(pg, vol=False)
@@ -11217,6 +11253,7 @@ async def main():
         await check_stock_stats(p, errors)
         await check_exit_near_empty(p, errors)
         await check_report_near_empty(p, errors)
+        await check_report_rh(p, errors)
         await check_flow_established(p, errors)
         await check_flow_header_stable(p, errors)
         await check_exit_header_icons(p, errors)
@@ -29217,6 +29254,73 @@ async def check_exit_near_empty(p, errors):
         await b.close()
         srv.shutdown()
 
+
+
+async def check_report_rh(p, errors):
+    """[report rh] ۱۸ دسامبر — بخش و چیپِ Robinhood در صفحه‌ی گزارش، با ردیف‌های شکلِ سندِ زنده (report-rh:<date>)."""
+    import json as _j, subprocess, tempfile
+    worker_dir = os.path.join(HERE, "..", "..", "worker")
+    out = os.path.join(tempfile.mkdtemp(prefix="rrh_"), "r.html")
+    gen = r"""
+    import fs from "node:fs";
+    import { renderReportPage, dayCounts, addDays } from "./report_page.js";
+    import { publishGuardRow } from "./report.js";
+    import { publishRhRow } from "./report_rh.js";
+    const D = "2026-12-17", a = (n) => "0x" + n.toString(16).padStart(40, "0");
+    const base = Array.from({ length: 30 }, (_, i) => publishGuardRow({ chain: "base", address: a(100 + i), symbol: "B" + i, name: "Base " + i, v: "sell", checkKind: "sell-quote",
+      checkedAt: D + "T10:00:00.000Z", reserveUsd: 9000 + i * 700, dex: "aerodrome", why: null, ret: 97 }, undefined));
+    const sol = Array.from({ length: 9 }, (_, i) => publishGuardRow({ chain: "solana", address: "S" + i + "x".repeat(40), symbol: "S" + i, name: "Sol " + i, v: "sell", checkKind: "roundtrip", checkedAt: D + "T11:00:00.000Z", reserveUsd: 8000, why: null }, undefined));
+    const R = (n, x) => publishRhRow(Object.assign({ chain: "robinhood", address: a(500 + n), symbol: "RH" + n, name: "Robin " + n, v: "sell", checkKind: "sell-quote", checkedAt: D + "T00:37:47.823Z",
+      poolCreatedAt: D + "T00:29:28Z", priceUsd: 0.00001, reserveUsd: 9895.4653, vol24hUsd: 369.7, fdvUsd: 10316.3, dex: "uniswap-v2-robinhood", why: null, buyers24: 13, sellers24: 5, ret: 97.9 }, x));
+    const rh = [R(1), R(2, { symbol: "MANDY", name: "Project Mandy", buyers24: 6, sellers24: 0, traders: "few", reserveUsd: 153820.68, ret: 99.2 }),
+      R(3, { v: null, why: "rh:no-quote", reserveUsd: 41356193, dex: "uniswap-v4-robinhood", ret: undefined }), R(4, { v: null, why: "rh:near-empty", ret: undefined }),
+      R(5, { buyers24: 1, sellers24: 1, traders: "few" })];
+    const hist = [];
+    for (let d = 13; d >= 0; d--) hist.push(d ? { date: addDays(D, -d), b: 90, bSell: 60 + d, bNo: d % 3, bNa: 20, bEmpty: 1, bFollowed: 9 } : dayCounts(D, base));
+    fs.writeFileSync(process.argv[1], renderReportPage({ date: D, today: D, firstDate: "2026-09-08", rows: base.concat(sol), history: hist, rhRows: rh }));
+    """
+    r = subprocess.run(["node", "--input-type=module", "-e", gen, out], capture_output=True, text=True, cwd=worker_dir)
+    assert r.returncode == 0, "[report rh] could not render the fixture page:\n%s" % r.stderr
+    b = await p.chromium.launch()
+    errs = []
+    os.makedirs("/tmp/shots", exist_ok=True)
+    try:
+        for vw, vh in ((1280, 900), (390, 844), (360, 780)):
+            for theme in ("light", "dark"):
+                tag = "[report rh] %d %s" % (vw, theme)
+                ctx = await b.new_context(viewport={"width": vw, "height": vh}, is_mobile=vw < 700, has_touch=vw < 700)
+                pg = await ctx.new_page()
+                pg.on("pageerror", lambda e: errs.append("PAGEERROR %s" % e))
+                await pg.route("http://**", lambda r_: asyncio.ensure_future(r_.abort()))
+                await pg.route("https://**", lambda r_: asyncio.ensure_future(r_.abort()))
+                await pg.add_init_script("try{localStorage.setItem('zaexa.theme.v1','%s')}catch(e){}" % theme)
+                await pg.goto("file://" + out)
+                await pg.wait_for_selector("#tb tr", timeout=10000)
+                assert await pg.evaluate("() => document.documentElement.dataset.theme") == theme, "%s: theme" % tag
+                g = await pg.evaluate("""() => { const t = [...document.querySelectorAll('#rhChain .tile')]; const q = document.documentElement;
+                    return {n: t.map(x => x.querySelector('b').textContent), cut: t.some(x => x.scrollWidth > x.clientWidth + 1), sw: q.scrollWidth, iw: innerWidth,
+                            chips: [...document.querySelectorAll('#filters .chip')].map(x => x.textContent)}; }""")
+                assert g["n"] == ["5", "3", "2"] and not g["cut"] and g["sw"] <= g["iw"], "%s: tiles 5/3/2, nothing cut, no sideways scroll: %s" % (tag, g)
+                assert g["chips"][:4] == ["All chains44", "Base30", "Solana9", "Robinhood5"], "%s: chain chips: %s" % (tag, g["chips"])
+                await pg.locator("#rhChain").scroll_into_view_if_needed()
+                await pg.evaluate("() => scrollTo(0, document.getElementById('rhChain').getBoundingClientRect().top + scrollY - 260)")
+                await pg.wait_for_timeout(120)
+                await pg.screenshot(path="/tmp/shots/report_rh_tiles_%d_%s.png" % (vw, theme))
+                await pg.click("#filters .chip[data-k=robinhood]")
+                rows = await pg.evaluate("""() => [...document.querySelectorAll('#tb tr')].map(tr => ({c: [...tr.children].map(x => x.textContent), href: (tr.querySelector('a.go') || {}).href || ''}))""")
+                assert len(rows) == 5 and all("Robinhood" in x["c"][0] and x["href"].endswith("?chain=robinhood") for x in rows), "%s: five rows linking to the Robinhood token page: %s" % (tag, rows)
+                v = [x["c"][1] for x in rows]
+                assert v[0] == "\u2713 Sell route quoted" and v[1] == "\u2713 Sell route quotedFew traders in 24h: 6 buyers, 0 sellers" and v[4].endswith("1 buyer, 1 seller"), "%s: sell cells: %s" % (tag, v)
+                assert v[2].startswith("? Could not be checked") and "not proof" in v[2] and rows[2]["c"][3] == "\u2014", "%s: no quote = not checked, and the claimed $41M pool is not shown: %s" % (tag, rows[2])
+                assert not any("No sell route" in x for x in v), "%s: never a 'No sell route' verdict here: %s" % (tag, v)
+                await pg.evaluate("() => scrollTo(0, document.getElementById('filters').getBoundingClientRect().top + scrollY - 150)")
+                await pg.wait_for_timeout(120)
+                await pg.screenshot(path="/tmp/shots/report_rh_table_%d_%s.png" % (vw, theme))
+                await ctx.close()
+        assert not errs, "[report rh] page errors: %s" % errs
+        print("[report rh] 1280, 390 and 360, light and dark: Robinhood Chain tiles and chip, sell rows with few-traders counts, a missing quote is 'could not be checked' without the claimed pool size, links carry ?chain=robinhood, no sideways scroll")
+    finally:
+        await b.close()
 
 
 async def check_report_near_empty(p, errors):

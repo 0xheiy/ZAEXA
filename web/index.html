@@ -2162,6 +2162,18 @@ html[data-rh] .mktSwitch a[data-mkt="pairs"]{pointer-events:none;opacity:.55}
 #view-stocks .trade{display:inline-block;gap:0;margin:0;padding:7px 16px;border:0;border-radius:999px;font-size:13px;font-weight:650;line-height:1.3;color:var(--on-acc);background:var(--grad);cursor:pointer}
 #view-stocks .note{margin:0;padding:0 6px;border-radius:0;font-size:12px;color:var(--tx3);line-height:1.55}
 @media(max-width:720px){#view-stocks .colVol,#view-stocks .refGap{display:none}#view-stocks td,#view-stocks th{padding:10px 6px}#view-stocks th:first-child,#view-stocks td:first-child{padding-left:20px}#view-stocks th:last-child,#view-stocks td:last-child{padding-right:20px}#view-stocks .trade{padding:7px 12px}}
+/* ۱۸ دسامبر — گوشی: متنِ بالای فهرست دو خط + «Read more»؛ زیرِ ۳۸۰px جدول ۱۵px از کارت بیرون می‌زد (Trade لبِ کارت) */
+#view-stocks .ledeMore{display:none}
+@media(max-width:720px){
+#view-stocks #stkLede:not(.open){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+#view-stocks #stkLede{margin-bottom:2px}
+#view-stocks .ledeMore{display:inline-flex;align-items:center;min-height:32px;margin:0 20px 8px;padding:0;border:0;background:none;box-shadow:none;color:var(--acc);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+}
+@media(max-width:380px){
+#view-stocks td,#view-stocks th{padding-left:4px;padding-right:4px}
+#view-stocks th:first-child,#view-stocks td:first-child{padding-left:14px}
+#view-stocks th:last-child,#view-stocks td:last-child{padding-right:14px}
+}
 .view #srcChip #srcNetworkIcon{display:flex}
 .view #srcPop svg{object-fit:contain}
 
@@ -2877,6 +2889,8 @@ try{(function(){
     </header>
     <p class="lede" id="stkMsg" role="status" hidden></p>
     <p class="lede" id="stkLede">Tokenized stocks issued by Coinbase Onchain SPV Ltd (ADGM) as certificates representing a beneficial interest in the underlying share. The listed companies do not issue these tokens. Trade them on-chain any time against USDC; where shown, “ref” is the price gap to the Chainlink reference, which moves only while the US market is open. Gold row: Paxos Gold (PAXG), issued by Paxos Trust Company and backed by allocated gold bars.</p>
+    <!-- ۱۸ دسامبر: در گوشی متن دو خط است و این دکمه بقیه را باز می‌کند؛ بالای ۷۲۰px دکمه نیست و متن کامل است. -->
+    <button type="button" class="ledeMore" id="stkLedeMore" aria-controls="stkLede" aria-expanded="false">Read more</button>
     <table id="stkTable">
       <thead><tr><th class="stkStarTh"></th><th>Stock</th><th>Price</th><th class="colVol">Volume 24h</th><th></th></tr></thead>
       <tbody></tbody>
@@ -16404,6 +16418,12 @@ const STK_LEDE_SOL="Tokenized shares and ETFs issued by Backed (xStocks), each b
 const STK_NOTE_SOL="Prices are the latest on-chain trade prices from GeckoTerminal; your swap quote comes from Jupiter. Issuer terms: not offered to US persons. Not investment advice.";
 const STK_LEDE_RH="Robinhood Stock Tokens: tokenised debt securities issued by Robinhood Assets (Jersey) Limited, one ERC-20 per stock or ETF. They are not offered to U.S. persons and are restricted in Canada, the United Kingdom and Switzerland. Trade them on-chain any time against USDG.";
 const STK_NOTE_RH="Prices are the latest on-chain trade prices from GeckoTerminal; your swap quote comes from the pools on Robinhood Chain. Not investment advice.";
+/* «Read more / Show less» — فقط کلاس و متنِ دکمه؛ خودِ متن همیشه کامل در DOM است (صفحه‌خوان هم می‌خواندش). */
+$("stkLedeMore").addEventListener("click",()=>{
+  const open=$("stkLede").classList.toggle("open"),b=$("stkLedeMore");
+  b.setAttribute("aria-expanded",String(open));
+  b.textContent=open?"Show less":"Read more";
+});
 // متن‌ها و ردیف‌ها را از فهرستِ زنجیره می‌سازد (DOM API و textContent، نه innerHTML)؛ ردیف‌ها با data-sym همان زنجیره کلید می‌خورند.
 function stkChainPaint(){
   const sol=activeChain==="solana",rh=activeChain==="robinhood";

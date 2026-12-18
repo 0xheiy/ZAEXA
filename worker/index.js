@@ -279,7 +279,7 @@ import {
   REPORT_METER_STAGES, REPORT_PASS_BASE_CAP, REPORT_PAIRS_CAP, PASS_LOG_KEY, REPORT_MIN_RESERVE_USD,
 } from "./report.js";
 import { RH_REPORT_CRON, RH_PASS_LOG_KEY, runRhReportPass, rhReportKey, emptyRhDoc, publishRhRow } from "./report_rh.js";
-import { renderReportPage, renderReportNotFound, dayCounts, addDays, isRealDate, REPORT_HISTORY_DAYS } from "./report_page.js";
+import { renderReportPage, renderReportNotFound, dayCounts, addDays, isRealDate, REPORT_HISTORY_DAYS, REPORT_RH_FIRST_DATE } from "./report_page.js";
 import { renderApiPage } from "./api_page.js";
 import {
   fetchVerdictSol, VD_SOL_RPCS, VD_SOL_JUP_BASE, VD_SOL_PAYER,
@@ -3831,13 +3831,30 @@ async function reportPageRoute(request, url, env) {
     const d = addDays(date, -i);
     if (d >= REPORT_TEXT_FIRST_DATE) dates.push(d);
   }
-  const docs = await Promise.all(dates.map((d) => reportDocFor(env, d)));
+  const rhWanted = date >= REPORT_RH_FIRST_DATE;
+  const [docs, rhRows] = await Promise.all([
+    Promise.all(dates.map((d) => reportDocFor(env, d))),
+    rhWanted ? rhReportRows(env, date) : undefined,
+  ]);
   const history = dates.map((d, i) => dayCounts(d, docs[i].rows));
   const rows = docs[dates.length - 1].rows;
 
-  const html = renderReportPage({ date, today, firstDate: REPORT_TEXT_FIRST_DATE, rows, history });
+  const html = renderReportPage({ date, today, firstDate: REPORT_TEXT_FIRST_DATE, rows, history, rhRows });
   const live = date >= today;
-  return reportHtmlDone(200, html, { "cache-control": live ? "public, max-age=300" : "public, max-age=86400" }, method);
+  // سندِ Robinhood خوانده نشد → صفحه‌ی ناقص نباید یک روز در کش بماند
+  return reportHtmlDone(200, html, { "cache-control": rhRows === null ? "no-store" : live ? "public, max-age=300" : "public, max-age=86400" }, method);
+}
+
+/* ردیف‌های Robinhood برای صفحه‌ی HTML — [] یعنی سندی برای این روز نیست؛ null یعنی نتوانستیم بخوانیم (هرگز صفر نمایش داده نمی‌شود). */
+async function rhReportRows(env, dateStr) {
+  const kv = env && env.ZX_KV;
+  if (!kv) return null;
+  try {
+    const raw = await kv.get(rhReportKey(dateStr));
+    if (raw === null || raw === undefined) return [];
+    const doc = JSON.parse(raw);
+    return doc && Array.isArray(doc.rows) ? doc.rows.map(publishRhRow) : null;
+  } catch (e) { return null; }
 }
 
 /* GET /report/robinhood/<تاریخ>.json و /report/robinhood/today.json — سندِ جدای Robinhood (بدونِ UI).

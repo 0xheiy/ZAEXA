@@ -21653,4 +21653,60 @@ await runBadgesCases(ok, worker);
   console.log("[canonical] web/index.html carries one /app canonical (data-og); /t/<addr> (both UAs, Solana case kept, ?chain=robinhood), /exit, /exit/<addr>, the non-injected rate-limited /t/ page and /exit/<invalid> each end with exactly one canonical pointing at themselves; the invalid-token 404 has none");
 }
 
+/* ========================= [report page rh] ۱۸ دسامبر — بخشِ Robinhood Chain در /report ========================= */
+{
+  const rp = await import("./report_page.js");
+  const { RH_VD_WHY } = await import("./verdict_rh.js");
+  const T = (m) => "[report page rh] " + m;
+  const A = (n) => "0x" + n.toString(16).padStart(40, "0");
+  const FIRST = rp.REPORT_RH_FIRST_DATE;
+  // ساعتِ ماشینِ آزمون شاید پیش از FIRST باشد؛ مسیر روزِ آینده را ۴۰۴ می‌کند — پس روزِ مسیر هرکدام که قدیمی‌تر نیست
+  const savedNow = Date.now;
+  const FIX = Date.parse("2026-12-20T10:00:00Z");
+  Date.now = () => FIX;
+  try {
+    for (const w of RH_VD_WHY.concat(["meta:429", "meta:404", "meta:timeout", "meta:shape"])) {
+      const t = rp.plainWhy("robinhood", w);
+      ok(/^[A-Z][^:]*[.]$/.test(t) && t !== "The check did not finish.", T(w + " has its own plain sentence, got " + t));
+    }
+    ok(rp.plainWhy("robinhood", "nope") === "The check did not finish." && rp.plainWhy("robinhood", "meta:constructor") === "The check did not finish.", T("unknown why -> fallback"));
+
+    const row = (n, x) => Object.assign({ chain: "robinhood", address: A(n), symbol: "R" + n, name: "RH " + n, v: "sell", checkKind: "sell-quote", checkedAt: "2026-12-17T10:00:00.000Z", reserveUsd: 9000, ret: 98, dex: "uniswap-v2-robinhood", why: null, buyers24: 30, sellers24: 12 }, x);
+    const mkDoc = (d) => JSON.stringify({ date: d, generatedAt: "g", chains: ["robinhood"], checked: 5, rows: [
+      row(1), row(2, { traders: "few", buyers24: 6, sellers24: 1 }), row(3, { v: "nosell", ret: 40 }),
+      row(4, { v: null, why: "rh:no-quote", reserveUsd: 41356193, ret: undefined }), row(5, { v: null, why: "rh:near-empty", ret: undefined })] });
+    const baseDoc = (d) => JSON.stringify({ date: d, generatedAt: "g", checked: 1, rows: [{ chain: "base", address: A(99), symbol: "B", name: "b", v: "sell", checkKind: "sell-quote", checkedAt: d + "T09:00:00.000Z", reserveUsd: 9000, why: null, ret: 97 }] });
+    const D = "2026-12-17";
+    const kvOf = (m, boom) => ({ reads: [], async get(k) { this.reads.push(k); if (boom && k.startsWith(boom)) throw new Error("kv"); return Object.prototype.hasOwnProperty.call(m, k) ? m[k] : null; }, async put() {} });
+    let ipn = 1;
+    const get = async (path, kv) => { const r = await call(path, { headers: { "cf-connecting-ip": "198.51.101." + (ipn++) } }, { ASSETS, ZX_KV: kv }); return { r, h: await r.text() }; };
+    const island = (h) => JSON.parse(/<script type="application\/json" id="reportData">([\s\S]*?)<\/script>/.exec(h)[1]);
+
+    const kv = kvOf({ ["report:" + D]: baseDoc(D), ["report-rh:" + D]: mkDoc(D) });
+    let { r, h } = await get("/report/" + D, kv);
+    const isl = island(h), rh = isl.rows.filter((x) => x.chain === "robinhood");
+    ok(r.status === 200 && r.headers.get("cache-control") === "public, max-age=86400" && isl.robinhood === true && rh.length === 5 && isl.rows.length === 6, T("five Robinhood rows beside the Base row"));
+    ok(kv.reads.filter((k) => k.startsWith("report-rh:")).length === 1, T("exactly one extra KV read, got " + kv.reads.filter((k) => k.startsWith("report-rh:"))));
+    ok(rh.every((x) => x.v === "sell" || x.v === null) && rh[2].v === null, T("a stored nosell never reaches the page"));
+    ok(rh[3].reserveUsd === null && rh[4].reserveUsd === null && rh[0].reserveUsd === 9000, T("no pool size beside a row without a sell verdict (the $41M claim is not shown)"));
+    ok(JSON.stringify(rh[1].few) === "[6,1]" && rh[0].few === undefined, T("few traders only on the labelled sell row"));
+    const sec = /<section class="chain" id="rhChain">[\s\S]*?<\/section>/.exec(h)[0];
+    ok((sec.match(/<b>(\d+)<\/b>/g) || []).join() === "<b>5</b>,<b>2</b>,<b>3</b>" && !/No sell route/.test(sec) && sec.includes("1 of them had few traders"), T("tiles 5 / 2 / 3, few = 1, no 'No sell route': " + sec));
+    ok(h.includes("and 5 new Robinhood Chain tokens were checked.") && h.includes('/report/robinhood/' + D + '.json"') && !/rh:[a-z]/.test(h), T("lede, raw file link, and no raw why code"));
+    ok(!/Robinhood/.test(JSON.stringify(isl.share)) && isl.share.base.total === 1, T("the share card stays Base + Solana"));
+
+    const kvE = kvOf({ ["report:" + D]: baseDoc(D) });
+    ({ r, h } = await get("/report/" + D, kvE));
+    ok(h.includes("No Robinhood Chain tokens are listed for this day yet.") && island(h).robinhood === false, T("no document -> 'none listed', no chip"));
+    for (const bad of [kvOf({ ["report:" + D]: baseDoc(D) }, "report-rh:"), kvOf({ ["report:" + D]: baseDoc(D), ["report-rh:" + D]: "{broken" })]) {
+      ({ r, h } = await get("/report/" + D, bad));
+      ok(r.status === 200 && h.includes("could not be loaded right now") && !h.includes("listed for this day yet") && r.headers.get("cache-control") === "no-store", T("an unreadable document says so, shows no zero, and is not cached: " + r.headers.get("cache-control")));
+    }
+    const early = rp.addDays(FIRST, -1), kvB = kvOf({ ["report:" + early]: baseDoc(early), ["report-rh:" + early]: mkDoc(early) });
+    ({ r, h } = await get("/report/" + early, kvB));
+    ok(!/Robinhood Chain/.test(h.slice(h.indexOf("<main"), h.indexOf("</main>"))) && !kvB.reads.some((k) => k.startsWith("report-rh:")), T("the day before the first full day shows and reads nothing"));
+  } finally { Date.now = savedNow; }
+  console.log("[report page rh] /report from " + FIRST + ": Robinhood tiles, rows and chip data from one extra KV read; only sell / could-not-be-checked; pool size hidden without a sell; few-traders counts; unreadable != empty and is never cached; earlier days and the share card unchanged");
+}
+
 process.exit(fails === 0 ? 0 : 1);

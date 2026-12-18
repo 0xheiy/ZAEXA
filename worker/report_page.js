@@ -33,6 +33,9 @@ export const REPORT_HISTORY_DAYS = 14;
    نمادِ «$?»). صفحه‌ی روزهای قبل از آن هیچ ردیف/کاشی/چیپِ Solana نشان نمی‌دهد و فقط یک خطِ
    کم‌رنگ می‌گوید از کی فهرست می‌شود. فایل‌های JSON/txt همین‌طور که هستند می‌مانند. */
 export const REPORT_SOLANA_FIRST_DATE = "2026-09-27";
+/* ۱۸ دسامبر — بخشِ Robinhood Chain. سندش جداست (report-rh:<تاریخ>، worker/report_rh.js)؛ گذر ۱۳ دسامبر وسطِ روز روشن شد،
+   پس اولین روزِ کامل ۱۴ دسامبر است. روی این شبکه فقط «sell» یا نامعلوم داریم — هیچ‌جا «No sell route» نمی‌آید. */
+export const REPORT_RH_FIRST_DATE = "2026-12-14";
 // قبل از این آدرسِ کوتاه‌شده می‌نشیند: ۴ نویسه + … + ۴ نویسه.
 export function shortAddr(a) {
   const s = typeof a === "string" ? a : "";
@@ -106,6 +109,20 @@ const WHY_SOL = {
   "sol:unconfirmed": "The simulated sell failed, but that is not reported until it is confirmed.",
   "payer-frozen": "The test wallet has a frozen account on this route, so the failed sell proved nothing.",
 };
+// Robinhood Chain: RH_VD_WHY (worker/verdict_rh.js) + خانواده‌ی meta:*. کوتِ نگرفته اثباتِ «فروختنی نیست» نیست.
+const WHY_RH = {
+  "rh:no-amount": "No usable $100 amount could be worked out for this token.",
+  "rh:no-quote": "No pool we checked returned a sell quote. That is not proof that the token cannot be sold.",
+  "rh:uncovered": "This token trades on an exchange we do not check yet.",
+  "rh:near-empty": "The sell quote came back under 5% of $100, so the pool looks nearly empty.",
+  "rh:ret-implausible": "The sell quote was far above the listed price, so it was not trusted.",
+  "rh:canary-dead": "The check's own test call failed, so the answer was not trusted.",
+  "rh:rpc-down": "The network nodes did not answer.",
+  "rh:deadline": "The check ran out of time.",
+  "rh:internal": "The check hit an unexpected problem.",
+  "meta:timeout": "The token details did not load in time.",
+  "meta:shape": "The token details came back in a form we could not read.",
+};
 const HTTP_BUSY = (n) => n === 0 || n === 429 || (n >= 500 && n <= 599);
 
 export function plainWhy(chain, why) {
@@ -116,6 +133,12 @@ export function plainWhy(chain, why) {
     if (m) return HTTP_BUSY(+m[1]) ? "The token data service was busy or did not answer." : "The token data service returned an error.";
     m = /^cover:(\d{1,3})$/.exec(why);
     if (m) return HTTP_BUSY(+m[1]) ? "The pool lookup service was busy or did not answer." : "The pool lookup service returned an error.";
+    return WHY_UNKNOWN;
+  }
+  if (chain === "robinhood") {
+    if (Object.prototype.hasOwnProperty.call(WHY_RH, why)) return WHY_RH[why];
+    const m = /^meta:(\d{1,3})$/.exec(why);
+    if (m) return HTTP_BUSY(+m[1]) ? "The token data service was busy or did not answer." : "The token data service returned an error.";
     return WHY_UNKNOWN;
   }
   if (chain === "solana") {
@@ -204,10 +227,19 @@ function statsOf(rows) {
   };
 }
 
+/* شمارشِ Robinhood — هر چیزی جز sell «بررسی‌نشده» است (nosell اینجا وجود ندارد). few: ردیفِ sell با معامله‌گرِ کم. */
+function rhStatsOf(rows) {
+  const sell = rows.filter((r) => r.v === "sell");
+  return { n: rows.length, sell: sell.length, na: rows.length - sell.length, few: sell.filter((r) => r.traders === "few").length };
+}
+
 const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
 
-export function reportLede(st, solana = true) {
-  let t = solana
+export function reportLede(st, solana = true, rh = null) {
+  let t = solana && rh && rh.n > 0
+    ? plural(st.b, "new Base token", "new Base tokens") + ", " + plural(st.s, "new Solana token", "new Solana tokens") +
+      " and " + plural(rh.n, "new Robinhood Chain token", "new Robinhood Chain tokens") + " were checked."
+    : solana
     ? plural(st.b, "new Base token", "new Base tokens") + " and " +
       plural(st.s, "new Solana token", "new Solana tokens") +
       (st.b + st.s === 1 ? " was checked." : " were checked.")
@@ -219,14 +251,15 @@ export function reportLede(st, solana = true) {
   return t;
 }
 
-export function reportMetaDescription(date, st, solana = true) {
+export function reportMetaDescription(date, st, solana = true, rh = null) {
+  const rhText = rh && rh.n > 0 ? " Robinhood Chain: " + rh.sell + " of " + rh.n + " had a sell route." : "";
   if (!solana)
     return "On " + longDate(date) + " Zaexa checked " + plural(st.b, "new Base token", "new Base tokens") +
       ". Base: " + st.bSell + " had a sell route, " + st.bNo + " had none, " + st.bNa + " could not be checked.";
   return "On " + longDate(date) + " Zaexa checked " + plural(st.b, "new Base token", "new Base tokens") +
     " and " + plural(st.s, "Solana token", "Solana tokens") + ". Base: " + st.bSell + " had a sell route, " +
     st.bNo + " had none, " + st.bNa + " could not be checked. Solana: " + st.sSell +
-    " passed the buy and sell test, " + st.sNa + " could not be checked.";
+    " passed the buy and sell test, " + st.sNa + " could not be checked." + rhText;
 }
 
 /* ---------------------------------------------------------------------
@@ -252,6 +285,11 @@ function islandRow(r) {
   if (typeof r.cause === "string") o.cause = r.cause;
   if (typeof r.ret === "number" && Number.isFinite(r.ret)) o.ret = r.ret;
   if (r.chain === "base" && r.v === "sell" && r.pool === "near-empty") o.pool = r.pool;   // برچسبِ بسته؛ هر مقدارِ دیگر نادیده
+  if (r.chain === "robinhood") {
+    const cnt = (x) => (Number.isInteger(x) && x >= 0 ? x : null);
+    if (o.v !== "sell") { o.v = null; o.reserveUsd = null; }   // ذخیره‌ی اعلام‌شده بی‌کوت شاهد نیست (استخرهای ساختگیِ چندده‌میلیونی)
+    else if (r.traders === "few" && cnt(r.buyers24) !== null && cnt(r.sellers24) !== null) o.few = [r.buyers24, r.sellers24];
+  }
   if (hasFollow(r)) { o.follow = r.follow; if (typeof r.followAt === "string") o.followAt = r.followAt; }
   // why همیشه جمله است، نه کد.
   if (o.v === null) o.why = plainWhy(r.chain, r.why);
@@ -432,13 +470,13 @@ const CLIENT_JS = String.raw`
     empty:function(r){return r.v==='sell'&&r.follow==='pool-empty'},
     na:function(r){return r.v!=='sell'&&r.v!=='nosell'}
   };
-  var CH={all:function(){return true}, base:function(r){return r.chain==='base'}, solana:function(r){return r.chain==='solana'}};
+  var CH={all:function(){return true}, base:function(r){return r.chain==='base'}, solana:function(r){return r.chain==='solana'}, robinhood:function(r){return r.chain==='robinhood'}};
   var fChain='all', fRes='all', shown=25;
 
   function renderFilters(){
     var box=$('filters'); if(!box) return;
     var inChain=rows.filter(CH[fChain]);
-    var items=(D.solana===false?[]:[['c','all','All chains',rows.length],['c','base','Base',rows.filter(CH.base).length],['c','solana','Solana',rows.filter(CH.solana).length],null]).concat([
+    var items=(D.solana===false?[]:[['c','all','All chains',rows.length],['c','base','Base',rows.filter(CH.base).length],['c','solana','Solana',rows.filter(CH.solana).length]].concat(D.robinhood===true?[['c','robinhood','Robinhood',rows.filter(CH.robinhood).length]]:[],[null])).concat([
       ['r','all','Every result',inChain.length],['r','nosell','No sell route',inChain.filter(RES.nosell).length],
       ['r','empty','Empty at follow-up',inChain.filter(RES.empty).length],['r','sell','Sell route',inChain.filter(RES.sell).length],
       ['r','na','Not checked',inChain.filter(RES.na).length]]);
@@ -461,18 +499,19 @@ const CLIENT_JS = String.raw`
     var list=rows.filter(CH[fChain]).filter(RES[fRes]);
     tb.textContent='';
     list.slice(0,shown).forEach(function(r){
-      var base=r.chain==='base', tr=document.createElement('tr');
+      var base=r.chain==='base', rh=r.chain==='robinhood', tr=document.createElement('tr');
       var td=el('td'); var sy=String(r.symbol==null?'':r.symbol).trim(), noSym=(sy===''||sy==='?'), ad=String(r.address||'');
-      td.appendChild(el('span','sym',noSym?(ad.length>9?ad.slice(0,4)+'…'+ad.slice(-4):(ad||'Unknown token')):'$'+sy)); td.appendChild(el('span','cb',base?'Base':'Solana'));
+      td.appendChild(el('span','sym',noSym?(ad.length>9?ad.slice(0,4)+'…'+ad.slice(-4):(ad||'Unknown token')):'$'+sy)); td.appendChild(el('span','cb',base?'Base':rh?'Robinhood':'Solana'));
       td.appendChild(el('span','nm',r.name||'')); tr.appendChild(td);
       td=el('td');
-      if(r.v==='sell') td.appendChild(pill('ok','✓ '+(base?'Sell route quoted':'Passed buy and sell')));
+      if(r.v==='sell') td.appendChild(pill('ok','✓ '+(base||rh?'Sell route quoted':'Passed buy and sell')));
       else if(r.v==='nosell'){
         var cw=r.cause==='empty-pool'?' · pool is empty':r.cause==='sell-reverts'?' · the sell reverts':r.cause==='one-way-pool'?' · one-way pool':'';
         td.appendChild(pill('no','⚠ No sell route'+cw));
       } else { td.appendChild(pill('na','? Could not be checked')); td.appendChild(el('span','why muted',r.why||'The check did not finish.')); }
       // ۲۰ نوامبر: برچسبِ اندازه‌گیری‌شده کنارِ حکمِ sell — بعد از کلِ زنجیره‌ی if/else تا شاخه‌ی else دیگر به آن نچسبد
       if(r.v==='sell'&&base&&r.pool==='near-empty') td.appendChild(el('span','why muted','Pool nearly empty'));
+      if(r.few) td.appendChild(el('span','why muted','Few traders in 24h: '+r.few[0]+(r.few[0]===1?' buyer, ':' buyers, ')+r.few[1]+(r.few[1]===1?' seller':' sellers')));
       tr.appendChild(td);
       td=el('td','num');
       if(typeof r.ret==='number'&&r.ret>100){ td.appendChild(document.createTextNode('—')); td.appendChild(el('span','retnote','price feed and pool disagreed')); }
@@ -486,7 +525,7 @@ const CLIENT_JS = String.raw`
       tr.appendChild(td);
       tr.appendChild(el('td','num muted',hhmm(r.checkedAt)));
       td=el('td');
-      if(/^[A-Za-z0-9]{20,64}$/.test(r.address||'')){ var a=el('a','go','Check now →'); a.href='/t/'+r.address; td.appendChild(a); }
+      if(/^[A-Za-z0-9]{20,64}$/.test(r.address||'')){ var a=el('a','go','Check now →'); a.href='/t/'+r.address+(rh?'?chain=robinhood':''); td.appendChild(a); }
       tr.appendChild(td);
       tb.appendChild(tr);
     });
@@ -1491,20 +1530,24 @@ export function renderReportNotFound(message) {
   });
 }
 
-/* opts: { date, today, firstDate, rows (گاردشده)، history: [dayCounts…، قدیمی→جدید] } */
+/* opts: { date, today, firstDate, rows (گاردشده)، history: [dayCounts…، قدیمی→جدید]،
+   rhRows: ردیف‌های publishRhRow | null (خوانده نشد ≠ صفر) | undefined (پیش از REPORT_RH_FIRST_DATE) } */
 export function renderReportPage(opts) {
   const { date, today, firstDate } = opts;
   // روزهای پیش از REPORT_SOLANA_FIRST_DATE: ردیفِ Solana اصلاً به صفحه (جدول/جزیره/کاشی) نمی‌رسد.
   const showSol = date >= REPORT_SOLANA_FIRST_DATE;
   const rows = (Array.isArray(opts.rows) ? opts.rows : []).filter((r) => r && (r.chain === "base" || (showSol && r.chain === "solana")));
+  const showRh = date >= REPORT_RH_FIRST_DATE && opts.rhRows !== undefined;
+  const rhRows = showRh && Array.isArray(opts.rhRows) ? opts.rhRows.filter((r) => r && r.chain === "robinhood") : [];
+  const rhSt = rhStatsOf(rhRows);
   const history = Array.isArray(opts.history) ? opts.history : [];
   const st = statsOf(rows);
-  const hasData = rows.length > 0;
+  const hasData = rows.length + rhRows.length > 0;
   const prev = addDays(date, -1), next = addDays(date, 1);
   const canPrev = prev >= firstDate, canNext = next <= today;
   const title = "Exit Report, " + longDate(date) + " — Zaexa";
   const description = hasData
-    ? reportMetaDescription(date, st, showSol)
+    ? reportMetaDescription(date, st, showSol, rhSt)
     : "Zaexa Exit Report for " + longDate(date) + ": no tokens were reported for this day.";
 
   const dnb = (ok, d, arrow, label) => ok
@@ -1543,11 +1586,19 @@ export function renderReportPage(opts) {
           tile(st.s, "New tokens checked", "") +
           tile(st.sSell, "Passed the simulated buy and sell", "", "--s-sell") +
           tile(st.sNa, "Could not be checked", "", "--s-none") + "</div></section>"
+        : "") + (showRh
+        ? '<section class="chain" id="rhChain"><div class="chainhd"><h2>Robinhood Chain</h2><span>We ask the DEXes for a sell quote on $100 of the token.</span></div>' +
+          (rhRows.length
+            ? '<div class="tiles three">' + tile(rhSt.n, "New tokens checked", "") +
+              tile(rhSt.sell, "Sell route quoted", rhSt.few ? rhSt.few + " of them had few traders in 24h" : "", "--s-sell") +
+              tile(rhSt.na, "Could not be checked", "A missing quote is not proof of no exit", "--s-none") + "</div>"
+            : '<p class="solnote">' + (opts.rhRows === null ? "Robinhood Chain results could not be loaded right now." : "No Robinhood Chain tokens are listed for this day yet.") + "</p>") +
+          "</section>"
         : "")
     : "";
 
   const lede = hasData
-    ? reportLede(st, showSol)
+    ? reportLede(st, showSol, rhSt)
     : (date === today ? "No tokens have been reported yet today (UTC)." : "No report is available for this day.");
 
   const chart = '<section class="panel"><div class="panelhd"><h2>New Base tokens per day</h2><div class="legend">' +
@@ -1565,10 +1616,10 @@ export function renderReportPage(opts) {
     : '<section class="panel nodata"><p>Nothing to list for this day.</p><a class="go" href="/report">Go to the latest report →</a></section>';
 
   const method = '<section class="method"><div>' +
-    "<p><strong>How to read this.</strong> On Base the check is a sell quote from the DEXes, not a simulated round trip." +
+    "<p><strong>How to read this.</strong> On Base" + (showRh ? " and Robinhood Chain" : "") + " the check is a sell quote from the DEXes, not a simulated round trip." +
     (showSol ? " On Solana the buy and the sell are simulated together." : "") + " Returns above 100% are not shown: they mean the price feed and the pool disagreed at that moment, not a profit.</p>" +
     "<p>A working exit at the moment of the check says nothing about price, and nothing about an hour from now.</p>" +
-    '<p class="raw">Raw files: <a href="/report/' + date + '.txt">text</a> · <a href="/report/' + date + '.json">JSON</a></p></div>' +
+    '<p class="raw">Raw files: <a href="/report/' + date + '.txt">text</a> · <a href="/report/' + date + '.json">JSON</a>' + (showRh ? ' · <a href="/report/robinhood/' + date + '.json">Robinhood Chain JSON</a>' : "") + '</p></div>' +
     '<a class="cta" href="/app">Check a token yourself</a></section>';
 
   const main = '<main class="wrap" id="top"><section class="top"><p class="eyebrow">Exit Report · daily · UTC</p>' +
@@ -1578,7 +1629,7 @@ export function renderReportPage(opts) {
     dnb(canNext, next, "&#8594;", "Next day") + '</div></div><p class="lede" id="lede">' + esc(lede) + "</p>" + (hasData ? REPORT_SHARE_HTML : "") + "</section>" +
     tiles + chart + table + method + "</main>";
 
-  const data = { date, solana: showSol, rows: rows.map(islandRow), days: history.filter((h) => h.date >= firstDate), share: reportShareData(date, st, rows, showSol) };
+  const data = { date, solana: showSol, robinhood: rhRows.length > 0, rows: rows.concat(rhRows).map(islandRow), days: history.filter((h) => h.date >= firstDate), share: reportShareData(date, st, rows, showSol) };
   const island = '<script type="application/json" id="reportData">' + jsonForScript(data) + "</script>\n";
   return pageShell({
     title, description, canonical: REPORT_SITE_ORIGIN + "/report/" + date,
