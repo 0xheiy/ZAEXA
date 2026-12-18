@@ -7131,10 +7131,19 @@ async def check_stocks(p, errors):
                 await pg.goto(URL.rsplit("#", 1)[0] + "#stocks")
                 await stk_wait_loaded(pg)
                 if chain != "base":
-                    await pg.evaluate("c => { document.getElementById('stkLede').textContent = c === 'solana' ? STK_LEDE_SOL : STK_LEDE_RH; }", chain)
+                    # ردیف‌های واقعیِ همان زنجیره با نام‌های بلند و قیمتِ چهاررقمی — ۱۸ دسامبر نسخه‌ی اول فقط متن را عوض می‌کرد و بیرون‌زدگیِ Robinhood را ندید
+                    n = await pg.evaluate("""c => { activeChain = c; stkChainPaint();
+                        for (const v of document.querySelectorAll('#view-stocks .cPx .v')) v.textContent = '$1,234.56';
+                        for (const v of document.querySelectorAll('#view-stocks .cPx .sub small:first-child')) v.textContent = '+12.34%';
+                        return document.querySelectorAll('#view-stocks tr[data-sym]').length; }""", chain)
+                    assert n == (66 if chain == "robinhood" else 25), "%s: the real rows of that network are painted: %s" % (tag, n)
                 f = await pg.evaluate(FOLD_JS)
                 assert f["lines"] == 2 and f["cut"] and f["btn"] != "none" and f["label"] == "Read more" and f["exp"] == "false" and f["h"] >= 32, "%s: folded to two lines with a button: %s" % (tag, f)
                 assert f["table"] >= -0.5 and f["trade"] >= 13.5 and f["star"] >= 13.5 and f["sw"] <= f["iw"], "%s: the table and every Trade button stay inside the card: %s" % (tag, f)
+                sy = await pg.evaluate("() => [...document.querySelectorAll('#view-stocks .tk b')].filter(b => b.scrollWidth > b.clientWidth).map(b => b.textContent)")
+                assert not sy, "%s: long names are shortened, ticker symbols never: %s" % (tag, sy)
+                if scheme == "light" or vw == 360:
+                    await pg.screenshot(path="/tmp/shots/stk_fit_%s_%d_%s.png" % (chain, vw, scheme))
                 await pg.click("#stkLedeMore")
                 o = await pg.evaluate(FOLD_JS)
                 assert o["lines"] > 4 and not o["cut"] and o["label"] == "Show less" and o["exp"] == "true" and o["txt"] == f["txt"], "%s: the whole text opens: %s" % (tag, o)

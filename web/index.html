@@ -2165,6 +2165,11 @@ html[data-rh] .mktSwitch a[data-mkt="pairs"]{pointer-events:none;opacity:.55}
 /* ۱۸ دسامبر — گوشی: متنِ بالای فهرست دو خط + «Read more»؛ زیرِ ۳۸۰px جدول ۱۵px از کارت بیرون می‌زد (Trade لبِ کارت) */
 #view-stocks .ledeMore{display:none}
 @media(max-width:720px){
+/* نامِ بلند (SPCX، SGOV روی Robinhood) ستون را پهن می‌کرد و قیمت و Trade از کارت بیرون می‌رفتند → ستونِ نام هرچه ماند می‌گیرد و با «…» کوتاه می‌شود */
+#view-stocks td:nth-child(2){width:100%;max-width:0}
+#view-stocks .tk .av{flex:none}
+#view-stocks .tk .nm{flex:1}
+#view-stocks .tk .nm>*{max-width:100%;overflow:hidden;text-overflow:ellipsis}
 #view-stocks #stkLede:not(.open){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 #view-stocks #stkLede{margin-bottom:2px}
 #view-stocks .ledeMore{display:inline-flex;align-items:center;min-height:32px;margin:0 20px 8px;padding:0;border:0;background:none;box-shadow:none;color:var(--acc);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
