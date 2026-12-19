@@ -19,6 +19,7 @@ function context(names, extras = {}) {
     solQuoteTimer: null, solMode: 'exactIn', solSide: 'buy', solMintCur: 'mintA',
     solTokenDecimals: 6, solAccount: { address: 'walletA', publicKey: new Uint8Array(32) },
     solWalletApi: {}, solBalanceSeq: 0, solBalanceKey: null, solTokenSeq: 0, solIntentSeq: 0, activeChain: 'solana', view: 'swap',
+    solChartBatch:async f=>f(),solPaintPairName(){},
     SOL_MINT_ADDR:"SOL",solRefMint:"SOL",solRefDecimals:9,solRefSymbol:"SOL",solRefVerdict:null,solBalRef:null,solRefAtaExists:null,
     solCompareDirect(){},ev(){},solLoadDetails(){},solLoadChart(){},
     solConnectionBusy:false,solPendingWallet:null,solConfirmConnection:async()=>{},
@@ -291,7 +292,7 @@ test('ExactOut budget uses the maximum input threshold',()=>{
   assert.equal(c.solRequiredInput(),1.1);
 });
 test('selecting a pay token on a reversed pair retains direction',async()=>{
-  const c=context(['solSelectToken'],{solPickerLeg:'token',solSide:'sell',solCloseTokenPicker(){},solOnSideChange(){},solAppLoadToken:async()=>{c.solSide='buy';},solNormalizeLegs:async()=>false});
+  const c=context(['solSelectToken','solSelectTokenRun'],{solPickerLeg:'token',solSide:'sell',solCloseTokenPicker(){},solOnSideChange(){},solAppLoadToken:async()=>{c.solSide='buy';},solNormalizeLegs:async()=>false});
   await c.solSelectToken('anotherMint');assert.equal(c.solSide,'sell');
 });
 test('Solana sharing preserves both mints and ExactOut mode',()=>{

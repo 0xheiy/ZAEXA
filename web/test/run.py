@@ -65,6 +65,10 @@ async def _goto_allow_cmc(self, *a, **k):
         self._zx_cmc_done = True
         await self.route("**/cmc/kline**", lambda r: r.fulfill(
             status=200, content_type="application/json", body='{"candles":[]}'))
+        # ۱۹ دسامبر: کارتِ آمارِ SOL حالا /cg/mcap/solana می‌خواهد؛ سرورِ ثابت ۴۰۴ می‌داد. «عدد نداریم» جواب می‌گیرد (→ «—»).
+        if not getattr(self, "_zx_cg_own", False):
+            await self.route("**/cg/mcap/solana", lambda r: r.fulfill(
+                status=200, content_type="application/json", body='{"id":"solana","mc":null,"fdv":null}'))
         # ۲۰ اکتبر: لوگوهای ثابتِ فهرست روی coin-images.coingecko.com — کانتینر شبکه ندارد و هر کاوشگری
         # که آن را استاب نکرده بود «Failed to load resource» می‌گرفت. یک PNGِ کوچک، همان‌طور که کاوشگرها خودشان می‌دهند.
         await self.route("https://coin-images.coingecko.com/**", lambda r: r.fulfill(
@@ -11300,6 +11304,7 @@ async def main():
         await check_rh_swap_parity(p, errors)
         await check_rh_chart_side(p, errors)
         await check_charts(p, errors)
+        await check_sol_pair_chart(p, errors)
         await check_chart_extras(p, errors)
         await check_chart_day(p, errors)
         await check_gt_cooldown(p, errors)
@@ -16695,6 +16700,10 @@ async def main():
                                      body=_json.dumps(verdict_body))
             await spg.route("**/gt/networks/solana/tokens/**", stub_gt)
             await spg.route("**/vd/**", stub_vd)
+            # ۱۹ دسامبر: مارکت‌کپِ SOL فقط از CoinGecko «solana» می‌آید (عددِ GT مالِ wSOL است)
+            spg._zx_cg_own = True
+            await spg.route("**/cg/mcap/solana", lambda r_: asyncio.ensure_future(r_.fulfill(
+                status=200, content_type="application/json", body='{"id":"solana","mc":1000000000,"fdv":1200000000}')))
             suffix = "?dev=1" if dev else ""
             await spg.goto("http://127.0.0.1:%d/t/%s%s" % (port, SOL_MINT, suffix))
             await spg.wait_for_timeout(1500)
@@ -19428,7 +19437,7 @@ async def main():
         await ipg.close()
         print("[sol fixes][F-chart] pairName=%r pxNow=%r svg=%s statsHidden=%s statsRows=%s"
               % (i_pair_name, i_px_now, i_has_svg, i_stats_hidden, i_stats_rows))
-        assert i_pair_name == "TSWP / USD", "the chart header must show the token symbol vs USD: %r" % i_pair_name
+        assert i_pair_name == "TSWP / SOL", "۱۹ دسامبر: the swap chart header is receive / pay, like Base: %r" % i_pair_name
         assert i_px_now != "—" and i_px_now != "", "a 3-point OHLCV fixture must render a current price: %r" % i_px_now
         assert i_has_svg is True, "the Solana chart card must draw an SVG from the OHLCV fixture"
         assert i_stats_hidden is False and i_stats_rows == ["Market cap", "FDV", "Volume 24h", "Liquidity"], \
@@ -27486,6 +27495,158 @@ def ch_serve():
     srv = _fbhttp.ThreadingHTTPServer(("127.0.0.1", 0), _fbft.partial(Quiet, directory=os.path.join(HERE, "..")))
     _fbth.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, "http://127.0.0.1:%d" % srv.server_address[1]
+
+
+async def check_sol_pair_chart(p, errors):
+    """[sol pair chart] ۱۹ دسامبر — نمودارِ سواپِ سولانا «دریافتی / پرداختی» است نه «توکن / USD»؛ استخرِ ساختگی برنده نمی‌شود؛
+    استیبل به استیبل از استخرِ مستقیم (سولانا و Base)؛ ارزشِ بازارِ SOL هرگز عددِ wSOL نیست."""
+    import time as _t, datetime as _d
+    SOL, USDC, USDT = "So11111111111111111111111111111111111111112", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+    JUP, ORCA, WIF = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE", "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm"
+    BUSDC, BDAI = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "0x50c5725949a6f0c72e6c4a641f24049a917db0cb"
+    syms = {SOL: "SOL", USDC: "USDC", USDT: "USDT", JUP: "JUP", ORCA: "ORCA", WIF: "WIF"}
+
+    def pool(net, addr, base, quote, res, vol):
+        return {"id": net + "_" + addr, "type": "pool", "attributes": {"address": addr, "reserve_in_usd": str(res), "volume_usd": {"h24": str(vol)}, "pool_created_at": "2026-01-01T00:00:00Z"},
+                "relationships": {"base_token": {"data": {"id": net + "_" + base}}, "quote_token": {"data": {"id": net + "_" + quote}}}}
+    S = lambda *x: pool("solana", *x)
+    lists = {   # شکلِ زنده‌ی ۱۹ دسامبر: استخرهای ساختگیِ میلیاردی اول می‌آیند
+        SOL: [S("FAKEsqqq", "SQQQxxxx", SOL, 2588001159, 743281), S("FAKEmonero", "MONERO", SOL, 1169653285, 3958911), S("PsolU", SOL, USDC, 15143102, 80057485)],
+        USDT: [S("FAKErlsb", "RLSBxxxx", USDT, 351258244, 7050), S("Pstbl2", USDC, USDT, 1800970, 2830345), S("Pstbl", USDT, USDC, 1087053, 9306707)],
+        USDC: [S("FAKEusdc", "MONERO", USDC, 5941077558, 516788)],
+        JUP: [S("PjupU", JUP, USDC, 900000, 10000000), S("PjupS", JUP, SOL, 500000, 5000000)],
+        ORCA: [S("PorcU", ORCA, USDC, 900000, 10000000), S("PorcS", ORCA, SOL, 9000000, 100)],
+        WIF: [S("PwifS", WIF, SOL, 20000, 9000)],
+        BDAI: [pool("base", "0x" + "d" * 40, "0xfade", BDAI, 9e9, 10), pool("base", "0x" + "a" * 40, BDAI, BUSDC, 500000, 700000)],
+    }
+    px = {"PsolU": (60.0, 61.0), "Pstbl": (0.9990, 0.9995), "PjupS": (0.0033, 0.0034), "PorcU": (1.2, 1.22), "0x" + "a" * 40: (1.0001, 1.0002)}
+
+    def rows(a, z):
+        t0 = int(_t.time()) // 900 * 900 - 23 * 900
+        out = []
+        for i in range(24):
+            c = a + (z - a) * i / 23
+            o = a + (z - a) * max(0, i - 1) / 23
+            out.append([t0 + i * 900, o, max(o, c) * 1.001, min(o, c) * 0.999, c, 1000 + i])
+        return out[::-1]
+
+    def gt(path):
+        for m, l in lists.items():
+            if path.endswith("/tokens/" + m + "/pools") or path.lower().endswith("/tokens/" + m.lower() + "/pools"):
+                return (200, {"data": l})
+        if "/ohlcv/" in path:
+            k = path.split("/pools/")[1].split("/")[0]
+            if k.startswith("FAKE"):
+                return (200, {"data": {"attributes": {"ohlcv_list": rows(999, 1)[:5]}}})
+            return (200, {"data": {"attributes": {"ohlcv_list": rows(*px[k]) if k in px else []}}})
+        if path.endswith("/pools/PwifS/trades"):
+            now = _d.datetime.now(_d.timezone.utc)
+            return (200, {"data": [{"attributes": {"block_timestamp": (now - _d.timedelta(minutes=12 * i)).strftime("%Y-%m-%dT%H:%M:%SZ"), "volume_in_usd": "50", "to_token_address": WIF,
+                                                   "from_token_address": SOL, "price_to_in_usd": "0.61", "tx_from_address": "w%d" % i}} for i in range(8)]})
+        for m, sy in syms.items():
+            if path.endswith("networks/solana/tokens/" + m):
+                return (200, {"data": {"id": "solana_" + m, "attributes": {"address": m, "symbol": sy, "name": sy, "decimals": 9 if m == SOL else 6, "price_usd": "60", "image_url": None,
+                              "coingecko_coin_id": {SOL: "wrapped-solana"}.get(m), "market_cap_usd": "848959664.9", "fdv_usd": "852106604.7", "volume_usd": {"h24": "1590000000"}, "total_reserve_in_usd": "4165236269"}}})
+        return None
+    srv, origin = ch_serve()
+    b = await p.chromium.launch()
+    errs, urls = [], []
+    old_route = GT_ROUTE_DEFAULT["on"]
+    ST = """() => ({pair: document.getElementById('solPairName').textContent, px: document.getElementById('solPxNow').textContent, chg: document.getElementById('solPxChg').textContent,
+        svg: !!document.querySelector('#solPlot svg'), msg: getComputedStyle(document.getElementById('solChartMsg')).display === 'none' ? '' : document.getElementById('solChartMsg').textContent,
+        n: (document.getElementById('solPlot')._zx || {data: []}).data.length, o: ((document.getElementById('solPlot')._zx || {data: []}).data[5] || {}), hold: solChartHold,
+        pool: (((document.getElementById('solPlot')._zx || {data: {}}).data || {}).meta || {}).pool || null})"""
+    try:
+        GT_ROUTE_DEFAULT["on"] = False
+        async def settle(pg, pair):
+            try:
+                await pg.wait_for_function("p => document.getElementById('solPairName').textContent === p && document.querySelector('#solPlot svg')", arg=pair, timeout=15000)
+            except Exception:
+                raise AssertionError("[sol pair chart] %s never drew: %s" % (pair, await pg.evaluate(ST)))
+            await pg.wait_for_timeout(250)
+            return await pg.evaluate(ST)
+        env = FbEnv(b, origin, errs)
+        env.gt = gt
+        async def extra(route, rest, u):
+            if rest.startswith("/cg/mcap/"):
+                await route.fulfill(status=502, content_type="application/json", body='{"mc":null,"fdv":null}')
+                return True
+            return False
+        env.extra = extra
+        pg = await env.open(hash_="#swap?chain=solana&in=%s&out=%s" % (SOL, USDT), vw=1440, vh=900, board=False, hook=lambda q: q.on("request", lambda r: urls.append(r.url) if "geckoterminal" in r.url else None))
+        # SOL → USDT: قیمتِ تتر بر حسبِ سولانا؛ با فلش: سولانا به تتر
+        st = await settle(pg, "USDT / SOL")
+        assert abs(float(st["px"].split()[0]) - 1 / 61.0) < 1e-5 and st["px"].endswith(" SOL"), "[sol pair chart] USDT priced in SOL: %s" % st
+        await pg.click("#solFlipBtn")
+        st = await settle(pg, "SOL / USDT")
+        assert st["px"] == "61.0000 USDT" and st["n"] == 24 and "1.67%" in st["chg"], "[sol pair chart] the arrow flips it to SOL in USDT: %s" % st
+        assert not any("/pools/FAKE" in u for u in urls), "[sol pair chart] a pool with a huge claimed reserve and little trading must never price the chart: %s" % [u for u in urls if "FAKE" in u]
+        STATS = "() => [...document.querySelectorAll('#solTokStats .tstat')].map(e => e.innerText.replace(/\\s+/g, ' ').trim())"
+        own = await pg.evaluate(STATS)
+        assert any("848" in x for x in own), "[sol pair chart] another token keeps its own market cap (positive control): %s" % own
+        await pg.evaluate("([u, m]) => solSetReference(u).then(() => solAppLoadToken(m))", [USDC, SOL])
+        await pg.wait_for_timeout(700)
+        stats = await pg.evaluate(STATS)
+        assert len(stats) == 4 and stats[0].endswith("—") and stats[1].endswith("—") and "1.59B" in stats[2], "[sol pair chart] SOL never shows the wrapped-SOL market cap; a dash until the real one is known: %s" % stats
+        shots = os.environ.get("ZX_SHOTS")
+        if shots:
+            os.makedirs(shots, exist_ok=True)
+            await pg.screenshot(path=os.path.join(shots, "sol_usdt.png"))
+        async def pair(i, o):
+            await pg.evaluate("([i, o]) => solApplyShare(new URLSearchParams({in: i, out: o}))", [i, o])
+        # استیبل به استیبل: استخرِ مستقیمِ پرمعامله‌تر، در هر دو جهت
+        await pair(USDC, USDT)
+        st = await settle(pg, "USDT / USDC")
+        assert st["pool"] == "Pstbl" and st["px"] == "0.999500 USDC" and st["n"] == 24, "[sol pair chart] two stablecoins use the busiest direct pool: %s" % st
+        assert any("/pools/Pstbl/ohlcv/" in u and "currency=token&token=base" in u for u in urls), "[sol pair chart] the direct pool is read in the other token, not in dollars"
+        if shots:
+            await pg.screenshot(path=os.path.join(shots, "stable_pair.png"))
+        for vw, vh in ((390, 844), (360, 780)):
+            await pg.set_viewport_size({"width": vw, "height": vh})
+            await pg.wait_for_timeout(400)
+            m = await pg.evaluate("() => { const c = document.getElementById('solPlot').closest('.card').getBoundingClientRect(), x = document.getElementById('solPxNow'), r = document.createRange(); r.selectNodeContents(x); return {gap: c.right - r.getBoundingClientRect().right, sw: document.documentElement.scrollWidth, iw: innerWidth}; }")
+            assert m["gap"] >= 0 and m["sw"] <= m["iw"], "[sol pair chart] %d: the price with its unit fits the card: %s" % (vw, m)
+            if shots:
+                await pg.locator("#solPlot").scroll_into_view_if_needed()
+                await pg.screenshot(path=os.path.join(shots, "stable_pair_%d.png" % vw))
+        await pg.set_viewport_size({"width": 1440, "height": 900})
+        await pg.click("#solFlipBtn")
+        st = await settle(pg, "USDC / USDT")
+        assert st["px"] == "1.0005 USDT" and st["o"]["h"] >= st["o"]["o"] >= st["o"]["l"] > 0, "[sol pair chart] flipped stable pair is the inverse with high/low swapped: %s" % st
+        # بی‌استیبل: استخرِ مستقیمِ پرمعامله / نسبت وقتی استخرِ مستقیم خلوت است / توکنِ تازه از معامله‌ها
+        await pair(SOL, JUP)
+        st = await settle(pg, "JUP / SOL")
+        assert st["pool"] == "PjupS" and st["px"] == "0.003400 SOL" and "v" not in st["o"], "[sol pair chart] a busy direct pool gives real candles, without a volume in the wrong unit: %s" % st
+        await pair(SOL, ORCA)
+        st = await settle(pg, "ORCA / SOL")
+        assert abs(float(st["px"].split()[0]) - 1.22 / 61) < 1e-6 and not any("/pools/PorcS/ohlcv" in u for u in urls), "[sol pair chart] a nearly idle direct pool is skipped, the two dollar series are divided: %s" % st
+        await pair(SOL, WIF)
+        st = await settle(pg, "WIF / SOL")
+        assert abs(float(st["px"].split()[0]) - 0.61 / 61) < 2e-4 and st["n"] >= 2, "[sol pair chart] a fresh token without candles still gets a chart from its trades: %s" % st
+        assert st["hold"] == 0, "[sol pair chart] the batch hold is always released: %s" % st
+        # جفتِ بی‌استخرِ مستقیم: پیام، نه عددِ ساختگی
+        lists[USDT] = [x for x in lists[USDT] if "FAKE" in x["attributes"]["address"]]
+        await pg.evaluate("() => { gtCache.clear(); try { localStorage.removeItem('zaexa.gtcache.v1'); } catch (e) {} }")
+        await pair(USDC, USDT)
+        await pg.wait_for_function("() => /Not enough price history/.test(document.getElementById('solChartMsg').textContent)", timeout=15000)
+        st = await pg.evaluate(ST)
+        assert st["pair"] == "USDT / USDC" and st["px"] == "—" and not st["svg"], "[sol pair chart] no direct pool = an honest message: %s" % st
+        await pg.context.close()
+        # Base: DAI و USDC
+        env = FbEnv(b, origin, errs)
+        env.gt = gt
+        pg = await env.open(hash_="#swap", vw=1440, vh=900, board=False)
+        await pg.evaluate("() => { tokenIn = tokenBySymbol('USDC'); tokenOut = tokenBySymbol('DAI'); paintToken('in', tokenIn); paintToken('out', tokenOut); loadChart(); }")
+        await pg.wait_for_function("() => document.querySelector('#plot svg') && document.getElementById('pxNow').textContent !== '—'", timeout=15000)
+        g = await pg.evaluate("() => [document.getElementById('pairName').textContent, document.getElementById('pxNow').textContent]")
+        assert g == ["DAI / USDC", "1.0002 USDC"], "[sol pair chart] Base stablecoins use their direct pool too: %s" % g
+        await pg.context.close()
+        assert not errs, "[sol pair chart] page errors: %s" % errs[:3]
+        print("[sol pair chart] Solana swap chart is receive / pay and flips with the arrow; spoofed-reserve pools never price it; stablecoin pairs (Solana and Base) use the busiest direct pool; busy direct pool, ratio and fresh-token paths; no pool = message; SOL never shows the wrapped-SOL market cap")
+    finally:
+        GT_ROUTE_DEFAULT["on"] = old_route
+        await b.close()
+        srv.shutdown()
 
 
 async def check_charts(p, errors):

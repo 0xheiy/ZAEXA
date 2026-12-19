@@ -5918,16 +5918,61 @@ async function usdSeries(token,cfg,allowTrades){
     try{return await cmcSeries("base",token.address,cfg);}catch{throw e;}   // پیامِ خطای اصلیِ GT می‌ماند
   }
 }
+// شمع وارون، h/l جابه‌جا
+const invSeries=s=>carryMeta(s.map(p=>{const q={t:p.t,c:1/p.c};
+  if(isFinite(p.o)&&isFinite(p.h)&&isFinite(p.l)){q.o=invPx(p.o);q.h=invPx(p.l);q.l=invPx(p.h);}
+  if(isFinite(p.v))q.v=p.v;return q;}),s);
+const poolVol24=p=>{const v=Number(p&&p.attributes&&p.attributes.volume_usd&&p.attributes.volume_usd.h24);return isFinite(v)?v:-1;};
+const poolSides=p=>[p&&p.relationships&&p.relationships.base_token&&p.relationships.base_token.data&&p.relationships.base_token.data.id,
+  p&&p.relationships&&p.relationships.quote_token&&p.relationships.quote_token.data&&p.relationships.quote_token.data.id].map(x=>String(x||""));
+const poolAddrOf=p=>(p.attributes&&p.attributes.address)||String(p.id||"").split("_").pop();
+function poolRemember(p){   // نقدینگی و زمانِ ساخت برای آستانه‌ی «Large trades» و خطِ «Pool created»
+  const id=poolAddrOf(p),a=p.attributes||{};
+  poolLiqSet(id,Number(a.reserve_in_usd));
+  const pc=Date.parse(a.pool_created_at);if(isFinite(pc))poolMeta.set(id,pc);
+  return id;
+}
+/* ۱۹ دسامبر — استخرِ مستقیمِ همین دو توکن، پرمعامله‌ترین. موجودیِ اعلام‌شده (reserve_in_usd) معیار نیست: استخرهای ساختگی
+   میلیاردی می‌نویسند. → {pool,baseIsOut,vol,best} یا null (در فهرست نبود). best = پرمعامله‌ترین استخرِ خودِ توکن. */
+function directPoolIn(list,net,aIn,aOut,lower){
+  const id=x=>net+"_"+(lower?x.toLowerCase():x),nm=x=>lower?x.toLowerCase():x,i=id(aIn),o=id(aOut);
+  const hit=list.filter(p=>{const [b,q]=poolSides(p).map(nm);return (b===i&&q===o)||(b===o&&q===i);}).sort((a,b)=>poolVol24(b)-poolVol24(a))[0];
+  return hit?{row:hit,pool:poolAddrOf(hit),baseIsOut:nm(poolSides(hit)[0])===o,vol:poolVol24(hit)}:null;
+}
+/* قیمتِ واقعیِ out بر حسبِ in از خودِ استخر (currency=token). حجم فقط وقتی نگه داشته می‌شود که واحدش دلار باشد (دو استیبل). */
+async function directOhlcv(net,d,aIn,aOut,cfg,lower,keepVol){
+  const j=await gtJson(`${GT}/networks/${net}/pools/${d.pool}/ohlcv/${cfg.tf}`+
+    `?aggregate=${cfg.agg}&limit=${cfg.limit}&currency=token&token=base${cfg.before?`&before_timestamp=${cfg.before}`:""}`);
+  const pts=ohlcvPts((((j||{}).data||{}).attributes||{}).ohlcv_list||[]);
+  if(!keepVol)for(const p of pts)delete p.v;
+  poolRemember(d.row);
+  pts.meta={net,pool:d.pool,addr:aOut,lower};
+  return d.baseIsOut?pts:invSeries(pts);
+}
+/* دو استیبل: «۱ دلار ÷ ۱ دلار» تاریخچه نیست؛ نرخِ واقعی از استخرِ مستقیم. فهرستِ استخرهای USDC پر از جفت‌های دیگر است،
+   پس اول از توکنِ دیگر می‌پرسیم. null = استخرِ مستقیم پیدا نشد («تاریخچه‌ی کافی نیست»)؛ خطای شبکه پرتاب می‌شود. */
+async function directPairSeries(net,aIn,aOut,cfg,lower,askInFirst){
+  for(const a of askInFirst?[aIn,aOut]:[aOut,aIn]){
+    const j=await gtJson(`${GT}/networks/${net}/tokens/${a}/pools?page=1`);
+    const d=directPoolIn((j&&j.data)||[],net,aIn,aOut,lower);
+    if(d)return directOhlcv(net,d,aIn,aOut,cfg,lower,true);
+  }
+  return null;
+}
 /** سری نرخ جفت‌ارز: قیمت دلاری خروجی تقسیم بر قیمت دلاری ورودی. */
 async function pairSeries(tIn,tOut,cfg){
   // جایگزینِ معامله‌ها فقط وقتی یکی از دو سو استیبل است (نسبتِ دو مجموعه‌شمع، شمع نیست)
   const oneStable=!!(priceToken(tIn).stable)!==!!(priceToken(tOut).stable)&&!cfg.before;
+  if(priceToken(tIn).stable&&priceToken(tOut).stable)
+    return directPairSeries(CHAIN.gtNetwork,String(tIn.address),String(tOut.address),cfg,true,tOut.symbol==="USDC");
   const [sIn,sOut]=await Promise.all([usdSeries(tIn,cfg,oneStable),usdSeries(tOut,cfg,oneStable)]);
+  return pairRatio(sIn,sOut);
+}
+/* ۱۹ دسامبر — دو سریِ دلاری → نسبت. null یعنی آن سو استیبل است (≈ ۱ دلار). Base، Robinhood و Solana همین را صدا می‌زنند. */
+function pairRatio(sIn,sOut){
   if(!sOut&&!sIn)return null;
   if(!sIn)return carryMeta(sOut.map(p=>Object.assign({},p)),sOut);   // ورودی استیبل
-  if(!sOut)return carryMeta(sIn.map(p=>{const q={t:p.t,c:1/p.c};   // خروجی استیبل: شمع وارون، h/l جابه‌جا
-    if(isFinite(p.o)&&isFinite(p.h)&&isFinite(p.l)){q.o=invPx(p.o);q.h=invPx(p.l);q.l=invPx(p.h);}
-    if(isFinite(p.v))q.v=p.v;return q;}),sIn);
+  if(!sOut)return invSeries(sIn);   // خروجی استیبل
   const m=new Map(sIn.map(p=>[p.t,p]));
   const fin=p=>isFinite(p.o)&&isFinite(p.h)&&isFinite(p.l);
   return sOut.map(p=>{const a=m.get(p.t);if(!a)return null;
@@ -6853,15 +6898,21 @@ async function ownRangeRead(acct,range){
    toLowerCase کار می‌کنند و mint سولانا حساسِ به حروف است، پس نباید در
    همان کش بنشیند. --------------------------------------------------- */
 const solPoolCache=new Map(),solPoolTokenSide=new Map();
+/* ۱۹ دسامبر — قبلاً «بیشترین reserve_in_usd» برنده بود؛ این عدد جعل‌شدنی است (زنده: برای SOL استخرِ SQQQ با ۲٫۶ میلیارد دلارِ ادعایی
+   جلوی Orca SOL/USDC با ۸۰ میلیون دلار معامله‌ی روزانه؛ برای USDT استخری با ۲ معامله در روز). حالا: اول استخری که طرفِ دیگرش
+   SOL/USDC/USDT است، بعد معامله‌ی ۲۴ساعته‌ی بیشتر؛ بی‌حجم = ترتیبِ خودِ GT. */
+async function solPoolList(mint){
+  const j=await gtJson(`${GT}/networks/solana/tokens/${mint}/pools?page=1`),me="solana_"+mint;
+  const known=p=>{const [b,q]=poolSides(p);return SOL_BASE_LEG.has((b===me?q:b).slice(7))?1:0;};
+  return ((j&&j.data)||[]).filter(p=>poolSides(p).includes(me)).sort((a,b)=>known(b)-known(a)||poolVol24(b)-poolVol24(a));
+}
 async function topPoolForSolana(mint){
   if(solPoolCache.has(mint))return solPoolCache.get(mint);
-  const j=await gtJson(`${GT}/networks/solana/tokens/${mint}/pools?page=1`);
-  const list=((j&&j.data)||[]).filter(p=>[p.relationships?.base_token?.data?.id,p.relationships?.quote_token?.data?.id].includes("solana_"+mint)).sort((a,b)=>(Number(b.attributes?.reserve_in_usd)||0)-(Number(a.attributes?.reserve_in_usd)||0));
-  const id=list.length?(list[0].attributes?.address||String(list[0].id||"").split("_").pop()):null;
-  if(id)poolLiqSet(id,Number(list[0].attributes?.reserve_in_usd));
-  if(id){const pc=Date.parse(list[0].attributes?.pool_created_at);if(isFinite(pc))poolMeta.set(id,pc);}
-  if(id)solPoolTokenSide.set(mint,list[0].relationships?.quote_token?.data?.id==="solana_"+mint?"quote":"base");
-  if(id)solPoolCache.set(mint,id);
+  const top=(await solPoolList(mint))[0];
+  if(!top)return null;
+  const id=poolRemember(top);
+  solPoolTokenSide.set(mint,poolSides(top)[1]==="solana_"+mint?"quote":"base");
+  solPoolCache.set(mint,id);
   return id;
 }
 async function solOhlcvSeries(mint,cfg){
@@ -6878,29 +6929,69 @@ async function solOhlcvSeries(mint,cfg){
     try{return await cmcSeries("solana",mint,cfg);}catch{throw e;}   // پیامِ خطای اصلیِ GT می‌ماند
   }
 }
+const solIsStable=mint=>SOL_STABLES.has(mint);
+/* ۱۹ دسامبر — نمودارِ جفت روی سولانا مثلِ Base: قیمتِ دریافتی بر حسبِ پرداختی. استیبل ≈ ۱ دلار؛ دو استیبل از استخرِ مستقیم.
+   هیچ‌کدام استیبل نیست: اگر استخرِ مستقیم دست‌کم یک‌پنجمِ پرمعامله‌ترین استخرِ توکن معامله دارد، شمعِ واقعیِ همان؛
+   وگرنه نسبتِ دو سریِ دلاری. توکنِ تازه (ساخته از معامله‌ها) با نزدیک‌ترین شمعِ قبلیِ سمتِ دیگر تقسیم می‌شود. */
+async function solPairSeries(mIn,mOut,cfg){
+  const a=solIsStable(mIn),b=solIsStable(mOut);
+  if(a&&b)return directPairSeries("solana",mIn,mOut,cfg,false,mOut===SOL_APP_TOKENS.USDC);
+  if(a||b)return pairRatio(a?null:await solOhlcvSeries(mIn,cfg),b?null:await solOhlcvSeries(mOut,cfg));
+  const tok=mOut===SOL_MINT_ADDR?mIn:mOut;
+  try{
+    const list=await solPoolList(tok),d=directPoolIn(list,"solana",mIn,mOut,false);
+    const best=Math.max(...list.filter(p=>poolSides(p).some(x=>SOL_BASE_LEG.has(x.slice(7))&&x!=="solana_"+tok)).map(poolVol24),0);
+    if(d&&d.vol>0&&d.vol>=best*0.2){
+      const pts=await directOhlcv("solana",d,mIn,mOut,cfg,false,false);
+      if(pts.length>=2){pts.meta.addr=tok;return pts;}
+    }
+  }catch{}   // سقفِ GT هم اینجا می‌افتد: solOhlcvSeries خودش سراغِ CMC می‌رود (در cooldown درخواستی روی سیم نمی‌رود)
+  const [sIn,sOut]=await Promise.all([solOhlcvSeries(mIn,cfg),solOhlcvSeries(mOut,cfg)]);
+  if(!sIn.fromTrades&&!sOut.fromTrades){const q=pairRatio(sIn,sOut);if(q&&q.length>=2)return q;}
+  const main=sOut.fromTrades||!sIn.fromTrades?sOut:sIn,other=main===sOut?sIn:sOut;
+  let k=0;
+  const rel=carryMeta(main.map(p=>{
+    while(k+1<other.length&&other[k+1].t<=p.t)k++;
+    const x=other[k].c,q={t:p.t,c:p.c/x};
+    if(isFinite(p.o)&&isFinite(p.h)&&isFinite(p.l)){q.o=p.o/x;q.h=p.h/x;q.l=p.l/x;q.hlEst=true;}
+    return q;}),main);
+  return main===sOut?rel:invSeries(rel);
+}
+// چند تغییرِ پشتِ سرِ هم در دو پایه (solNormalizeLegs و…) فقط یک بار نمودار می‌خواهد، نه یک بار برای هر جفتِ میانی
+let solChartHold=0;
+async function solChartBatch(fn){
+  solChartHold++;
+  try{return await fn();}finally{if(--solChartHold===0)solLoadChart();}
+}
 let solChartSeq=0,solChartTries=0,solChartRetry=null,solChartKey="",solTimeframe="1D";
 function solChartEls(){
   return tokenPage?{plotEl:$("tk-plot"),msgEl:$("tk-chartMsg"),tipEl:$("tk-tip")}:{plotEl:$("solPlot"),msgEl:$("solChartMsg"),tipEl:$("solTip")};
 }
+function solPaintPairName(){const e=$("solPairName");if(e&&!tokenPage&&solMintCur)e.textContent=(solOutputSymbol()||"—")+" / "+(solInputSymbol()||"—");}
 async function solLoadChart(){
+  if(solChartHold)return;
   const seq=++solChartSeq;
   const mint=solMintCur,forTokenPage=tokenPage;
   if(!mint||!$("solPlot"))return;
-  const key=mint+">"+solTimeframe+":"+tokenPage;
+  // صفحه‌ی توکن: یک توکن، به دلار. نمای سواپ: «دریافتی / پرداختی»، مثلِ Base.
+  const mIn=forTokenPage?null:solInputMint(),mOut=forTokenPage?mint:solOutputMint();
+  const same=()=>seq===solChartSeq&&mint===solMintCur&&forTokenPage===tokenPage&&(forTokenPage||(mIn===solInputMint()&&mOut===solOutputMint()));
+  const key=(mIn||"usd")+">"+mOut+">"+solTimeframe+":"+tokenPage;
   if(key!==solChartKey){solChartKey=key;solChartTries=0;clearTimeout(solChartRetry);}
   const els=solChartEls();
   if(tokenPage)$("tk-pairName").textContent=(solTokenSymbol||"Token")+" / USD";
+  else solPaintPairName();
   chartMsg("Loading price history…",els);
   if($(tokenPage?"tk-pxNow":"solPxNow")){$(tokenPage?"tk-pxNow":"solPxNow").textContent="—";}
   if($(tokenPage?"tk-pxChg":"solPxChg")){$(tokenPage?"tk-pxChg":"solPxChg").textContent="";}
   try{
-    const data=await solOhlcvSeries(mint,TFS[solTimeframe]);
-    if(seq!==solChartSeq||mint!==solMintCur||forTokenPage!==tokenPage)return;
+    const data=await(forTokenPage?solOhlcvSeries(mint,TFS[solTimeframe]):solPairSeries(mIn,mOut,TFS[solTimeframe]));
+    if(!same())return;
     if(!data||data.length<2){chartMsg("Not enough price history for this pair yet.",els);return;}
     els.msgEl.style.display="none";
-    drawChart(data,Object.assign({unitSymbol:null,tf:solTimeframe},els));chartMarks(data,els.plotEl);
+    drawChart(data,Object.assign({unitSymbol:forTokenPage?null:solInputSymbol(),tf:solTimeframe},els));chartMarks(data,els.plotEl);
     const first=data[0].c,last=data[data.length-1].c;
-    if($(tokenPage?"tk-pxNow":"solPxNow"))$(tokenPage?"tk-pxNow":"solPxNow").textContent=fmtPx(last);
+    if($(tokenPage?"tk-pxNow":"solPxNow"))$(tokenPage?"tk-pxNow":"solPxNow").textContent=fmtPx(last)+(forTokenPage?"":" "+solInputSymbol());
     if($(tokenPage?"tk-pxChg":"solPxChg")){
       const ch=((last-first)/first)*100;
       const el=$(tokenPage?"tk-pxChg":"solPxChg");
@@ -6909,7 +7000,7 @@ async function solLoadChart(){
     }
     solChartTries=0;
   }catch(e){
-    if(seq!==solChartSeq||mint!==solMintCur||forTokenPage!==tokenPage)return;
+    if(!same())return;
     if(solChartTries<2){
       solChartTries++;
       chartMsg("Loading price history…",els);
@@ -8022,7 +8113,7 @@ async function solAppLoadToken(mint){
   if(!(meta&&meta.symbol&&meta.image_url)&&!(preset&&preset.logo)){
     solJupMeta(mint).then(j=>{
       if(!j||tokenSeq!==solTokenSeq||mint!==solMintCur)return;
-      if(solTokenSymbol==="Unknown"&&j.symbol){solTokenSymbol=j.symbol;$("appSolExitSym").textContent=j.symbol;if($("solPairName"))$("solPairName").textContent=j.symbol+" / USD";}
+      if(solTokenSymbol==="Unknown"&&j.symbol){solTokenSymbol=j.symbol;$("appSolExitSym").textContent=j.symbol;solPaintPairName();}
       if(!solTokenLogoUrl&&j.logo)solTokenLogoUrl=j.logo;
       solPaintLegs();paintSolAvatar({symbol:solTokenSymbol,image_url:solTokenLogoUrl});
       if(!meta&&j.stats)renderSolStats(j.stats,"solTokStats",mint);   // ۲۰ اکتبر: آمارِ بازار از Jupiter وقتی GT نیست
@@ -8036,7 +8127,7 @@ async function solAppLoadToken(mint){
   solLoadDetails();
   // F — کارتِ نمودار/آمار: عنوانِ جفت فوراً (بدونِ صبر برای GT)، بعد
   // renderSolStats از همان meta که بالاتر گرفته شد (تماسِ GTِ دومی لازم نیست).
-  if($("solPairName"))$("solPairName").textContent=solTokenSymbol+" / USD";
+  solPaintPairName();
   renderSolStats(meta,"solTokStats",solMintCur);
   solLoadChart();
   if(activeChain==="solana"&&view==="flow"){paintFlowToken();renderFlow();}
@@ -8113,9 +8204,11 @@ async function solApplyShare(p){
   if(!SOL_MINT_RE.test(a)||!SOL_MINT_RE.test(b)||a===b){setChain("solana");solSetNotice(note("err","This Solana link has an invalid token pair."));return;}
   // Prevent the chain switch from starting a competing default-token request.
   solAppDefaulted=true;setChain("solana");
-  await solAppLoadToken(b===SOL_MINT_ADDR?a:b);
-  await solSetReference(b===SOL_MINT_ADDR?b:a);
-  solSide=b===SOL_MINT_ADDR?"sell":"buy";solPaintLegs();
+  await solChartBatch(async()=>{
+    await solAppLoadToken(b===SOL_MINT_ADDR?a:b);
+    await solSetReference(b===SOL_MINT_ADDR?b:a);
+    solSide=b===SOL_MINT_ADDR?"sell":"buy";solPaintLegs();
+  });
   const raw=p.get("amt");
   if(raw&&/^[0-9]*\.?[0-9]+$/.test(raw)&&Number(raw)>0){
     solMode=p.get("mode")==="exactOut"?"exactOut":"exactIn";
@@ -8146,9 +8239,10 @@ async function solSetReference(mint){
     const preset=solKnownToken(mint);
     solRefSymbol=meta?.symbol||preset?.symbol||"Unknown";solRefLogo=meta?.image_url||preset?.logo||solLogoCache[mint]||null;
   }
-  solPaintLegs();if(solAccount)solRefreshBalances();solScheduleQuote();
+  solPaintLegs();solLoadChart();if(solAccount)solRefreshBalances();solScheduleQuote();
 }
-async function solSelectToken(mint){
+async function solSelectToken(mint){return solChartBatch(()=>solSelectTokenRun(mint));}
+async function solSelectTokenRun(mint){
   /* ⚠️ در Flow، SOL قابل انتخاب نبود: ارجاعِ پیش‌فرضِ سواپ خودِ SOL است، پس انتخابِ SOL
      به شاخه‌ی «mint===solRefMint» می‌افتاد که فقط سمتِ سواپ را برمی‌گرداند و Flow هیچ
      تغییری نمی‌کرد. اینجا ارجاع را به USDC می‌بریم تا SOL (همان wSOL برای استخر/معاملات)
@@ -8181,9 +8275,11 @@ async function solNormalizeLegs(){
   const want=solChecksTarget();
   if(want===solMintCur)return false;
   const oldTok=solMintCur,side=solSide==="buy"?"sell":"buy";
+  await solChartBatch(async()=>{
   await solAppLoadToken(want);                 // want همان مرجع است → solAppLoadToken مرجع را اول SOL می‌کند
   if(oldTok!==SOL_MINT_ADDR&&solRefMint!==oldTok)await solSetReference(oldTok);
   solSide=side;solOnSideChange();
+  });
   return true;
 }
 function solAmountRaw(text,decimals){
@@ -8271,6 +8367,8 @@ const SOL_APP_TOKEN_LIST=[
   {symbol:"USD1",name:"USD1",mint:"USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB",logo:"https://coin-images.coingecko.com/coins/images/54977/small/USD1_1000x1000_transparent.png"},
   {symbol:"USDS",name:"USDS",mint:"USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA",logo:"https://coin-images.coingecko.com/coins/images/39926/small/usds.webp"},
 ];
+// برای نمودارِ جفت: این‌ها ≈ ۱ دلار حساب می‌شوند (همان نقشِ stable:true در فهرستِ Base)
+const SOL_STABLES=new Set(SOL_APP_TOKEN_LIST.filter(t=>["USDC","USDT","PYUSD","USDG","USD1","USDS"].includes(t.symbol)).map(t=>t.mint));
 function solOpenTokenPicker(){
   if(view==="flow")solPickerLeg="token";
   $("solTokSearch").value="";
@@ -13926,6 +14024,9 @@ function renderSolStats(a,targetId,mint){
   solStatsSeq.set(sk,seq);
   if(!a){box.hidden=true;return;}
   const rowClass=(targetId==="solTokStats")?"tstat":"tkStat"; // همان قاعده‌ی renderTokenStats
+  /* ۱۹ دسامبر — GT برای SOL عرضه‌ی wSOL را می‌شمارد (~۱۴ میلیون) → «Market cap» ۸۴۹ میلیون دلار به‌جای عددِ خودِ سولانا.
+     فقط عددِ CoinGecko برای «solana»؛ نرسید → «—»، هرگز عددِ wSOL. */
+  if(mint===SOL_MINT_ADDR)a=Object.assign({},a,{coingecko_coin_id:"solana",market_cap_usd:null,fdv_usd:null});
   // mint صریح از صدازننده می‌آید (نه solMintCur): صفحه‌ی Robinhood هم از همین تابع رد می‌شود و solMintCur آنجا کهنه است
   const stock=typeof mint==="string"&&isStockRep({solana:true,mint});
   const paint=cg=>{
@@ -15183,6 +15284,7 @@ function solOnSideChange(){
   solPaintLegs();
   solRenderReadout();
   solUpdateSwapBtn();
+  solLoadChart();   // نمودارِ جفت با فلش برعکس می‌شود (همان داده از کش)
 }
 function solRequiredInput(){
   const raw=solQuote&&(solQuote.swapMode==="ExactOut"?solQuote.otherAmountThreshold:solQuote.inAmount);
