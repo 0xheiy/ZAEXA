@@ -7113,6 +7113,56 @@ async def check_stocks(p, errors):
             await pg.context.close()
     print("[stocks edges] 1280 and 390, light and dark: title, lede and first column start 20px from the card's left edge; all 39 Trade buttons end 20px from its right edge; no horizontal page scroll")
 
+    # ---- [stocks partial] ۱۸ دسامبر: دسته‌ی جامانده‌ی GT بعد از cooldown دوباره پرسیده می‌شود، بی‌پرسیدنِ دوباره‌ی دسته‌های سالم ----
+    PART_JS = """(mode) => { stocksStop(); activeChain = 'robinhood'; stkResetData(); clearTimeout(gtCoolTimer); gtCoolTimer = null; gtCoolUntil = 0; gtFails = 0; gtCache.clear(); gtInflight.clear();
+        try { localStorage.removeItem('zaexa.gtcache.v1'); } catch (e) {}
+        window.__P__ = {tok: [], pool: [], delays: []};
+        const last = STK_RH[STK_RH.length - 1].address.toLowerCase(), P = window.__P__, t0 = Date.now();
+        const J = d => new Response(JSON.stringify({data: d}), {status: 200, headers: {'content-type': 'application/json', 'x-zaexa-proxy': '1'}});
+        window.fetch = async (u) => { u = String(u); const direct = u.startsWith('https://api.geckoterminal.com');
+            if (u.includes('/networks/robinhood/tokens/multi/')) { const ks = u.split('/tokens/multi/')[1].split('?')[0].split(','), isLast = ks.includes(last);
+                const bad = isLast && (mode === 'always' || !P.ok); if (direct) P.tok.push([Date.now() - t0, isLast ? 'last' : ks[0], bad ? 'fail' : 'ok']);
+                if (bad) { if (!direct) return new Response('', {status: 429, headers: {'x-zaexa-proxy': '1'}}); throw new TypeError('Failed to fetch'); }
+                return J(ks.map((k, i) => ({id: 'robinhood_' + k, attributes: {address: k, price_usd: '12.5', volume_usd: {h24: '5000'}}, relationships: {top_pools: {data: [{id: 'robinhood_' + k}]}}}))); }
+            if (u.includes('/networks/robinhood/pools/multi/')) { if (direct) P.pool.push(Date.now() - t0);
+                return J(u.split('/pools/multi/')[1].split('?')[0].split(',').map(k => ({id: 'robinhood_' + k, attributes: {price_change_percentage: {h24: '1.5'}}}))); }
+            throw new TypeError('blocked'); };
+        const st = window.setTimeout; window.setTimeout = (f, ms, ...a) => { if (f === stocksTick) P.delays.push(ms); return st(f, ms, ...a); };
+        view = 'stocks'; stocksStart(); }"""
+    N_JS = "() => ({px: Object.keys(stkData.px).length, chg: Object.keys(stkData.chg).length, P: window.__P__})"
+    pg = await stk_open(b, 390, 844, "light", errs)
+    await stk_wait_loaded(pg)
+    await pg.evaluate(PART_JS, "once")
+    await pg.wait_for_function("() => window.__P__.delays.length === 1", timeout=15000)
+    n1 = await pg.evaluate(N_JS)
+    assert 0 < n1["px"] < 66 and all((x[1] == "last") == (x[2] == "fail") for x in n1["P"]["tok"]) and n1["P"]["tok"][-1][2] == "fail", "[stocks partial] the fixture must lose exactly the last batch: %s" % n1
+    assert 15000 <= n1["P"]["delays"][0] <= 21000, "[stocks partial] the next try comes right after the 20s pause, not at the 60s refresh: %s" % n1["P"]["delays"]
+    await pg.evaluate("() => { window.__P__.ok = true; }")
+    await pg.wait_for_function("() => window.__P__.delays.length === 2", timeout=30000)
+    n2 = await pg.evaluate(N_JS)
+    late = n2["P"]["tok"][len(n1["P"]["tok"]):]
+    assert n2["px"] == 66 and n2["chg"] == 66, "[stocks partial] every price and 24h change is there after one retry: %s" % n2
+    assert len(late) == 1 and late[0][1] == "last", "[stocks partial] the retry asks only for the missing batch, the good ones come from the cache: %s" % late
+    assert await pg.evaluate("() => Date.now() - stkData.gtAt") > 15000, "[stocks partial] a retry that reuses good batches must not make the data look newer"
+    assert n2["P"]["delays"][1] == 60000, "[stocks partial] complete -> back to the normal refresh: %s" % n2["P"]["delays"]
+    await pg.context.close()
+    # سقف: دسته‌ای که هیچ‌وقت نمی‌آید سه تلاشِ رو به دور می‌گیرد (مجموع بیش از یک دقیقه)، بعد همان رفرشِ ۶۰ثانیه‌ای.
+    # ساعتِ صفحه تند می‌شود تا ۹۲ثانیه صبر لازم نباشد؛ دسته‌های سالم حتی بعد از TTLِ ۶۰ثانیه‌ای دوباره پرسیده نمی‌شوند.
+    pg = await stk_open(b, 390, 844, "light", errs)
+    await stk_wait_loaded(pg)
+    await pg.evaluate(PART_JS, "always")
+    d = []
+    for i in range(1, 5):
+        await pg.wait_for_function("n => window.__P__.delays.length === n", arg=i, timeout=15000)
+        d = (await pg.evaluate(N_JS))["P"]["delays"]
+        if i < 4:
+            await pg.evaluate("ms => { const n = Date.now; Date.now = () => n() + ms; clearTimeout(stkTimer); stocksTick(); }", d[-1])
+    tk = (await pg.evaluate(N_JS))["P"]["tok"]
+    assert 15000 <= d[0] <= 21000 and 25000 <= d[1] <= 31000 and 35000 <= d[2] <= 41000 and d[3] == 60000 and len(d) == 4, "[stocks partial] three widening retries that outlast a one-minute quota, then the 60s refresh: %s" % d
+    assert [x[2] for x in tk].count("ok") == 2 and await pg.evaluate("() => stkHave.size") == 0, "[stocks partial] good batches are asked once per round, even past their 60s cache; the round's copies are dropped at its end: %s" % tk
+    await pg.context.close()
+    print("[stocks partial] one GeckoTerminal batch hits the limit: the stocks table asks again right after the pause, only for the missing batch, and fills all 66 prices and changes; at most three widening retries (about 20, 51 and 92 seconds) before the normal 60s refresh")
+
     # ---- [stocks lede fold] ۱۸ دسامبر: گوشی = دو خط + دکمه؛ ۳۶۰px = جدول داخلِ کارت (با is_mobile تا اسکرول‌بار عرض را نخورد) ----
     FOLD_JS = """() => { const l = document.getElementById('stkLede'), m = document.getElementById('stkLedeMore'), c = document.querySelector('#view-stocks .card').getBoundingClientRect(),
         lh = parseFloat(getComputedStyle(l).lineHeight);

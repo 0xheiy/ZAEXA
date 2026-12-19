@@ -16111,7 +16111,16 @@ const STK_RH=[
 ];
 if(BOOT_RH)BASE_TOKENS.push(...STK_RH.map(s=>({symbol:s.sym,name:s.name,address:s.address,decimals:18})));
 const STK_FEED_ABI=["function latestRoundData() view returns (uint80 roundId,int256 answer,uint256 startedAt,uint256 updatedAt,uint80 answeredInRound)"];
-const STK_REFRESH_MS=60000,STK_RETRY_MS=15000;
+const STK_REFRESH_MS=60000,STK_RETRY_MS=15000,STK_PART_MAX=3,STK_PART_STEP=10000;
+/* ۱۸ دسامبر — شکستِ نیمه‌کاره: یک دسته‌ی GT به سقف می‌خورد و بقیه سالم‌اند. قبلاً تا رفرشِ ۶۰ثانیه‌ای صبر می‌کردیم؛ آن موقع TTLِ (۶۰ث)
+   دسته‌های سالم هم گذشته بود، همه از نو پرسیده می‌شدند و باز همان دسته‌های آخر (۱۶ سهمِ آخر، تغییرِ ۲۴ساعته) گرسنه می‌ماندند.
+   حالا تا STK_PART_MAX بار، بعد از پایانِ GT_COOLDOWN و هر بار ۱۰ث دیرتر (~۲۰، ۵۱ و ۹۲ ثانیه: سنجشِ زنده نشان داد سهمیه فقط بعد از ~۱ دقیقه
+   برمی‌گردد). دسته‌های سالمِ همین دور در stkHave می‌مانند (حتی اگر TTL بگذرد) و فقط جامانده‌ها روی سیم می‌روند؛ با پایانِ دور پاک می‌شود. */
+let stkPart=false,stkPartTries=0;
+const stkHave=new Map();
+const stkGtChunk=(url,seq)=>stkHave.has(url)?Promise.resolve(stkHave.get(url)):gtJson(url).then(
+  j=>{if(seq===stkSeq)stkHave.set(url,j);return j;},
+  ()=>{if(seq===stkSeq)stkPart=true;return null;});
 const stkFresh=()=>({px:{},ref:{},vol:{},chg:{},logo:{},refAt:0,gtAt:0,pxAt:0,gtOk:false,loaded:false,failed:false});
 let stkData=stkFresh(),stkDataChain="base";
 function stkResetData(){stkData=stkFresh();stkDataChain=activeChain;}
@@ -16244,7 +16253,7 @@ async function stocksLoad(){
   // ۳۹ استخر از سقفِ ۳۰ کلیدِ GT و سقفِ ۱۱۹۹ نویسه‌ی مسیرِ پراکسی بیشتر است: چند درخواست با stkChunks. شکستِ یک تکه فقط ردیف‌های خودش را «—» می‌گذارد.
   const gtPools=STK.map(s=>s.pool);
   const gtChunks=stkChunks(gtPools,`/networks/${CHAIN.gtNetwork}/pools/multi/`);
-  const gtP=Promise.all(gtChunks.map(ch=>gtJson(`${GT}/networks/${CHAIN.gtNetwork}/pools/multi/${ch.join(",")}`).catch(()=>null))).then(js=>{
+  const gtP=Promise.all(gtChunks.map(ch=>stkGtChunk(`${GT}/networks/${CHAIN.gtNetwork}/pools/multi/${ch.join(",")}`,seq))).then(js=>{
     if(seq!==stkSeq)return;
     const vol={},chg={};let rows=0;
     for(const j of js){
@@ -16260,7 +16269,7 @@ async function stocksLoad(){
       }
     }
     stkData.vol={...stkData.vol,...vol};stkData.chg={...stkData.chg,...chg};
-    if(rows>0)stkData.gtAt=Date.now();
+    if(rows>0&&(!stkPartTries||!stkData.gtAt))stkData.gtAt=Date.now();   // تلاشِ دوباره با دسته‌های نگه‌داشته‌شده سنِ داده را تازه نمی‌کند
     stkData.gtOk=Object.keys(stkData.vol).length>0;   // مقدارهای نگه‌داشته‌شده هم حساب می‌شوند
     stkPaint();
   }).catch(()=>{if(seq!==stkSeq)return;stkPaint();});
@@ -16319,7 +16328,7 @@ async function stocksLoadGt(){
   const gtP=(async()=>{
     // هر دسته جدا: دسته‌ی شکست‌خورده فقط ردیف‌های خودش را «—» می‌گذارد (null = نپرسیدیم/نشد، هرگز صفر)
     const tchunks=stkChunks(L.map(stkKey),`/networks/${net}/tokens/multi/`);
-    const tgot=await Promise.all(tchunks.map(c=>gtJson(`${GT}/networks/${net}/tokens/multi/${c.join(",")}`).catch(()=>null)));
+    const tgot=await Promise.all(tchunks.map(c=>stkGtChunk(`${GT}/networks/${net}/tokens/multi/${c.join(",")}`,seq)));
     if(seq!==stkSeq)return;
     const px={...stkData.px},vol={...stkData.vol},logo={...stkData.logo},poolOf={},pools=[];
     let rows=0,pxRows=0;
@@ -16348,12 +16357,12 @@ async function stocksLoadGt(){
     });
     // نمادی که این بار ردیف نگرفت مقدارِ قبلی را نگه می‌دارد (px/vol از کپیِ stkData شروع شده‌اند)
     stkData.px=px;stkData.vol=vol;stkData.logo=logo;stkData.gtOk=Object.keys(vol).length>0;
-    if(rows>0)stkData.gtAt=Date.now();
-    if(pxRows>0)stkData.pxAt=Date.now();
+    if(rows>0&&(!stkPartTries||!stkData.gtAt))stkData.gtAt=Date.now();   // تلاشِ دوباره با دسته‌های نگه‌داشته‌شده سنِ داده را تازه نمی‌کند
+    if(pxRows>0&&(!stkPartTries||!stkData.pxAt))stkData.pxAt=Date.now();
     stkPaint();stkPaintLogos();
     if(!pools.length)return;
     const pchunks=stkChunks(pools,`/networks/${net}/pools/multi/`);
-    const pgot=await Promise.all(pchunks.map(c=>gtJson(`${GT}/networks/${net}/pools/multi/${c.join(",")}`).catch(()=>null)));
+    const pgot=await Promise.all(pchunks.map(c=>stkGtChunk(`${GT}/networks/${net}/pools/multi/${c.join(",")}`,seq)));
     if(seq!==stkSeq)return;
     const chg={...stkData.chg};
     pgot.forEach(k=>{
@@ -16382,10 +16391,14 @@ async function stocksLoadGt(){
 async function stocksTick(){
   const run=stkRun;
   clearTimeout(stkTimer);stkTimer=0;
-  let failed=false;
+  let failed=false;stkPart=false;
   if(!document.hidden)failed=await(stkGt()?stocksLoadGt():stocksLoad());
   if(run!==stkRun||view!=="stocks")return;
-  stkTimer=setTimeout(stocksTick,failed?STK_RETRY_MS:STK_REFRESH_MS);
+  const part=!failed&&stkPart&&stkPartTries<STK_PART_MAX;
+  const wait=failed?STK_RETRY_MS:part?Math.max(STK_RETRY_MS,gtCoolUntil-Date.now()+500)+stkPartTries*STK_PART_STEP:STK_REFRESH_MS;
+  stkPartTries=part?stkPartTries+1:0;
+  if(!part)stkHave.clear();
+  stkTimer=setTimeout(stocksTick,wait);
 }
 // setView هنگامِ نوشتنِ hash یک بار دیگر از hashchange صدا می‌خورد؛ stkActive نمی‌گذارد همان بازشدن دو دسته‌ی multicall بفرستد.
 let stkActive=false,stkLogosDone=false,stkLogoGen=0;
@@ -16457,7 +16470,7 @@ function stocksStart(){
   if(stkDataChain!==activeChain)stkResetData();
   stkChainPaint();stkPaintLogos();stkPaint();stocksTick();
 }
-function stocksStop(){stkActive=false;++stkRun;++stkSeq;clearTimeout(stkTimer);stkTimer=0;}
+function stocksStop(){stkActive=false;stkPartTries=0;stkHave.clear();++stkRun;++stkSeq;clearTimeout(stkTimer);stkTimer=0;}
 /* «Trade»: همان کاری که انتخابگرِ توکن می‌کند — پرداخت → سهم، مبلغ خالی، فوکوس روی «You pay».
    ۲۰ اکتبر (تصمیمِ حسام، «حالتِ هوشمند»): استخرهای سهام همه X/USDC هستند، پس USDC یک مرحله و ارزان‌ترین است؛
    ولی اگر کیف‌پول USDC ندارد، ارزِ بومی (ETH/SOL) پیش‌فرض می‌شود تا کاربر دستی عوض نکند. کیف‌پول وصل نیست یا
