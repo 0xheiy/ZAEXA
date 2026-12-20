@@ -2526,7 +2526,7 @@ function isSolidlyReqId(id) { return PROBE_KIND_BY_ID.get(id) === "SOLIDLY"; }
     const fetchImpl = async (url, init) => {
       const u = String(url);
       if (u.startsWith(JUP + "/swap/v1/quote")) {
-        const isBuy = u.includes("onlyDirectRoutes=true");
+        const isBuy = u.includes("inputMint=So11111111111111111111111111111111111111112");
         calls.push(isBuy ? "quote:buy" : "quote:sell");
         // بازنویسیِ صریحِ پاسخِ quote (وضعیت + بدنه) برای تست‌های errorCodeِ جوپیتر
         if (isBuy && buyQuoteOverride) return jsonRes(buyQuoteOverride.body, buyQuoteOverride.status);
@@ -2799,6 +2799,59 @@ function isSolidlyReqId(id) { return PROBE_KIND_BY_ID.get(id) === "SOLIDLY"; }
       "[jup quote why] VD_SOL_WHY keeps every old entry and has the new buy/sell words");
   }
 
+  // ه۴) ۱۹ دسامبر — تلاشِ دومِ quoteِ خرید بدونِ قیدِ مستقیم، فقط روی "no-route".
+  // extra: پاسخِ quoteِ خریدِ غیرمستقیم؛ null یعنی مسیرِ خوب.
+  {
+    const NOROUTE = { status: 400, body: { errorCode: "NO_ROUTES_FOUND" } };
+    const run = async ({ direct = null, indirect = null, legs = makeLegs(), simErr = "SUCCESS", controlErr = "INSTR", late = false }) => {
+      const base = makeFetch({ legs, simErr, controlErr });
+      const buys = [];
+      let t = 0;
+      const fetchImpl = async (url, init) => {
+        const u = new URL(String(url));
+        if (u.pathname === "/swap/v1/quote" && u.searchParams.get("inputMint") === "So11111111111111111111111111111111111111112") {
+          buys.push(Object.fromEntries(u.searchParams));
+          const o = u.searchParams.get("onlyDirectRoutes") === "true" ? direct : indirect;
+          if (late) t = 9_900;
+          if (o) return jsonRes(o.body, o.status);
+        }
+        return base.fetchImpl(url, init);
+      };
+      const res = await vs.fetchVerdictSol(MINT, opts({ fetchImpl, now: () => t, deadlineAt: 10_000 }));
+      return { res, buys, calls: base.calls };
+    };
+    const T = (m, r) => "[sol indirect buy] " + m + " (got " + JSON.stringify(r.res) + ", " + r.buys.length + " buy quotes)";
+    const unk = (r, why) => r.res && r.res.v === null && r.res.why === why && isFrozenWhy(why);
+
+    let r = await run({});
+    ok(r.res.v === "sell" && r.buys.length === 1 && r.buys[0].onlyDirectRoutes === "true", T("a direct route asks exactly one buy quote", r));
+
+    for (const d of [NOROUTE, { status: 200, body: { routePlan: [] } }]) {
+      r = await run({ direct: d });
+      ok(r.res.v === "sell" && r.buys.length === 2, T("direct no-route, indirect route + both simulations -> sell", r));
+      const [a, b] = r.buys;
+      ok(a.onlyDirectRoutes === "true" && !("restrictIntermediateTokens" in a) && !("onlyDirectRoutes" in b) && b.restrictIntermediateTokens === "true" &&
+        a.amount === b.amount && a.slippageBps === b.slippageBps && a.outputMint === b.outputMint, T("the second quote only drops the direct limit: " + JSON.stringify(r.buys), r));
+      ok(r.calls.filter((c) => c === "rpc:simulateTransaction").length === 2, T("the control simulation still runs", r));
+    }
+    r = await run({ direct: NOROUTE, controlErr: "SUCCESS" });
+    ok(r.res.v === "sell" && r.res.basis === "quote", T("control not failing never gives a plain sell", r));
+    r = await run({ direct: NOROUTE, indirect: NOROUTE });
+    ok(unk(r, "no-route") && r.buys.length === 2, T("no route at all -> no-route after exactly two quotes", r));
+    r = await run({ direct: NOROUTE, indirect: { status: 429, body: {} } });
+    ok(unk(r, "jup:quote:429") && r.buys.length === 2, T("the second quote's own error is reported", r));
+    for (const [o, why] of [[{ status: 429, body: {} }, "jup:quote:429"], [{ status: 400, body: { errorCode: "TOKEN_NOT_TRADABLE" } }, "not-tradable"],
+      [{ status: 500, body: {} }, "jup:quote:500"], [{ status: 400, body: {} }, "jup:quote:400"]]) {
+      r = await run({ direct: o });
+      ok(unk(r, why) && r.buys.length === 1, T("direct " + why + " never asks a second quote", r));
+    }
+    r = await run({ direct: NOROUTE, late: true });
+    ok(unk(r, "deadline") && r.buys.length === 1, T("a spent deadline stops before the second quote", r));
+    r = await run({ direct: NOROUTE, legs: makeLegs({ hugeSwapData: true }), simErr: "INSTR" });
+    ok(unk(r, "too-big") && !r.calls.includes("rpc:simulateTransaction"), T("an indirect trade over the size limit is too-big, never nosell", r));
+    console.log("[sol indirect buy] direct first; a second, unrestricted buy quote only on no-route; 429/not-tradable/5xx/deadline never retry; too-big stays unknown");
+  }
+
   // و) تراکنشِ بزرگ‌تر از ۱۲۳۲ بایت → null/"too-big"، هرگز حتی به
   // simulateTransaction نمی‌رسد
   {
@@ -3042,7 +3095,7 @@ function isSolidlyReqId(id) { return PROBE_KIND_BY_ID.get(id) === "SOLIDLY"; }
     const fetchImpl = async (url, init) => {
       const u = String(url);
       if (u.startsWith(JUP + "/swap/v1/quote")) {
-        const isBuy = u.includes("onlyDirectRoutes=true");
+        const isBuy = u.includes("inputMint=So11111111111111111111111111111111111111112");
         return jsonRes({ outAmount: isBuy ? "1000000" : "40000000", routePlan: [{}] });
       }
       if (u.startsWith(JUP + "/swap/v1/swap-instructions")) {
@@ -3237,7 +3290,7 @@ function isSolidlyReqId(id) { return PROBE_KIND_BY_ID.get(id) === "SOLIDLY"; }
       const u = String(url);
       if (u.startsWith(JUP)) headersSeen.push({ url: u, headers: (init && init.headers) || {} });
       if (u.startsWith(JUP + "/swap/v1/quote")) {
-        const isBuy = u.includes("onlyDirectRoutes=true");
+        const isBuy = u.includes("inputMint=So11111111111111111111111111111111111111112");
         calls.push(isBuy ? "quote:buy" : "quote:sell");
         return jsonRes({ outAmount: isBuy ? "1000000" : "40000000", routePlan: [{}] });
       }
@@ -3388,7 +3441,7 @@ function isSolidlyReqId(id) { return PROBE_KIND_BY_ID.get(id) === "SOLIDLY"; }
       if (u.includes("/swap/v1/quote")) {
         ok(init.headers && init.headers["x-api-key"] === SECRET_JUP,
           "a quote call end to end with env.JUP_KEY set must carry x-api-key: " + u);
-        const isBuy = u.includes("onlyDirectRoutes=true");
+        const isBuy = u.includes("inputMint=So11111111111111111111111111111111111111112");
         return jsonRes({ outAmount: isBuy ? "1000000" : "40000000", routePlan: [{}] });
       }
       if (u.includes("/swap/v1/swap-instructions")) {
@@ -3419,7 +3472,7 @@ function isSolidlyReqId(id) { return PROBE_KIND_BY_ID.get(id) === "SOLIDLY"; }
     globalThis.fetch = async (url, init) => {
       const u = String(url);
       if (u.includes("/swap/v1/quote")) {
-        const isBuy = u.includes("onlyDirectRoutes=true");
+        const isBuy = u.includes("inputMint=So11111111111111111111111111111111111111112");
         return jsonRes({ outAmount: isBuy ? "1000000" : "40000000", routePlan: [{}] });
       }
       if (u.includes("/swap/v1/swap-instructions")) {
@@ -3522,7 +3575,7 @@ function isSolidlyReqId(id) { return PROBE_KIND_BY_ID.get(id) === "SOLIDLY"; }
   globalThis.fetch = async (url, init) => {
     const u = String(url);
     if (u.includes("/swap/v1/quote")) {
-      const isBuy = u.includes("onlyDirectRoutes=true");
+      const isBuy = u.includes("inputMint=So11111111111111111111111111111111111111112");
       return jsonRes({ outAmount: isBuy ? "1000000" : "40000000", routePlan: [{}] });
     }
     if (u.includes("/swap/v1/swap-instructions")) {
@@ -3761,7 +3814,7 @@ function isSolidlyReqId(id) { return PROBE_KIND_BY_ID.get(id) === "SOLIDLY"; }
   globalThis.fetch = async (url, init) => {
     const u = String(url);
     if (u.includes("/swap/v1/quote")) {
-      const isBuy = u.includes("onlyDirectRoutes=true");
+      const isBuy = u.includes("inputMint=So11111111111111111111111111111111111111112");
       return jsonRes({ outAmount: isBuy ? "1000000" : "40000000", routePlan: [{}] });
     }
     if (u.includes("/swap/v1/swap-instructions")) {
@@ -19844,7 +19897,7 @@ console.log(fails === 0
     let sims = 0;
     return async (url, init) => {
       const u = String(url);
-      if (u.includes("/swap/v1/quote")) return jr({ outAmount: u.includes("onlyDirectRoutes=true") ? "1000000" : "40000000", routePlan: [{}] });
+      if (u.includes("/swap/v1/quote")) return jr({ outAmount: u.includes("inputMint=So11111111111111111111111111111111111111112") ? "1000000" : "40000000", routePlan: [{}] });
       if (u.includes("/swap/v1/swap-instructions")) return jr(JSON.parse(init.body).quoteResponse.outAmount === "1000000" ? legBuy : legSell);
       const b = JSON.parse(init.body);
       if (b.method === "getBalance") return rpcOk({ value: 2_000_000_000 });
@@ -19966,7 +20019,7 @@ console.log(fails === 0
     const rec = { guardCalls: [], sims: 0 };
     const fetchImpl = async (url, init) => {
       const u = String(url);
-      if (u.includes("/swap/v1/quote")) return jr({ outAmount: u.includes("onlyDirectRoutes=true") ? "1000000" : "40000000", routePlan: [{}] });
+      if (u.includes("/swap/v1/quote")) return jr({ outAmount: u.includes("inputMint=So11111111111111111111111111111111111111112") ? "1000000" : "40000000", routePlan: [{}] });
       if (u.includes("/swap/v1/swap-instructions")) return jr(JSON.parse(init.body).quoteResponse.outAmount === "1000000" ? legBuy : legSell);
       const b = JSON.parse(init.body);
       if (b.method === "getBalance") return rpcOk({ value: 2_000_000_000 });

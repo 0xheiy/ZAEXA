@@ -97,7 +97,7 @@ const WHY_SOL = {
   "unsupported": "This address is not a token we can check.",
   "payer-balance": "The balance of the test wallet could not be confirmed.",
   "payer-holds": "The test wallet already held this token, so the test proved nothing.",
-  "no-route": "Jupiter found no route for this token.",
+  "no-route": "Jupiter found no route for our test buy when we checked.",
   "not-tradable": "Jupiter does not trade this token.",
   "no-route-sell": "Jupiter quoted a buy but found no route to sell this token.",
   "not-tradable-sell": "Jupiter quoted a buy but would not trade a sell of this token.",

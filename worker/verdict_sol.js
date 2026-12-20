@@ -897,15 +897,26 @@ export async function fetchVerdictSol(mint, opts) {
     if (!balRes.result || typeof balRes.result.value !== "number") return unknown("payer-balance");
     if (balRes.result.value < VD_SOL_MIN_PAYER_LAMPORTS) return unknown("payer-balance");
 
-    // ۲. quote خرید SOL -> mint — فقط مسیرِ مستقیم (چندجهشی احتمالاً جا نمی‌شود).
-    if (pastDeadline()) return unknown("deadline");
+    // ۲. quote خرید SOL -> mint — اول فقط مسیرِ مستقیم (کوچک‌ترین تراکنش).
+    // ۱۹ دسامبر — استخری که با USDC جفت است مسیرِ مستقیم از SOL ندارد، ولی
+    // Jupiter مسیرِ غیرمستقیم دارد. پس *فقط* وقتی جواب دقیقاً "no-route" بود
+    // یک quoteِ دیگر بدونِ قیدِ مستقیم می‌پرسیم. ۴۲۹، تایم‌اوت، "not-tradable" و
+    // هر خطای دیگر تلاشِ دوم ندارند، و مهلتِ کل هم بیشتر نمی‌شود. تراکنشِ
+    // چندجهشی اگر جا نشود همان "too-big" پایین است، هرگز nosell.
     const amountLamports = Math.round(VD_SOL_NOTIONAL_SOL * 1e9);
-    const quoteBuyRes = await jupCall(fetchImpl, jupBase, "/swap/v1/quote", {
-      query: { inputMint: SOL_MINT_ADDR, outputMint: mint, amount: String(amountLamports),
-               slippageBps: "500", onlyDirectRoutes: "true" },
-    }, timeoutMs, jupKey);
-    if (!quoteBuyRes.ok) return unknown(jupQuoteFailWhy(quoteBuyRes, "buy"));
-    if (!quoteBuyRes.json || !quoteBuyRes.json.outAmount) return unknown("no-route"); // بی‌مسیر → نامعلوم، نه nosell
+    let quoteBuyRes = null;
+    let buyWhy = null; // null یعنی quote قابلِ استفاده است
+    for (const pathQuery of [{ onlyDirectRoutes: "true" }, { restrictIntermediateTokens: "true" }]) {
+      if (pastDeadline()) return unknown("deadline");
+      quoteBuyRes = await jupCall(fetchImpl, jupBase, "/swap/v1/quote", {
+        query: { inputMint: SOL_MINT_ADDR, outputMint: mint, amount: String(amountLamports),
+                 slippageBps: "500", ...pathQuery },
+      }, timeoutMs, jupKey);
+      buyWhy = !quoteBuyRes.ok ? jupQuoteFailWhy(quoteBuyRes, "buy")
+        : (!quoteBuyRes.json || !quoteBuyRes.json.outAmount) ? "no-route" : null; // بی‌مسیر → نامعلوم، نه nosell
+      if (buyWhy !== "no-route") break;
+    }
+    if (buyWhy) return unknown(buyWhy);
     const quoteBuy = quoteBuyRes.json;
 
     // ۳. quote فروش mint -> SOL، عمداً برای ۹۰٪ خروجیِ خرید — نه ۱۰۰٪، چون

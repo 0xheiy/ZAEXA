@@ -5667,6 +5667,7 @@ let gtFails=0,gtCoolUntil=0,gtCoolTimer=null,gtChartWait=false,gtAutoRun=false;
 function gtCoolDone(){
   gtCoolTimer=null;
   try{if(gtChartWait){gtChartWait=false;gtAutoRun=true;loadChart();}}catch{}
+  try{if(solChartWait){solChartWait=false;if(activeChain==="solana"){solChartAuto=true;solLoadChart();}}}catch{}   // ۱۹ دسامبر — همان رفتارِ Base، برای نمودارِ سولانا
   try{if(fbOn&&fbData&&!fbData.gtOk)fbRender(true);}catch{}
 }
 function gtBackoffError(msg){
@@ -6963,6 +6964,7 @@ async function solChartBatch(fn){
   solChartHold++;
   try{return await fn();}finally{if(--solChartHold===0)solLoadChart();}
 }
+let solChartWait=false,solChartAuto=false;
 let solChartSeq=0,solChartTries=0,solChartRetry=null,solChartKey="",solTimeframe="1D";
 function solChartEls(){
   return tokenPage?{plotEl:$("tk-plot"),msgEl:$("tk-chartMsg"),tipEl:$("tk-tip")}:{plotEl:$("solPlot"),msgEl:$("solChartMsg"),tipEl:$("solTip")};
@@ -6970,7 +6972,7 @@ function solChartEls(){
 function solPaintPairName(){const e=$("solPairName");if(e&&!tokenPage&&solMintCur)e.textContent=(solOutputSymbol()||"—")+" / "+(solInputSymbol()||"—");}
 async function solLoadChart(){
   if(solChartHold)return;
-  const seq=++solChartSeq;
+  const seq=++solChartSeq,auto=solChartAuto;solChartAuto=false;solChartWait=false;
   const mint=solMintCur,forTokenPage=tokenPage;
   if(!mint||!$("solPlot"))return;
   // صفحه‌ی توکن: یک توکن، به دلار. نمای سواپ: «دریافتی / پرداختی»، مثلِ Base.
@@ -7005,10 +7007,11 @@ async function solLoadChart(){
       solChartTries++;
       chartMsg("Loading price history…",els);
       clearTimeout(solChartRetry);
-      solChartRetry=setTimeout(()=>{if(seq===solChartSeq)solLoadChart();},1400*solChartTries);
+      solChartRetry=setTimeout(()=>{if(seq===solChartSeq){solChartAuto=auto;solLoadChart();}},1400*solChartTries);
       return;
     }
     chartMsg("Price history is unavailable right now. Quotes and routing below are live and unaffected.",els);
+    if(rateLimited(e)&&!auto)solChartWait=true;   // سقفِ GT: با پایانِ پس‌کشیدن یک بار خودش دوباره بار می‌شود، نه حلقه
   }
 }
 

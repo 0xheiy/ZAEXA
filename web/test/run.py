@@ -27624,6 +27624,27 @@ async def check_sol_pair_chart(p, errors):
         st = await settle(pg, "WIF / SOL")
         assert abs(float(st["px"].split()[0]) - 0.61 / 61) < 2e-4 and st["n"] >= 2, "[sol pair chart] a fresh token without candles still gets a chart from its trades: %s" % st
         assert st["hold"] == 0, "[sol pair chart] the batch hold is always released: %s" % st
+        # سقفِ GT وسطِ کار: پیام می‌آید و با پایانِ پس‌کشیدن نمودار خودش یک بار برمی‌گردد؛ سقفِ ماندگار حلقه نمی‌سازد
+        CLR = "() => { gtCache.clear(); try { localStorage.removeItem('zaexa.gtcache.v1'); } catch (e) {} gtCoolUntil = 0; clearTimeout(gtCoolTimer); window.__sl = 0; if (!window.__osl) { window.__osl = solPairSeries; solPairSeries = (...a) => { window.__sl++; return window.__osl(...a); }; } }"
+        COOL = "() => { gtCoolUntil = 0; clearTimeout(gtCoolTimer); gtCoolDone(); }"
+        real_gt, down = env.gt, {"on": True}
+        env.gt = lambda path: (429, {}) if down["on"] and "/pools/Pstbl/ohlcv" in path else real_gt(path)
+        await pg.evaluate(CLR)
+        await pair(USDC, USDT)
+        await pg.wait_for_function("() => /unavailable right now/.test(document.getElementById('solChartMsg').textContent)", timeout=20000)
+        assert await pg.evaluate("() => solChartWait && !document.querySelector('#solPlot svg')"), "[sol pair chart] a rate-limited chart waits for the end of the pause"
+        n0 = await pg.evaluate("() => window.__sl")
+        await pg.evaluate(COOL)
+        await pg.wait_for_function("n => window.__sl > n && /unavailable right now/.test(document.getElementById('solChartMsg').textContent)", arg=n0, timeout=20000)
+        assert await pg.evaluate("n => !solChartWait && window.__sl === n + 1", n0), "[sol pair chart] a limit that stays is asked once more, never in a loop"
+        down["on"] = False
+        await pg.evaluate("() => { solChartWait = true; }")
+        await pg.evaluate(COOL)
+        st = await settle(pg, "USDT / USDC")
+        assert st["px"] == "0.999500 USDC", "[sol pair chart] the chart comes back by itself after the pause: %s" % st
+        n1 = await pg.evaluate("() => { const c = activeChain; window.__sl = 0; solChartWait = true; activeChain = 'base'; try { gtCoolDone(); } finally { activeChain = c; } return [window.__sl, solChartWait]; }")
+        assert n1 == [0, False], "[sol pair chart] nothing is requested for a hidden Solana chart: %s" % n1
+        env.gt = real_gt
         # جفتِ بی‌استخرِ مستقیم: پیام، نه عددِ ساختگی
         lists[USDT] = [x for x in lists[USDT] if "FAKE" in x["attributes"]["address"]]
         await pg.evaluate("() => { gtCache.clear(); try { localStorage.removeItem('zaexa.gtcache.v1'); } catch (e) {} }")
