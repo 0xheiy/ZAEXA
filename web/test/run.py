@@ -69,6 +69,9 @@ async def _goto_allow_cmc(self, *a, **k):
         if not getattr(self, "_zx_cg_own", False):
             await self.route("**/cg/mcap/solana", lambda r: r.fulfill(
                 status=200, content_type="application/json", body='{"id":"solana","mc":null,"fdv":null}'))
+            # ۲۰ دسامبر: اترِ بومی هم همین‌طور از «ethereum»
+            await self.route("**/cg/mcap/ethereum", lambda r: r.fulfill(
+                status=200, content_type="application/json", body='{"id":"ethereum","mc":null,"fdv":null}'))
         # ۲۰ اکتبر: لوگوهای ثابتِ فهرست روی coin-images.coingecko.com — کانتینر شبکه ندارد و هر کاوشگری
         # که آن را استاب نکرده بود «Failed to load resource» می‌گرفت. یک PNGِ کوچک، همان‌طور که کاوشگرها خودشان می‌دهند.
         await self.route("https://coin-images.coingecko.com/**", lambda r: r.fulfill(
@@ -25399,6 +25402,33 @@ async def check_mcap_scope(p, errors):
             assert r7["Market cap"] == "$2.00M" and r7["FDV"] == "$3.00M", \
                 "%s: a stale CG answer for the previous token must be ignored: %s" % (tag, r7)
             print("[mcap scope] %s: USDC-like attrs + CG pair -> both shown, nothing hidden; first paint = GT market cap + FDV —; CG failure -> mc shown, FDV —; no cg id -> old rule (impossible pair hidden, normal pair kept, zero /cg calls); rule runs on the CG pair; stale answer ignored" % kind)
+        # [eth mcap] ۲۰ دسامبر: اترِ بومی هرگز مارکت‌کپِ WETHِ پل‌شده را نشان نمی‌دهد؛ خودِ WETH عددِ خودش را دارد
+        EW = dict(VOL, coingecko_coin_id="l2-standard-bridged-weth-base", market_cap_usd="425485963", fdv_usd="424766295")
+        DRAW = """([native, a]) => { const t = native ? BASE_TOKENS.find(x => x.native) : {address: WETH_ADDR, symbol: 'WETH', decimals: 18};
+            metaCache[WETH_ADDR.toLowerCase()] = a; tokenOut = t; window.__pend = renderTokenStats(t); }"""
+        await pg.evaluate(DRAW, [True, EW])
+        await cg_wait("ethereum")
+        e1 = await pg.evaluate("() => window.__rows('base')")
+        assert e1["Market cap"] == "—" and e1["FDV"] == "—" and e1["Volume 24h"] == "$1.00M" and not e1["hidden"], "[eth mcap] before CoinGecko answers: %s" % e1
+        await answer("ethereum", 502, {"id": "ethereum", "mc": None, "fdv": None})
+        await settle("base", None)
+        e2 = await pg.evaluate("() => window.__rows('base')")
+        assert e2["Market cap"] == "—" and e2["FDV"] == "—", "[eth mcap] a failed lookup stays a dash, never bridged WETH: %s" % e2
+        await pg.evaluate("() => { window.__cgCalls.length = 0; }")
+        await pg.evaluate(DRAW, [True, EW])
+        await cg_wait("ethereum")
+        await answer("ethereum", 200, {"id": "ethereum", "mc": 187000000000, "fdv": 187000000000})
+        await settle("base", None)
+        e3 = await pg.evaluate("() => window.__rows('base')")
+        assert e3["Market cap"] == "$187.00B" and not e3["note"], "[eth mcap] ETH shows ether's own market cap: %s" % e3
+        await pg.evaluate(DRAW, [False, EW])
+        await cg_wait("l2-standard-bridged-weth-base")
+        await answer("l2-standard-bridged-weth-base", 502, {"mc": None, "fdv": None})
+        await settle("base", None)
+        e4 = await pg.evaluate("() => window.__rows('base')")
+        assert e4["Market cap"] == "$425.49M" and await pg.evaluate("() => metaCache[WETH_ADDR.toLowerCase()].coingecko_coin_id") == "l2-standard-bridged-weth-base", \
+            "[eth mcap] WETH itself keeps its own number and the cached metadata is untouched: %s" % e4
+        print("[eth mcap] native ETH: only CoinGecko's ethereum pair, a dash until then; WETH keeps its own market cap")
         assert not errors, "[mcap scope] page errors: %s" % errors
         print("[mcap scope] PASS — renderTokenStats (Base swap + token page share it) and renderSolStats")
     finally:
@@ -29401,6 +29431,21 @@ async def check_stock_stats(p, errors):
         r_none = await stock_case("ANTc", dict(base_fx, market_cap_usd="58200000"))
         r_norm = await stock_case("0x1111111111111111111111111111111111111111",
                                   dict(base_fx, market_cap_usd="34670000", fdv_usd="212500000"))
+        # ۲۰ دسامبر: سهامِ رابین‌هود هم همان کاشی — نمای سواپ (renderTokenStats) و صفحه‌ی توکن (renderSolStats با آدرس)
+        RH_TSLA = "0x322F0929c4625eD5bAd873c95208D54E1c003b2d"
+        rh_fx = dict(base_fx, market_cap_usd="4571565", fdv_usd="4571531", coingecko_coin_id="tesla-robinhood-tokenized-stock")
+        for _ in range(3):   # تلاشِ دوباره‌ی نمودار می‌تواند کارتِ خودِ صفحه (ANTc) را وسطِ این مورد بازنقاشی کند
+            r_rh = await stock_case(RH_TSLA, rh_fx)
+            if r_rh["vals"][0] != organic["vals"][0]:
+                break
+        assert r_rh["keys"] == ["Onchain supply value", "Volume 24h", "Liquidity"] and r_rh["vals"][0] == "$4.57M" and r_rh["cg"] == 0, "[stock stats] a Robinhood stock on the swap view: %s" % r_rh
+        rh_pg = await pg.evaluate("""([a, fx]) => { const box = document.getElementById("tk-tokStats"); const keep = box.innerHTML;
+            const ks = x => { renderSolStats(fx, undefined, x); return [...box.querySelectorAll(".k")].map(e => e.textContent); };
+            const out = [ks(a.toLowerCase()), ks("0x1111111111111111111111111111111111111111")]; box.innerHTML = keep; return out; }""", [RH_TSLA, dict(rh_fx, coingecko_coin_id=None)])
+        assert rh_pg == [["Onchain supply value", "Volume 24h", "Liquidity"], ["Market cap", "FDV", "Volume 24h", "Liquidity"]], "[stock stats] Robinhood token page: %s" % rh_pg
+        assert await pg.evaluate("a => STK_RH.length > 60 && STK_RH.every(s => isRhStockAddr(s.address)) && !isRhStockAddr(null) && !isStockRep({address: a})", RH_TSLA), "[stock stats] the list is complete and the issuer verdict rule is unchanged"
+        static_src = open(os.path.join(HERE, "..", "index.html"), encoding="utf-8").read()
+        assert "renderSolStats(meta,undefined,a);" in static_src, "[stock stats] the Robinhood token page passes its address"
         r_sol = await pg.evaluate("""() => {
             let box = document.getElementById("solTokStats"), made = false;
             if (!box) { box = document.createElement("div"); box.id = "solTokStats"; document.body.appendChild(box); made = true; }

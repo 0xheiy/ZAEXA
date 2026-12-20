@@ -7246,6 +7246,10 @@ function isStockRep(rep){
     return STK.some(s=>s.kind!=="gold"&&BASE_TOKENS.some(t=>t.symbol===s.sym&&t.address.toLowerCase()===a));
   }catch{return false;}
 }
+/** سهامِ فهرستِ رابین‌هود. فقط برای کاشی‌های آمار — isStockRep (حکمِ ناشر در کارتِ خروج) دست نمی‌خورد. */
+function isRhStockAddr(addr){
+  try{const a=String(addr).toLowerCase();return STK_RH.some(s=>s.address.toLowerCase()===a);}catch{return false;}
+}
 const stockHead=(unknown,cls)=>`<div class="${cls}"><div><span class="issChip">${esc(STOCK_VERDICT.txt)}</span>
       <div class="rs issNote">${esc(STOCK_NOTE)}</div>${unknown?`<div class="rs">${unknown} not checked</div>`:""}</div></div>`;
 // ⚠️ دو زیرسیستم، دو منبع شواهد، هیچ‌کس آن‌ها را آشتی نمی‌دهد: checkTradability
@@ -8915,7 +8919,7 @@ const CG_ID_RE=/^[a-z0-9][a-z0-9-]{0,79}$/;
 const cgMcapMem=new Map();
 function cgIdOf(a){return a&&a.coingecko_coin_id?String(a.coingecko_coin_id):"";}
 function cgMcapOf(id){
-  if(!CG_ID_RE.test(id))return Promise.resolve(null);
+  if(!CG_ID_RE.test(id)||!/^https?:$/.test(location.protocol))return Promise.resolve(null);   // بازشده از فایل: Worker نداریم
   const hit=cgMcapMem.get(id);
   if(hit)return hit;
   const key="/cg/mcap/"+id,kept=gtcGet(key);
@@ -8973,7 +8977,10 @@ async function renderTokenStats(t){
   try{a=await tokenMeta(t.native?WETH_ADDR:t.address);}catch{}
   if(seq!==statsSeq)return;
   if(!a){box.hidden=true;return;}
-  const stock=!t.native&&isStockRep({address:t.address});   // توکنِ سهام: بدون Market cap/FDV
+  const stock=!t.native&&(isStockRep({address:t.address})||isRhStockAddr(t.address));   // توکنِ سهام: بدون Market cap/FDV
+  /* ۲۰ دسامبر — اترِ بومی متادیتای WETH را می‌گیرد و «Market cap» ارزشِ WETHِ پل‌شده‌ی همان شبکه می‌شد (Base ۴۲۵، رابین‌هود ۵۲
+     میلیون دلار). مثلِ SOL: فقط عددِ CoinGecko برای «ethereum»؛ نرسید → «—». خودِ WETH عددِ خودش را نگه می‌دارد. */
+  if(t.native)a=Object.assign({},a,{coingecko_coin_id:"ethereum",market_cap_usd:null,fdv_usd:null});
   const paint=cg=>{
     // مارکت‌کپ > FDV محال است (بالا توضیح داده شد). ۱٪ رواداری برای گرد کردن
     // و اینکه دو عدد در دو لحظه‌ی کمی متفاوت نمونه‌برداری شده‌اند — نمونه‌ی
@@ -12276,7 +12283,7 @@ async function openRhTokenPage(addr){
   if(meta&&typeof meta.image_url==="string"&&okLogo(meta.image_url)){
     const img=new Image();img.alt="";img.loading="lazy";img.onload=()=>img.classList.add("on");img.onerror=()=>img.remove();img.src=meta.image_url;av.appendChild(img);
   }
-  renderSolStats(meta);   // همان قاعده‌ی چهار عدد (mcap>FDV محال پنهان می‌شود)؛ فقط به attributes خام GT نگاه می‌کند
+  renderSolStats(meta,undefined,a);   // همان قاعده‌ی چهار عدد (mcap>FDV محال پنهان می‌شود)؛ فقط به attributes خام GT نگاه می‌کند
   try{
     const pj=await gtJson(`${GT}/networks/${net}/tokens/${a}/pools?page=1`);
     pools=pj&&Array.isArray(pj.data)?pj.data:[];
@@ -14031,7 +14038,7 @@ function renderSolStats(a,targetId,mint){
      فقط عددِ CoinGecko برای «solana»؛ نرسید → «—»، هرگز عددِ wSOL. */
   if(mint===SOL_MINT_ADDR)a=Object.assign({},a,{coingecko_coin_id:"solana",market_cap_usd:null,fdv_usd:null});
   // mint صریح از صدازننده می‌آید (نه solMintCur): صفحه‌ی Robinhood هم از همین تابع رد می‌شود و solMintCur آنجا کهنه است
-  const stock=typeof mint==="string"&&isStockRep({solana:true,mint});
+  const stock=typeof mint==="string"&&(isStockRep({solana:true,mint})||isRhStockAddr(mint));
   const paint=cg=>{
     const {rows,impossiblePair}=marketStatRows(a,cg,stock);
     if(rows.every(r=>r[1]==="—")){box.hidden=true;return;}
