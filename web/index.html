@@ -697,6 +697,8 @@ html[data-bootchain="solana"] #baseHeroRow,html[data-bootchain="solana"] #baseSu
 html[data-bootchain="solana"] #liveStrip,html[data-bootchain="solana"] #srcChip,
 html[data-bootchain="solana"] #view-flow,html[data-bootchain="solana"] #view-stocks,
 html[data-bootchain="solana"] #view-folio{visibility:hidden}
+/* ZX-FLOW-BOOT تابلو را از اول با شبکه‌ی درست چیده است؛ پنهان‌کردنش خودش پرش بود */
+html[data-fb-boot] #view-flow.fbOn,html[data-fb-boot] #view-flow.fbOn #srcChip{visibility:visible}
 /* ۶ اکتبر: Portfolio دیگر تب ندارد؛ نمای flow حالا تبِ Markets را روشن می‌کند. */
 html[data-boot-view="flow"] .nav #navMarkets{
   background:var(--card);color:var(--tx);font-weight:620;box-shadow:var(--shs)}
@@ -793,7 +795,7 @@ html[data-boot-view="exit"] #view-exit{display:flex;flex-direction:column;gap:18
 /* ---------------- layout ---------------- */
 main{max-width:1140px;margin:0 auto;padding:8px 20px 56px;display:flex;flex-direction:column;gap:18px;
   flex:1 0 auto;width:100%}
-main:has(>#view-flow.on.fbOn){max-width:1360px}
+main:has(>#view-flow.on.fbOn),html[data-boot-view="flow"] main{max-width:1360px}
 .row{display:grid;gap:18px}
 .row.sub{align-items:start}   /* کارت خالی نباید کشیده شود */
 /* هیچ‌کدام از دو کارت کشیده نمی‌شود — هرکدام قد خودش را دارد.
@@ -1311,6 +1313,9 @@ section.card.isDone #actBtn,section.card.isDone #solStatusSlot,section.card.isDo
 .fbSkA{width:28px;height:28px;border-radius:50%;flex-shrink:0}
 .fbSkB{height:12px;flex:1}
 .fbSkC{height:12px;width:22%}
+/* هم‌قدِ جدولِ پرشده (سرستون + ردیف‌های ۵۲px) تا آمدنِ داده پاصفحه را جابه‌جا نکند */
+.fbSkel{padding-top:42px}
+.fbSkel .skRow{height:52px;box-sizing:border-box;padding-top:0;padding-bottom:0}
 .fbBackRow{display:block;padding:10px 20px 0}
 .fbBackRow[hidden],#flowEarly[hidden],#flowLarge[hidden]{display:none}
 .fbBack{font-size:12.5px;color:var(--tx3);padding:4px 0}
@@ -1390,6 +1395,15 @@ section.card.isDone #actBtn,section.card.isDone #solStatusSlot,section.card.isDo
   .fbBackRow{padding-left:14px;padding-right:14px}
   .ebIn{padding-left:14px;padding-right:14px}
   .lgList .trade{padding-left:14px;padding-right:14px}
+}
+/* ۲۰ دسامبر — گوشیِ باریک: در ۳۶۰ برای نامِ توکن ۳۱px می‌ماند («RWA» → «R…»). نوارِ سهمِ خرید می‌رود (درصدش کنارش هست)
+   و جایش به نام می‌رسد. */
+@media(max-width:400px){
+  .fbTbl .fbBar{display:none}
+  .fbTbl th:nth-child(3),.fbTbl.fbHasSp th:nth-child(4){width:50px}
+  .fbTbl th:nth-child(5),.fbTbl.fbHasSp th:nth-child(6){width:46px}
+  .fbTbl th:nth-child(1){width:30px}.fbTbl td:first-child{padding-left:2px}.fbTbl .fbAv{width:24px;height:24px}
+  .fbTok{gap:6px}
 }
 .trade{display:flex;align-items:center;gap:10px;padding:8px 20px;font-size:12.5px;border-top:1px solid var(--line)}
 .trade .amt2{font-weight:620}
@@ -1916,7 +1930,9 @@ footer .fine{max-width:78ch;margin:46px 0 0;font-size:11.5px;color:var(--tx3);li
 @media(max-width:720px){
   .marketWatch{display:none}
   main:has(>#view-swap.on){padding-bottom:28px}
-  main:has(>#view-swap.on)>#solConnectionNotices:empty{display:none}
+  html:not([data-boot-view]) main:has(>#view-swap.on)>#solConnectionNotices:empty{display:none}
+  /* بوت: HTML کلاسِ on را روی swap دارد؛ نمای دیگر نباید با فاصله‌ی swap شروع و بعد ۲۸px بلند شود */
+  html[data-boot-view] main:has(>#view-swap.on){padding-bottom:56px}
 }
 @media(max-width:940px){.row.hero{margin-top:18px}}
 
@@ -2869,6 +2885,45 @@ try{(function(){
          what was sold, and the largest recent buyers.</p>
       <button class="chip solid" data-act="pickFlowToken">Choose a token</button>
     </div></div>
+<script>
+/* ZX-FLOW-BOOT — ۲۰ دسامبر (ویدیوی حسام): رفتن به Robinhood یا برگشت از آن reload است و تا اجرای اسکریپتِ اصلی، سرِ تابلو
+   بی‌چیپِ شبکه، بی‌تبِ روشن و بی‌بدنه دیده می‌شد و بعد می‌پرید. همین‌جا، هنگامِ خواندنِ سند و پیش از اولین رنگ‌آمیزی، همان
+   چیزی را می‌چینیم که fbHead/paintSrc/fbSkeleton چند صد میلی‌ثانیه بعد می‌چینند (بی‌شبکه؛ خطا = رفتارِ قبلی).
+   اسکلتِ ردیف‌ها (window.__fbSk) تنها یک تعریف دارد و fbSkeleton هم از همین می‌خواند. */
+window.__fbSk=function(n){
+  var r='<div class="skRow"><span class="sk fbSkA"></span><span class="sk fbSkB"></span><span class="sk fbSkC"></span></div>',h="";
+  while(n-->0)h+=r;
+  return '<div class="fbSkel" aria-busy="true">'+h+'</div>';
+};
+(function(){
+  try{
+    var de=document.documentElement,$=function(i){return document.getElementById(i);};
+    if(de.getAttribute("data-boot-view")!=="flow")return;
+    var ok=function(c){return c==="base"||c==="solana"||c==="robinhood";},h=location.hash.slice(1),c=null,q={};
+    try{h=decodeURIComponent(h);}catch(e){}
+    try{c=new URLSearchParams(h.indexOf("?")<0?"":h.slice(h.indexOf("?")+1)).get("chain");}catch(e){}
+    if(!ok(c)){c=localStorage.getItem("zaexa.chain.v1");if(!ok(c))c="base";}
+    try{q=JSON.parse(localStorage.getItem("zaexa.flowboard.v1")||"{}")||{};}catch(e){}
+    var rh=c==="robinhood",est=!rh&&q.set==="est",w=q.w==="h6"?"h6":"h1",name=c==="solana"?"Solana":rh?"Robinhood Chain":"Base";
+    $("fbSub").textContent=(est?"Established "+name+" tokens":"New "+name+" pairs")+" · "+(w==="h1"?"last hour":"last 6 hours")+" · by unique wallets";
+    document.querySelectorAll("#fbHead [data-fbset]").forEach(function(b){
+      b.classList.toggle("on",b.dataset.fbset===(est?"est":"new"));
+      if(rh&&b.dataset.fbset==="est")b.setAttribute("aria-disabled","true");
+    });
+    document.querySelectorAll("#fbHead [data-fbw]").forEach(function(b){b.classList.toggle("on",b.dataset.fbw===w);});
+    var t=document.querySelector("#fbHead [data-fbtog]");
+    t.setAttribute("aria-checked",q.only===false?"false":"true");
+    if(est)t.style.visibility="hidden";
+    $("srcTx").textContent=name;
+    var svg=document.querySelector('#srcPop [data-chain="'+c+'"] svg').cloneNode(true),s=svg.outerHTML;
+    svg.querySelectorAll("[id]").forEach(function(e){s=s.split('id="'+e.id+'"').join('id="'+e.id+'Selected"').split("url(#"+e.id+")").join("url(#"+e.id+"Selected)");});
+    $("srcNetworkIcon").innerHTML=s;
+    $("fbNetSlot").appendChild($("srcMenu"));
+    $("flowBody").innerHTML=window.__fbSk(15);
+    de.setAttribute("data-fb-boot","");
+  }catch(e){}
+})();
+</script>
     <div id="flowEarly" hidden></div>
     <div id="flowLarge" hidden></div>
   </section>
@@ -11404,8 +11459,9 @@ function fbStarSync(){
   });
 }
 function fbSkeleton(){
-  const row=`<div class="skRow"><span class="sk fbSkA"></span><span class="sk fbSkB"></span><span class="sk fbSkC"></span></div>`;
-  $("flowBody").innerHTML=fbHead(fbData)+`<div aria-busy="true">${row.repeat(6)}</div>`;
+  const head=fbHead(fbData),b=$("flowBody");
+  // اسکلتِ بوت (ZX-FLOW-BOOT) همین است؛ ساختنِ دوباره‌اش درخششِ آن را از نو شروع می‌کرد
+  if(!(b.children.length===1&&b.firstElementChild.classList.contains("fbSkel")))b.innerHTML=head+window.__fbSk(FB_ROWS);
   fbLast="";
 }
 function fbPaint(){

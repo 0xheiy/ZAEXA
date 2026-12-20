@@ -8766,7 +8766,10 @@ async def check_sol_boot_gt(p, errors):
                 if (vis(document.getElementById('baseSubRow'))) bad.push('baseSubRow');
                 if (vis(document.getElementById('srcChip')) && /Base/.test(txt('#srcTx'))) bad.push('srcChip=Base');
                 if (vis(document.getElementById('view-stocks')) && /Coinbase/.test(txt('#stkLede'))) bad.push('stocks Base lede');
-                if (vis(document.getElementById('view-flow')) && /deepest pool/.test(txt('#view-flow > p'))) bad.push('flow Base note');
+                if (vis(document.querySelector('#view-flow > p')) && /deepest pool/.test(txt('#view-flow > p'))) bad.push('flow Base note');
+                // ۲۰ دسامبر: تابلو از فریمِ اول دیده می‌شود، پس سرش هم باید از همان فریم سولانا باشد
+                if (vis(document.getElementById('fbSub')) && !/Solana/.test(txt('#fbSub'))) bad.push('flow sub: ' + txt('#fbSub'));
+                if (vis(document.querySelector('#flowBody .fbRow'))) bad.push('flow rows');
                 if (bad.length) window.__flash.push([Math.round(performance.now() - t0), bad.join(',')]);
                 if (performance.now() - t0 < 1500 + 1000) requestAnimationFrame(tick);
             })();
@@ -9587,12 +9590,12 @@ async def check_flow_board(p, errors):
         env.pairs["body"] = {"store": True, "rows": prow}
         env.gt = fb_gt_for(toks, pls)
 
-        # ---- loading: 6 skeleton rows while pairs.json is slow ----
+        # ---- loading: 15 skeleton rows (هم‌قدِ جدول، ۲۰ دسامبر) while pairs.json is slow ----
         env.pairs["delay"] = 1.5
         pg = await env.open()
         await pg.wait_for_selector("#flowBody .skRow", timeout=8000)
         sk = await pg.evaluate("() => document.querySelectorAll('#flowBody .skRow').length")
-        assert sk == 6, "[flow board] loading state must show 6 skeleton rows, got %d" % sk
+        assert sk == 15, "[flow board] loading state must show 15 skeleton rows, got %d" % sk
         await pg.context.close()
         env.pairs["delay"] = 0
 
@@ -9963,7 +9966,7 @@ FB_SPK_ROW_JS = """() => [...document.querySelectorAll('#flowBody .fbRow')].map(
             cellH: r.getBoundingClientRect().height};
 })"""
 # [flow row height unchanged]: مقدارهای ۳۹۰ از اندازه‌گیریِ کدِ پیش از ستونِ ۲۴h آمده‌اند
-FB_BASE_390 = {"widths": [34, 91, 54, 72, 84], "rowH": [52, 52, 52, 52]}
+FB_BASE_390 = {"widths": [30, 125, 50, 46, 84], "rowH": [52, 52, 52, 52]}
 
 
 async def check_flow_sparkline(p, errors):
@@ -26783,6 +26786,9 @@ async def check_rh_flow(p, errors):
             assert "not proof that a token cannot be sold" in tx and "not checked on Robinhood" not in tx, "[rh flow checked] footnote: %s" % tx[-400:]
             assert await pg.evaluate("() => document.documentElement.scrollWidth <= innerWidth"), "[rh flow checked] no horizontal overflow at %d" % vw
             assert await pg.get_attribute('.mktSwitch a[data-mkt="pairs"]', "href") == "/pairs?chain=robinhood" and await pg.get_attribute('.mktSwitch a[data-mkt="pairs"]', "aria-disabled") is None, "[rh flow checked] New pairs opens on this chain"
+            if vw <= 400:   # ۲۰ دسامبر: نامِ شش‌حرفی در گوشیِ باریک کامل دیده می‌شود
+                nm = await pg.evaluate("() => { const b = document.querySelector('#flowBody .fbTkTx b'), o = b.textContent; b.textContent = 'TRENCH'; const r = [b.clientWidth, b.scrollWidth]; b.textContent = o; return r; }")
+                assert nm[1] <= nm[0], "[rh flow checked] %d: a six-letter name is cut: %s" % (vw, nm)
             await pg.screenshot(path="/tmp/shots/rh-flow-%d.png" % vw)
             st_ = await pg.evaluate("() => { const c = getComputedStyle(document.querySelector('.mktSwitch a[data-mkt=pairs]')); return [c.pointerEvents, c.opacity]; }")
             assert st_ == ["auto", "1"], "[rh flow checked] the New pairs link must look and act enabled: %s" % st_
@@ -31512,6 +31518,48 @@ async def check_flow_boot(p, errors):
         await pg.context.close()
         assert any(x.startswith(("rail@", "star@")) for x in ctl), "[flow boot] positive control: on #swap the watchlist surface must be seen: %s" % ctl[:5]
         assert not env.errs, env.errs
+        # ۲۰ دسامبر (ویدیوی حسام): عوض‌کردنِ شبکه reload است. «فریمِ اول» = همان سند، بریده پیش از اسکریپتِ اصلی؛ باید با اسکلتی
+        # که اپ بعداً می‌کشد هم‌متن و هم‌جا باشد (چیپِ شبکه، زیرعنوان، تب‌های روشن، کلید، اسکلت، پاصفحه).
+        SNAP = """() => { const q = s => document.querySelector(s), R = e => { if (!e || !e.getClientRects().length || getComputedStyle(e).visibility !== 'visible') return null;
+              const b = e.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(x => Math.round(x)); };
+            return {sub: q('#fbSub').textContent, chip: q('#srcTx').textContent, chipR: R(q('#fbNetSlot #srcChip')), icon: q('#srcNetworkIcon').innerHTML.replace(/\\s+/g, ' '),
+              on: [...document.querySelectorAll('#fbHead .tfs .on')].map(e => e.textContent), tog: [q('.fbTog').getAttribute('aria-checked'), R(q('.fbTog'))],
+              tabs: [...document.querySelectorAll('#fbHead .tfs')].map(R), dis: q('[data-fbset=est]').getAttribute('aria-disabled'),
+              sk: document.querySelectorAll('#flowBody .skRow').length, body: R(q('#flowBody')), foot: R(document.querySelector('footer'))}; }"""
+        src = open(os.path.join(HERE, "..", "index.html"), encoding="utf-8").read()
+        cut = src[:src.rindex("<script>", 0, src.index("const FB_LS="))]
+        env.gt = lambda path: (200, {"data": []})
+        for chain, pref in (("base", {}), ("robinhood", {}), ("solana", {}), ("base", {"set": "est", "w": "h6", "only": False}), ("robinhood", {"set": "est", "w": "h6", "only": False})):
+            for vw, vh in ((1600, 900), (390, 844), (360, 800)):
+                init = ["localStorage.setItem('zaexa.chain.v1','%s');localStorage.setItem('zaexa.flowboard.v1',%s);" % (chain, _fbj.dumps(_fbj.dumps(pref)))]
+                ctx = await b.new_context(viewport={"width": vw, "height": vh})
+                f = await ctx.new_page()
+                await f.add_init_script(init[0])
+
+                async def doc(route):
+                    if "/app" in route.request.url:
+                        return await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=cut)
+                    return await route.abort()
+                await f.route("**/*", doc)
+                await f.goto(origin + "/app#flow")
+                first = await f.evaluate(SNAP)
+                if chain == "robinhood" and not pref:
+                    await f.screenshot(path="/tmp/shots/flowboot-%d.png" % vw)
+                await ctx.close()
+                env.pairs["delay"] = 60
+                pg = await env.open(vw=vw, vh=vh, hash_="#flow", init=init)
+                await pg.wait_for_function("() => window.__zxEnd === 1 && !document.documentElement.hasAttribute('data-boot-view') && !document.documentElement.hasAttribute('data-bootchain')", timeout=15000)
+                then = await pg.evaluate(SNAP)
+                env.pairs["delay"] = 0
+                await pg.context.close()
+                for k in ("foot",):   # متنِ پاصفحه وابسته به شبکه است؛ فقط جای شروعش
+                    first[k], then[k] = first[k] and first[k][1], then[k] and then[k][1]
+                if pref.get("set") == "est" and chain != "robinhood":
+                    first.pop("sk"), then.pop("sk")
+                diff = {k: (first[k], then[k]) for k in first if first[k] != then[k]}
+                assert not diff, "[flow boot] %s %s %d: the first frame differs from the loaded one: %s" % (chain, pref, vw, diff)
+                assert first["chipR"] and first["chip"] == {"base": "Base", "solana": "Solana", "robinhood": "Robinhood Chain"}[chain] and len(first["on"]) == 2, "[flow boot] first frame: %s" % first
+        print("[flow boot] first frame = loaded skeleton (network chip, subtitle, lit tabs, switch, rows, footer) on Base/Robinhood/Solana at 1600/390/360")
         print("[flow boot] /app#flow refresh shows no watchlist rail/star and no 'Pick a token' frame at 1600/1280/390; control #swap shows the watchlist surface")
     finally:
         await b.close()
