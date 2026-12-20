@@ -1995,7 +1995,7 @@ def check_pairs_page():
         "web/pairs.html never calls %s — token logos have no data to show" % GT_LOGO_PREFIX_BASE)
     assert GT_LOGO_PREFIX_SOLANA in src, (
         "web/pairs.html never calls %s — Solana token logos have no data to show" % GT_LOGO_PREFIX_SOLANA)
-    GT_LOGO_PREFIXES = (GT_LOGO_PREFIX_BASE, GT_LOGO_PREFIX_SOLANA)
+    GT_LOGO_PREFIXES = (GT_LOGO_PREFIX_BASE, GT_LOGO_PREFIX_SOLANA, "/gt/networks/robinhood/tokens/multi/")   # ۲۰ دسامبر: تبِ سوم
     # ⚠️ رشته‌های این صفحه با نقل‌قولِ تکی نوشته می‌شوند (همان قراردادِ خودِ
     # فایل، نه دوتایی) — نگهبانِ قبلی فقط رشته‌های دوتایی را می‌دید، پس
     # حتی خودِ /pairs.json?chain=base هم از دیدش پنهان بود. اینجا هر دو نوعِ
@@ -2018,10 +2018,10 @@ def check_pairs_page():
     other_json = [m[1] for m in re.findall(r'(["\'])([^"\'\r\n]*\.json[^"\'\r\n]*)\1', src) if "pairs.json" not in m[1]]
     assert not other_json, (
         "web/pairs.html references a .json path other than /pairs.json: %s" % other_json)
-    # پارامترِ chain فقط base یا solana — چیزِ سومی هرگز.
+    # پارامترِ chain فقط base، solana یا (۲۰ دسامبر) robinhood — چیزِ چهارمی هرگز.
     pairs_json_chains = set(re.findall(r"pairs\.json\?chain=([a-zA-Z]+)", src))
-    assert pairs_json_chains and pairs_json_chains <= {"base", "solana"}, (
-        "web/pairs.html references /pairs.json?chain=<x> with x outside {base, solana}: %s"
+    assert pairs_json_chains and pairs_json_chains == {"base", "solana", "robinhood"}, (
+        "web/pairs.html references /pairs.json?chain=<x> with x outside {base, solana, robinhood}: %s"
         % pairs_json_chains)
 
     # ---- بدونِ منبعِ بیرونیِ تازه — فقط همان مجموعه‌ای که خودِ اپ/لندینگ
@@ -11334,6 +11334,7 @@ async def main():
         await check_watch_exit_chips(p, errors)
         await check_board_star(p, errors)
         await check_pairs_star(p, errors)
+        await check_pairs_rh(p, errors)
         await check_swap_star(p, errors)
         await check_swap_star_raised(p, errors)
         await check_landing_nav_order(p, errors)
@@ -23544,6 +23545,85 @@ async def check_pairs_star(p, errors):
         srv.shutdown()
 
 
+async def check_pairs_rh(p, errors):
+    """[pairs rh page] ۲۰ دسامبر — /pairs?chain=robinhood: تبِ سوم، فقط Sell quoted/Unknown، پیوندها با chain=robinhood."""
+    srv, origin = we_serve()
+    b = await p.chromium.launch()
+    errs, seen = [], []
+    try:
+        def prow(n, v, sym, **kw):
+            return dict({"chain": "robinhood", "address": fb_evm(0xB00 + n), "symbol": sym, "name": sym + " coin", "v": v, "checkKind": "sell-quote", "checkedAt": fb_iso(600),
+                         "poolCreatedAt": fb_iso(3600), "dex": "uniswap-v2-robinhood", "priceUsd": 0.00012, "reserveUsd": 12000, "vol24hUsd": 5000}, **kw)
+        RH = [prow(1, "sell", "AAA", ret=98.2), prow(2, "sell", "BBB", traders="few", buyers24=6, sellers24=1), prow(3, None, "CCC", why="rh:no-quote", reserveUsd=None), prow(4, "nosell", "DDD", reserveUsd=None)]
+        BASE = [dict(prow(5, "nosell", "EEE"), chain="base", dex="uniswap-v3")]
+        slow = {"base": 0}
+
+        async def open_(vw, q="?chain=robinhood", scheme="light"):
+            ctx = await b.new_context(viewport={"width": vw, "height": 900}, color_scheme=scheme)
+            pg = await ctx.new_page()
+            pg.on("pageerror", lambda e: errs.append("PAGEERROR %s" % e))
+            pg.on("console", lambda m: errs.append("CONSOLE %s" % m.text) if m.type == "error" and "Failed to load resource" not in m.text else None)
+
+            async def h(route):
+                u = route.request.url
+                seen.append(u)
+                if u.startswith(origin):
+                    if "/pairs.json" in u:
+                        rh = u.endswith("chain=robinhood")
+                        if not rh and slow["base"]:
+                            await asyncio.sleep(slow["base"])
+                        return await route.fulfill(status=200, content_type="application/json", body=_fbj.dumps({"store": True, "rows": RH if rh else BASE}))
+                    return await route.continue_()
+                return await route.abort()
+            await pg.route("**/*", h)
+            await pg.goto(origin + "/pairs" + q)
+            await pg.wait_for_selector("#rowsBody .row-link", state="attached", timeout=15000)
+            return ctx, pg
+        ST = """() => { const vis = e => !!e && e.getClientRects().length > 0; const t = s => [...document.querySelectorAll(s)];
+            return {title: document.title, sub: document.querySelector('.pairs-main .sub').textContent, on: t('#chainTabs .on').map(e => e.textContent.trim()),
+              badges: t('#rowsBody .badge').map(e => e.textContent), chips: t('.stat-chip').filter(vis).map(e => e.textContent), legend: t('.legend-item').filter(vis).length,
+              href: document.querySelector('#rowsBody .row-link').getAttribute('href'), trade: document.querySelector('#rowsBody .trade-btn').getAttribute('href'),
+              notes: t('#rowsBody .verdict-note').map(e => e.textContent), flow: document.querySelector('a[data-mkt=flow]').getAttribute('href'),
+              star: document.querySelector('#rowsBody .star-btn').getAttribute('data-star-chain'), sw: document.documentElement.scrollWidth <= innerWidth,
+              tabs: (() => { const r = t('#chainTabs button').map(e => e.getBoundingClientRect()), cs = getComputedStyle(document.getElementById('pairsBoard')), c = document.getElementById('pairsBoard').getBoundingClientRect(), R = c.right - parseFloat(cs.paddingRight), L = c.left + parseFloat(cs.paddingLeft); return r.every(x => x.left >= L - .5 && x.right <= R + .5 && Math.abs(x.top - r[0].top) < 1 && x.height < 48); })()}; }"""
+        for vw, scheme in ((1280, "light"), (1280, "dark"), (390, "light"), (390, "dark"), (360, "light")):
+            ctx, pg = await open_(vw, scheme=scheme)
+            s = await pg.evaluate(ST)
+            a1 = RH[0]["address"]
+            assert s["title"] == "New pairs on Robinhood Chain — Zaexa" and s["on"] == ["Robinhood"] and s["sub"].startswith("The newest Robinhood Chain pools"), "[pairs rh page] %s" % s
+            assert s["badges"] == ["Sell quoted", "Sell quoted", "Unknown", "Unknown"] and s["chips"] == ["All 4", "Sell quoted 2", "Unknown 2"] and s["legend"] == 2, "[pairs rh page] no failed verdict exists here: %s" % s
+            assert s["href"] == "/t/%s?chain=robinhood" % a1 and s["trade"] == "/app#swap?out=%s&chain=robinhood" % a1 and s["flow"] == "/app#flow?chain=robinhood" and s["star"] == "robinhood", "[pairs rh page] links keep the chain: %s" % s
+            assert s["notes"] == ["Quote back 98.2%", "Few traders in 24h: 6 buyers, 1 seller"], "[pairs rh page] notes: %s" % s["notes"]
+            assert s["sw"] and s["tabs"], "[pairs rh page] %d: three tabs on one line, no overflow: %s" % (vw, s)
+            await pg.screenshot(path="/tmp/shots/pairs-rh-%d-%s.png" % (vw, scheme))
+            await ctx.close()
+        assert any("networks/robinhood/tokens/multi/" in u for u in seen) and not any("networks/base/" in u or "chain=base" in u for u in seen), "[pairs rh page] only this chain is asked"
+        # Base → فیلترِ No sell quote → Robinhood: فیلتر «همه» می‌شود؛ برگشت به Base همه‌چیز را پس می‌دهد
+        ctx, pg = await open_(1280, "")
+        assert (await pg.evaluate(ST))["legend"] == 3 and (await pg.evaluate(ST))["badges"] == ["No sell quote"], "[pairs rh page] Base is unchanged"
+        await pg.click('.stat-chip[data-filter=nosell]')
+        await pg.click('#chainTabs [data-chain=robinhood]')
+        await pg.wait_for_function("() => document.querySelectorAll('#rowsBody tr').length === 4", timeout=5000)
+        assert await pg.evaluate("() => [location.search, document.querySelector('.stat-chip.on').dataset.filter]") == ["?chain=robinhood", "all"], "[pairs rh page] the hidden filter resets"
+        # جوابِ دیررسِ Base زیرِ تبِ Robinhood نمی‌نشیند
+        slow["base"] = 0.8
+        await pg.click('#chainTabs [data-chain=base]')
+        await pg.click('#chainTabs [data-chain=robinhood]')
+        await pg.wait_for_timeout(1500)
+        assert (await pg.evaluate(ST))["badges"] == ["Sell quoted", "Sell quoted", "Unknown", "Unknown"], "[pairs rh page] a late answer for the previous chain is ignored"
+        slow["base"] = 0
+        await pg.click('#chainTabs [data-chain=base]')
+        await pg.wait_for_function("() => document.querySelectorAll('#rowsBody tr').length === 1", timeout=5000)
+        s = await pg.evaluate(ST)
+        assert s["legend"] == 3 and s["flow"] == "/app#flow" and s["title"] == "New pairs on Base — Zaexa" and s["href"].endswith(BASE[0]["address"]), "[pairs rh page] back to Base: %s" % s
+        await ctx.close()
+        assert not errs, "[pairs rh page] console errors: %s" % errs
+        print("[pairs rh page] third tab: Sell quoted or Unknown only, few-traders note, links/stars/logos stay on Robinhood Chain, 1280/390/360 light+dark without overflow; late answers for another chain are ignored; Base unchanged")
+    finally:
+        await b.close()
+        srv.shutdown()
+
+
 async def check_swap_star(p, errors):
     """[swap star] ۲۵ اکتبر: دکمه‌ی ستاره‌ی گرد ۳۲px در هدرِ کارتِ سواپ، چپِ انتخابگرِ شبکه، برای توکنِ «You receive»
     (Base: tokenOut، ETH بومی هم؛ Solana: mintِ دریافتی، SOL هم) — همان آیکون و aria ستاره‌ی کارتِ Exit؛ سطحِ برآمده در [swap star raised]؛ بدونِ توکن غیرفعال با title."""
@@ -26555,7 +26635,8 @@ def rh_base_forbidden():
 
 
 def rh_hit(urls, pats):
-    return [(n, u) for u in urls for n, rx in pats if rx.search(u.replace("https://127.0.0.1", "").split("#")[0].split("?", 1)[0]
+    # ۲۰ دسامبر: تنها استثنا فهرستِ خودِ همین شبکه است؛ /pairs.json شبکه‌ی دیگر همچنان ممنوع
+    return [(n, u) for u in urls if "/pairs.json?chain=robinhood" not in u for n, rx in pats if rx.search(u.replace("https://127.0.0.1", "").split("#")[0].split("?", 1)[0]
                                                                   if n in ("/ev", "/report", "/pairs.json", "/vd/") else u)]
 
 
@@ -26635,12 +26716,13 @@ async def check_rh_flow(p, errors):
         assert not await pg.evaluate("() => !!document.querySelector('#flowBody img[src=x], #flowBody .fbTkTx img')"), "[rh flow] hostile symbol must not become markup"
         assert all(r["chip"] == "Not checked" and r["chipCls"] == "fbChip " for r in rows), \
             "[rh flow] every Exit chip must read exactly 'Not checked' with no verdict colour: %s" % [(r["chip"], r["chipCls"]) for r in rows]
-        assert all("Sell routes are not checked" in r["title"] for r in rows), "[rh flow] chip title: %s" % rows
+        assert all(r["title"] == "Our check results could not be loaded" for r in rows), "[rh flow] chip title: %s" % rows
+        assert "nothing here is checked" in await pg.inner_text("#flowBody"), "[rh flow] the fallback list says it is unchecked"
         assert "LOW" not in [r["sym"] for r in rows] and len(rows) == 4, "[rh flow] a pool under the $5,000 reserve floor must not be listed: %s" % rows
         # فقط GT شبکه‌ی robinhood: هر مسیر، و هر سه مسیرِ لازم دیده شده
         assert env.calls and all("networks/robinhood/" in c for c in env.calls), "[rh flow] every GT request must be networks/robinhood: %s" % env.calls
         assert any("/new_pools" in c for c in env.calls) and any("/tokens/multi/" in c for c in env.calls) and any("/pools/multi/" in c for c in env.calls), env.calls
-        assert not env.pairs_calls, "[rh flow] Robinhood has no /pairs.json store: %s" % env.pairs_calls
+        assert env.pairs_calls and all(u.endswith("/pairs.json?chain=robinhood") for u in env.pairs_calls), "[rh flow] only this chain's own list is asked: %s" % env.pairs_calls
         # آدرس‌ها lower-case (EVM)
         multi = [c for c in env.calls if "/tokens/multi/" in c][0]
         assert multi.split("/tokens/multi/")[1].split("?")[0] == multi.split("/tokens/multi/")[1].split("?")[0].lower(), "[rh flow] GT keys must be lower-case: %s" % multi
@@ -26681,6 +26763,40 @@ async def check_rh_flow(p, errors):
         await pg.wait_for_selector(".fbMsg", timeout=20000)
         assert "could not be loaded" in await pg.inner_text(".fbMsg"), "[rh flow] new_pools down must read could-not-load"
         await pg.context.close()
+        # ۲۰ دسامبر — ردیف‌های سنجیده‌ی گزارش: حکمِ واقعی (sell یا Unknown)، بی new_pools، کلیدِ «فقط با مسیرِ فروش» کار می‌کند
+        def prow(n, v, sym, **kw):
+            return dict({"chain": "robinhood", "address": rh_a(n), "symbol": sym, "name": sym, "v": v, "checkedAt": fb_iso(1200), "poolCreatedAt": fb_iso(3600 + n)}, **kw)
+        env.gt = rh_gt_board()
+        env.pairs["body"] = {"store": True, "rows": [prow(0, "sell", "RHA"), prow(1, None, "RHB", why="rh:no-quote"), prow(2, "nosell", "RHC"), dict(prow(3, "sell", "OTHER"), chain="base")]}
+        env.calls.clear()
+        for vw in (1280, 390, 360):
+            pg = await env.open(hash_="#flow", vw=vw, init=[RH_CHAIN_JS, "localStorage.removeItem('zaexa.flowboard.v1');"])
+            await fb_wait_rows(pg, 1)
+            rows = await pg.evaluate(FB_TBL_JS)
+            assert [(r["sym"], r["chip"], r["chipCls"]) for r in rows] == [("RHA", "Sell route quoted", "fbChip p")], "[rh flow checked] the switch starts on: only quoted rows: %s" % rows
+            assert await pg.evaluate("() => { const t = document.querySelector('.fbTog'); return getComputedStyle(t).visibility === 'visible' && !t.inert; }"), "[rh flow checked] the sell-route switch works on Robinhood"
+            await pg.click(".fbTog")
+            await fb_wait_rows(pg, 3)
+            rows = {r["sym"]: r for r in await pg.evaluate(FB_TBL_JS)}
+            assert rows["RHB"]["chip"] == rows["RHC"]["chip"] == "Unknown" and rows["RHC"]["chipCls"] == "fbChip " and rows["RHA"]["title"] == "Checked 20m ago", "[rh flow checked] never a failed verdict: %s" % rows
+            tx = await pg.inner_text("#flowBody")
+            assert "not proof that a token cannot be sold" in tx and "not checked on Robinhood" not in tx, "[rh flow checked] footnote: %s" % tx[-400:]
+            assert await pg.evaluate("() => document.documentElement.scrollWidth <= innerWidth"), "[rh flow checked] no horizontal overflow at %d" % vw
+            assert await pg.get_attribute('.mktSwitch a[data-mkt="pairs"]', "href") == "/pairs?chain=robinhood" and await pg.get_attribute('.mktSwitch a[data-mkt="pairs"]', "aria-disabled") is None, "[rh flow checked] New pairs opens on this chain"
+            await pg.screenshot(path="/tmp/shots/rh-flow-%d.png" % vw)
+            st_ = await pg.evaluate("() => { const c = getComputedStyle(document.querySelector('.mktSwitch a[data-mkt=pairs]')); return [c.pointerEvents, c.opacity]; }")
+            assert st_ == ["auto", "1"], "[rh flow checked] the New pairs link must look and act enabled: %s" % st_
+            await pg.click('.mktSwitch a[data-mkt="pairs"]')
+            await pg.wait_for_function("() => location.pathname + location.search === '/pairs?chain=robinhood'", timeout=10000)
+            await pg.context.close()
+        assert not any("/new_pools" in c for c in env.calls) and all("networks/robinhood/" in c for c in env.calls), "[rh flow checked] no new_pools request when our own list is there: %s" % env.calls
+        # /pairs.json خراب → فهرستِ پشتیبانِ بی‌حکم
+        env.pairs["status"] = 503
+        pg = await env.open(hash_="#flow", init=[RH_CHAIN_JS])
+        await fb_wait_rows(pg, 4)
+        assert all(r["chip"] == "Not checked" for r in await pg.evaluate(FB_TBL_JS)), "[rh flow checked] 503 -> the unchecked fallback list"
+        await pg.context.close()
+        print("[rh flow checked] rows from the report (sell or Unknown, never failed), switch and footnote, 1280/390/360 without overflow; 503 or empty -> the unchecked GeckoTerminal list")
         print("[rh flow] Robinhood board: only networks/robinhood GT paths (new_pools, tokens/multi, pools/multi; lower-case keys), no /pairs.json; 4 rows (a $4,000-reserve pool and nothing else is dropped, hostile symbol falls back to a short address); columns identical to Base; every Exit chip reads 'Not checked'; Established is aria-disabled and cannot be selected, the sell-route switch is hidden; 6h works; no watch stars; a row opens /t/<addr>?chain=robinhood; GT failures read unknown, not zero")
     finally:
         await b.close()
@@ -26792,9 +26908,11 @@ async def check_rh_notice(p, errors):
         assert not [a for a in sw["acts"] if "coming soon" in a.lower()], "[rh notice] no coming-soon button remains: %s" % sw["acts"]
         assert sw["connect"] == [False, "Connect wallet"], "[rh notice] the header wallet button works on Robinhood swap: %s" % sw["connect"]
         shown = {}
-        for tab, sel, vid in (("Exit value", '#nav [data-view="exit"]', "view-exit"),
-                              ("Exit Report", '#nav a.navLink[href="/report"]', "view-rhreport")):
-            before = await pg.evaluate("() => location.href")
+        # ۲۰ دسامبر: Exit Report روی Robinhood هم پیوندِ واقعی است (گزارش بخشِ خودش را دارد)
+        went = await pg.evaluate("""() => { const a = document.querySelector('#nav a.navLink[href="/report"]'); let prevented = null;
+            addEventListener('click', e => { prevented = e.defaultPrevented; e.preventDefault(); }, {once: true}); a.click(); return [prevented, view]; }""")
+        assert went == [False, "swap"] and not await pg.query_selector("#view-rhreport"), "[rh notice] the Exit Report tab is a plain link on Robinhood: %s" % went
+        for tab, sel, vid in (("Exit value", '#nav [data-view="exit"]', "view-exit"),):
             await pg.click(sel)
             await pg.wait_for_function("(v) => document.querySelector('.view.on').id === v", arg=vid, timeout=10000)
             await pg.wait_for_timeout(200)
@@ -26802,9 +26920,6 @@ async def check_rh_notice(p, errors):
             shown[tab] = r
             assert r["texts"] == [RH_NOTICE_NA_T], "[rh notice] %s notice must be exactly %r: %s" % (tab, RH_NOTICE_NA_T, r)
             assert r["srcMenuInside"], "[rh notice] the network picker stays reachable on %s: %s" % (tab, r)
-            if tab == "Exit Report":
-                assert (await pg.evaluate("() => location.pathname")) != "/report" and (await pg.evaluate("() => location.pathname")) in ("/app", before.split("#")[0].replace(origin, "")), \
-                    "[rh notice] the Exit Report tab must not navigate away on Robinhood"
         # ۲۵ نوامبر: Stocks دیگر اعلان نیست؛ کارتِ واقعیِ سهام با انتخابگر در جایگاهِ خودش (جزئیاتش در [rh stocks view])
         await pg.click('#nav [data-view="stocks"]')
         await pg.wait_for_function("() => document.querySelector('.view.on').id === 'view-stocks'", timeout=10000)
@@ -26872,7 +26987,7 @@ async def check_rh_na_menu(p, errors):
             pg = await env.open(hash_="#swap", vw=vw, vh=vh, init=[RH_CHAIN_JS], board=False)
             await pg.wait_for_function("() => typeof activeChain !== 'undefined' && activeChain === 'robinhood' && typeof setView === 'function'", timeout=20000)
             await pg.wait_for_timeout(400)
-            for v in ("folio", "exit", "rhreport"):
+            for v in ("folio", "exit"):
                 await pg.evaluate("(v) => setView(v)", v)
                 await pg.wait_for_function("(v) => document.querySelector('.view.on').id === 'view-' + v", arg=v, timeout=10000)
                 assert await pg.evaluate("() => !!document.querySelector('.view.on [data-rhna]') && document.querySelector('.view.on [data-rhslot] #srcMenu') !== null"), \
@@ -27203,7 +27318,7 @@ async def check_rh_no_base_calls(p, errors):
         env.gt = rh_gt_swap()
         reqs = []
         hook = lambda pg_: pg_.on("request", lambda r: reqs.append(r.url))
-        WALK = ["swap", "flow", "stocks", "exit", "rhreport", "folio", "faq", "swap", "flow"]
+        WALK = ["swap", "flow", "stocks", "exit", "folio", "faq", "swap", "flow"]
         # (۱) بوتِ تازه روی Robinhood
         pg = await env.open(hash_="#swap", init=[RH_CHAIN_JS, "window.__STUB_RPC_LOG__ = [];"], hook=hook)
         await pg.wait_for_function("() => typeof activeChain !== 'undefined' && activeChain === 'robinhood'", timeout=10000)
@@ -30917,7 +31032,15 @@ async def check_watch_robinhood(p, errors):
         assert row["px"] == "$341.2" and row["chg"] == "▲ 2.40%" and "Not checked yet" in row["exit"] and not row["panelHidden"], "[watch robinhood] price/24h change come from the GT robinhood fixture, exit chip is 'Not checked yet': %s" % row
         multi = [c for c in env.calls if "/tokens/multi/" in c and tsla in c.lower() and "include=top_pools" in c]
         assert multi and all(c.startswith("networks/robinhood/tokens/multi/") for c in multi), "[watch robinhood] the refresh asks GT networks/robinhood/tokens/multi: %s" % env.calls
-        assert not any("/pairs.json" in u for u in reqs) and not env.pairs_calls, "[watch robinhood] /pairs.json is never requested for robinhood: %s" % [u for u in reqs if "pairs" in u]
+        # ۲۰ دسامبر: چیپِ خروج حالا از فهرستِ همین شبکه هم می‌آید (فقط sell یا Unknown؛ nosell هرگز)
+        assert env.pairs_calls and all(u.endswith("/pairs.json?chain=robinhood") for u in env.pairs_calls), "[watch robinhood] only this chain's own list is asked: %s" % env.pairs_calls
+        for v_, want in (("sell", "Sell route quoted · 10m ago"), ("nosell", "Unknown · 10m ago")):
+            env.pairs["body"] = {"store": True, "rows": [{"chain": "robinhood", "address": tsla.upper().replace("0X", "0x"), "v": v_, "checkedAt": fb_iso(610)}]}
+            await pg.evaluate("async () => { savedWatchPairs.clear(); await savedWatchPairsLoad(); savedWatchRender(); }")
+            got = await pg.evaluate("() => document.querySelector('#watchRail .savedChip').textContent")
+            assert got == want, "[watch robinhood] exit chip from the list (%s): %r" % (v_, got)
+        env.pairs["body"] = {"store": True, "rows": []}
+        await pg.evaluate("() => { savedWatchPairs.clear(); savedWatchRender(); }")
         assert not any(c.startswith(("networks/base/", "networks/solana/")) for c in env.calls), "[watch robinhood] no GT call for another network: %s" % env.calls
         # روی Robinhood فقط ردیف‌های Robinhood قیمت می‌گیرند؛ ردیفِ Base/Solana خطا نمی‌دهد
         await pg.evaluate("""() => { const k = 'zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1'; const r = JSON.parse(localStorage.getItem(k)); r.push({chain: 'base', address: '0x%040x', symbol: 'BAS', name: ''}, {chain: 'solana', address: 'So11111111111111111111111111111111111111112', symbol: 'SOL', name: 'Solana'});

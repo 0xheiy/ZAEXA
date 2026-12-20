@@ -169,6 +169,20 @@ export function publishRhRow(r) {
   return out;
 }
 
+/* بلوکِ Robinhood برای /report/<تاریخ>.txt — به انتهای متنِ Base/Solana می‌چسبد. null = خوانده نشد (≠ صفر)؛ [] = بی‌خط. */
+export function reportTextRh(rows) {
+  if (rows === null) return "\nRobinhood Chain results could not be loaded right now.\n";
+  if (!Array.isArray(rows) || rows.length === 0) return "";
+  const sell = rows.filter((r) => r && r.v === "sell");
+  const few = sell.filter((r) => r.traders === "few").length;
+  return "\n" + [
+    rows.length + " new Robinhood Chain token" + (rows.length === 1 ? "" : "s") + " checked.",
+    sell.length + " had a sell route quoted.",
+    ...(few ? [few + " of those had few traders in 24h."] : []),
+    (rows.length - sell.length) + " could not be checked. A missing quote is not proof of no exit.",
+  ].join("\n") + "\n";
+}
+
 export function mergeRhDoc(prevDoc, dateStr, newRows, checkedDelta, generatedAt) {
   const prev = prevDoc && typeof prevDoc === "object" && Array.isArray(prevDoc.rows) ? prevDoc : null;
   const seen = new Set();

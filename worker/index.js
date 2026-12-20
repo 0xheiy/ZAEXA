@@ -278,7 +278,7 @@ import {
   reportText, REPORT_TEXT_FIRST_DATE, followForRow, recheckForRow, causeForRow, readPassLog,
   REPORT_METER_STAGES, REPORT_PASS_BASE_CAP, REPORT_PAIRS_CAP, PASS_LOG_KEY, REPORT_MIN_RESERVE_USD,
 } from "./report.js";
-import { RH_REPORT_CRON, RH_PASS_LOG_KEY, runRhReportPass, rhReportKey, emptyRhDoc, publishRhRow } from "./report_rh.js";
+import { RH_REPORT_CRON, RH_PASS_LOG_KEY, runRhReportPass, rhReportKey, emptyRhDoc, publishRhRow, reportTextRh } from "./report_rh.js";
 import { renderReportPage, renderReportNotFound, dayCounts, addDays, isRealDate, REPORT_HISTORY_DAYS, REPORT_RH_FIRST_DATE } from "./report_page.js";
 import { renderApiPage } from "./api_page.js";
 import {
@@ -3942,13 +3942,14 @@ async function reportTextRoute(request, url, env) {
   }
   if (typeof raw !== "string") return textDone(404, "no report for " + dateStr + " yet\n");
 
-  let text;
+  let text, rhRows;
   try {
     const parsed = JSON.parse(raw);
     if (!parsed || parsed.date !== dateStr) return textDone(503, "report unreadable\n");
     if (Array.isArray(parsed.rows)) parsed.rows = parsed.rows.map((r) => publishGuardRow(r, undefined));
     text = reportText(parsed, { solana: true });
     if (text === null) return textDone(503, "report unreadable\n");
+    if (dateStr >= REPORT_RH_FIRST_DATE) { rhRows = await rhReportRows(env, dateStr); text += reportTextRh(rhRows); }
   } catch (e) {
     return textDone(503, "report unreadable\n");
   }
@@ -3956,8 +3957,31 @@ async function reportTextRoute(request, url, env) {
   // همان تفاوتِ عمرِ کشِ reportRoute: امروز زود عوض می‌شود، روزِ گذشته هرگز —
   // و تاریخِ صریحِ امروز هم مثل today.txt همین رفتار را می‌گیرد.
   const live = dateStr >= utcDateOf(Date.now());
-  const cacheControl = live ? "public, max-age=300" : "public, max-age=86400";
+  const cacheControl = rhRows === null ? "no-store" : live ? "public, max-age=300" : "public, max-age=86400";
   return textDone(200, text, { "cache-control": cacheControl });
+}
+
+/* ۲۰ دسامبر — ردیف‌های Robinhood برای /pairs.json?chain=robinhood (صفحه‌ی /pairs و تابلوی Flow): دو سندِ روزانه‌ی
+   report-rh (دیروز و امروز، امروز برنده)، تازه‌ترین چک اول. ردیف‌ها از publishRhRow گذشته‌اند: فقط sell یا null.
+   ذخیره‌ی اعلام‌شده‌ی ردیفِ بی‌کوت شاهد نیست (استخرهای ساختگیِ چندده‌میلیونی، همان قاعده‌ی islandRow) → null.
+   null = هیچ سندی خوانده نشد (≠ فهرستِ خالی). */
+async function pairsRowsForRobinhood(env) {
+  if (!(env && env.ZX_KV)) return [];
+  const nowMs = Date.now();
+  const [today, yesterday] = await Promise.all([
+    rhReportRows(env, utcDateOf(nowMs)),
+    rhReportRows(env, utcDateOf(nowMs - 86400000)),
+  ]);
+  if (today === null) return null; // امروز خوانده نشد: فهرستِ دیروز را «تازه‌ترین» جا نمی‌زنیم
+  const byAddr = new Map();
+  for (const r of (yesterday || []).concat(today)) {
+    if (r && r.chain === "robinhood" && typeof r.address === "string") byAddr.set(r.address, r);
+  }
+  const at = (r) => { const t = Date.parse(r.checkedAt); return Number.isNaN(t) ? -Infinity : t; };
+  return Array.from(byAddr.values())
+    .sort((a, b) => (at(b) === at(a) ? 0 : at(b) > at(a) ? 1 : -1))
+    .slice(0, REPORT_PAIRS_CAP)
+    .map((r) => (r.v === "sell" ? { ...r } : { ...r, reserveUsd: null }));
 }
 
 async function pairsRoute(request, url, env) {
@@ -3966,9 +3990,10 @@ async function pairsRoute(request, url, env) {
   if (request.method !== "GET") return vdDone(405, { error: "only GET" });
 
   const chain = url.searchParams.get("chain") || "base";
-  if (chain !== "base" && chain !== "solana") return vdDone(400, { error: "bad chain" });
+  if (chain !== "base" && chain !== "solana" && chain !== "robinhood") return vdDone(400, { error: "bad chain" });
 
-  const rows = await pairsRowsFor(env, chain);
+  const rows = chain === "robinhood" ? await pairsRowsForRobinhood(env) : await pairsRowsFor(env, chain);
+  if (rows === null) return vdDone(503, { error: "store unreadable" }, { "cache-control": "no-store" });
   // 🔴 همان دلیلِ reportRoute: store فقط می‌گوید بایندینگ حاضر است یا نه —
   // یک حلقه‌ی خالی به‌تنهایی این را نمی‌گوید.
   return vdDone(200, { chain, rows, store: !!(env && env.ZX_KV) }, { "cache-control": "public, max-age=300" });

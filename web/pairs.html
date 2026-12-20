@@ -38,8 +38,10 @@
 (function(){
   var z = window.__zxPairsCopy = {
     sol: false,
+    chain: 'base',
     TITLE_BASE: 'New pairs on Base \u2014 Zaexa',
     TITLE_SOL: 'New pairs on Solana \u2014 Zaexa',
+    TITLE_RH: 'New pairs on Robinhood Chain \u2014 Zaexa',
     COPY_BASE: {
       sub: 'The newest Base pools we found, each run through the same exit check as the app. Updated hourly.',
       note: 'A sell quote is not a promise. It is one quote, at one moment, from the venues we cover. Tokens can change after it.'
@@ -48,31 +50,39 @@
       sub: 'The newest Solana pools we found, each run through a simulated buy and sell. Updated hourly.',
       note: 'A passed simulation is not a promise. It is one simulation, at one moment. Tokens can change after it.'
     },
+    COPY_RH: {
+      sub: 'The newest Robinhood Chain pools we found, each asked for a sell quote. Updated hourly.',
+      note: 'A sell quote is not a promise, and a missing quote is not proof that a token cannot be sold. Anyone can list a token here, including look-alikes of well-known names.'
+    },
     copy: function(){
-      if (!z.sol) return;
+      if (z.chain === 'base') return;
+      var c = z.sol ? z.COPY_SOL : z.COPY_RH;
       var sub = document.querySelector('.pairs-main .sub'), note = document.querySelector('.pairs-main .note');
-      if (sub) sub.textContent = z.COPY_SOL.sub;
-      if (note) note.textContent = z.COPY_SOL.note;
+      if (sub) sub.textContent = c.sub;
+      if (note) note.textContent = c.note;
     },
     tabs: function(){
-      if (!z.sol) return;
+      if (z.chain === 'base') return;
       var tabs = document.getElementById('chainTabs');
       if (tabs) Array.prototype.forEach.call(tabs.querySelectorAll('button[data-chain]'), function(b){
-        var on = b.getAttribute('data-chain') === 'solana';
+        var on = b.getAttribute('data-chain') === z.chain;
         b.classList.toggle('on', on);
         b.setAttribute('aria-selected', on ? 'true' : 'false');
       });
     },
     links: function(){
-      if (!z.sol) return;
+      if (z.chain === 'base') return;
       Array.prototype.forEach.call(document.querySelectorAll('a[href^="/app#"]'), function(a){
-        var m = /^(\/app#(?:swap|folio|flow))(?:\?chain=solana)?$/.exec(a.getAttribute('href'));
-        if (m) a.setAttribute('href', m[1] + '?chain=solana');
+        var m = /^(\/app#(?:swap|folio|flow))(?:\?chain=(?:solana|robinhood))?$/.exec(a.getAttribute('href'));
+        if (m) a.setAttribute('href', m[1] + '?chain=' + z.chain);
       });
     }
   };
-  try { z.sol = new URLSearchParams(location.search).get('chain') === 'solana'; } catch (e) {}
-  if (z.sol) document.title = z.TITLE_SOL;
+  try { var q = new URLSearchParams(location.search).get('chain'); if (q === 'solana' || q === 'robinhood') z.chain = q; } catch (e) {}
+  z.sol = z.chain === 'solana';
+  // CSS با این ویژگی راهنما/چیپِ «No sell quote» را روی Robinhood پنهان می‌کند (آنجا چنین حکمی وجود ندارد)
+  document.documentElement.setAttribute('data-pairs-chain', z.chain);
+  if (z.chain !== 'base') document.title = z.sol ? z.TITLE_SOL : z.TITLE_RH;
 })();
 </script>
 <style>
@@ -498,6 +508,10 @@ footer .fine{max-width:78ch;margin:46px 0 0;font-size:11.5px;color:var(--tx3);li
 .pairsNetworks{display:flex;margin:16px 0}
 .chain-tabs button{display:inline-flex;align-items:center;gap:7px}
 .chain-tabs svg{object-fit:contain;flex:none}
+.pairsNetworks{min-width:0}
+/* ۲۰ دسامبر: سه تب روی گوشی — عرضِ کاملِ کارت، سهمِ هر تب به اندازه‌ی متنش، بی‌بریدگی در ۳۶۰ */
+@media(max-width:480px){.chain-tabs{width:100%;box-sizing:border-box;gap:2px}.chain-tabs button{flex:1 1 auto;justify-content:center;padding:7px 6px;gap:5px;white-space:nowrap}}
+html[data-pairs-chain=robinhood] #verdictLegend .legend-item:nth-child(2),html[data-pairs-chain=robinhood] .stat-chip[data-filter=nosell]{display:none}
 
 .pairsTableScroll{position:relative;max-width:100%;overflow-x:auto}
 @media(min-width:761px){
@@ -739,7 +753,8 @@ try{(function(){
 <script>
 /* سولانا پیش از رنگ: چیپِ شبکه و گزینشگرِ هدر (اگر در مارک‌آپ باشند) و لینک‌های /app تا اینجا. */
 (function(){
-  var z = window.__zxPairsCopy; if (!z || !z.sol) return;
+  var z = window.__zxPairsCopy; if (!z || z.chain === 'base') return;
+  if (!z.sol) { z.links(); return; }
   var t = document.getElementById('srcTx');
   if (t) {
     var narrow = window.matchMedia && matchMedia('(max-width:960px)').matches;
@@ -813,7 +828,13 @@ Base</button><script>if(window.__zxPairsCopy)window.__zxPairsCopy.tabs();</scrip
 </linearGradient>
 </defs>
 </svg>
-Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();window.__zxPairsCopy.links();}</script>
+Solana</button>
+        <button type="button" data-chain="robinhood" role="tab" aria-selected="false"><svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+<circle cx="12" cy="12" r="12" fill="#00C805"/>
+<path d="M6.5 17.5c.6-4.6 3.7-8.4 9.6-9.6-.4 5.6-3.9 9.2-8.4 9.6" fill="#fff"/>
+<path d="M6.5 17.5 13 11" stroke="#00C805" stroke-width="1.2" stroke-linecap="round"/>
+</svg>
+Robinhood</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();window.__zxPairsCopy.links();}</script>
       </div></div>
   <div id="status" role="status" aria-live="polite">Loading the newest pairs&hellip;</div>
 
@@ -827,7 +848,7 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
   </div>
 
   <div id="emptyState" class="state-box" role="status" hidden>
-    <p>Nothing collected yet. The hourly job writes at 17 past the hour.</p>
+    <p id="emptyText">Nothing collected yet. The hourly job writes at 17 past the hour.</p>
   </div>
 
   <div id="resultsWrap" hidden>
@@ -940,7 +961,7 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
 <script>if(window.__zxPairsCopy)window.__zxPairsCopy.links();</script>
 
 <script>
-/* این صفحه یک نمای فقط-خوانده روی /pairs.json?chain=base|solana است. برای
+/* این صفحه یک نمای فقط-خوانده روی /pairs.json?chain=base|solana|robinhood است. برای
    لوگوی توکن‌ها هم فقط از همان پراکسیِ GT خودِ سایت می‌خواند
    (/gt/networks/<chain>/tokens/multi/<آدرس‌ها>) — هیچ بک‌اندِ دیگری اینجا
    صدا زده نمی‌شود. زنجیره در URL نگه داشته می‌شود (?chain=solana؛ نبودش
@@ -1000,6 +1021,7 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
   function validRet(n){
     return typeof n === 'number' && isFinite(n) && n > 0 && n <= 1000;
   }
+  function validCount(n){ return typeof n === 'number' && n >= 0 && Math.floor(n) === n; }
   function noteFor(row){
     if (!row) return null;
     var parts = [];
@@ -1010,6 +1032,9 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
         parts.push(FOLLOW_LABELS[row.follow]);
         laterIso = row.followAt;
       }
+      // برچسبِ Worker برای Robinhood — فقط با هر دو شمارِ معتبر
+      if (row.traders === 'few' && validCount(row.buyers24) && validCount(row.sellers24))
+        parts.push('Few traders in 24h: ' + row.buyers24 + (row.buyers24 === 1 ? ' buyer, ' : ' buyers, ') + row.sellers24 + (row.sellers24 === 1 ? ' seller' : ' sellers'));
     } else if (row.v === 'nosell') {
       if (row.cause === 'empty-pool') parts.push('Pool has no liquidity');
     } else if (row.v == null) {
@@ -1115,7 +1140,7 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
 
   // Trade retains the selected network for both Base and Solana.
   function tradeBtnHtml(addr){
-    return '<a class="trade-btn" href="/app#swap?out=' + encodeURIComponent(addr) + (currentChain === 'solana' ? '&chain=solana' : '') + '">Trade</a>';
+    return '<a class="trade-btn" href="/app#swap?out=' + encodeURIComponent(addr) + (currentChain === 'base' ? '' : '&chain=' + currentChain) + '">Trade</a>';
   }
   function copyBtnHtml(addr){
     return '<button type="button" class="copy-btn" data-copy-addr="' + esc(addr) +
@@ -1190,7 +1215,7 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
     if (text.length > 50000) throw new Error('Watchlist too large');
     localStorage.setItem(wkey, text);
   }
-  function watchRowChain(row){ return (row && row.chain === 'solana') ? 'solana' : (row && row.chain === 'base') ? 'base' : currentChain; }
+  function watchRowChain(row){ return (row && ['base', 'solana', 'robinhood'].indexOf(row.chain) >= 0) ? row.chain : currentChain; }
   function watchIsOn(rows, chain, addr){
     var probe = watchClean({ chain: chain, address: addr });
     if (!probe) return false;
@@ -1265,7 +1290,7 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
     var nameStr = sameName ? '' : esc(rawName || '');
     var dexStr = esc((row && row.dex) || EM_DASH_NUM);
     var checkedAttr = esc((row && row.checkedAt) || '');
-    var href = '/t/' + encodeURIComponent(addr);
+    var href = '/t/' + encodeURIComponent(addr) + (currentChain === 'robinhood' ? '?chain=robinhood' : '');
     var rowAriaLabel = esc(((row && row.symbol) || 'Unknown token') + ', ' + v.label + ', price ' + priceStr);
     var noteHtml = noteFor(row) || '';
     var isBase = (row && row.chain) === 'base';
@@ -1329,17 +1354,18 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
   }
 
   // --- زنجیره — از URL خوانده می‌شود، با کلیکِ تب و history.replaceState نوشته می‌شود ---
-  var PAIRS_ENDPOINTS = { base: '/pairs.json?chain=base', solana: '/pairs.json?chain=solana' };
+  var PAIRS_ENDPOINTS = { base: '/pairs.json?chain=base', solana: '/pairs.json?chain=solana', robinhood: '/pairs.json?chain=robinhood' };
+  function chainOk(c){ return (c === 'solana' || c === 'robinhood') ? c : 'base'; }
   function chainFromLocation(){
     try {
       var p = new URLSearchParams(location.search);
-      return p.get('chain') === 'solana' ? 'solana' : 'base';
+      return chainOk(p.get('chain'));
     } catch (e) { return 'base'; }
   }
   function setChainInURL(chain){
     try {
       var url = new URL(location.href);
-      if (chain === 'solana') url.searchParams.set('chain', 'solana');
+      if (chain !== 'base') url.searchParams.set('chain', chain);
       else url.searchParams.delete('chain'); // نبودنِ پارامتر یعنی base
       history.replaceState(null, '', url.pathname + url.search + url.hash);
     } catch (e) {}
@@ -1353,7 +1379,10 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
   var COPY_BASE = window.__zxPairsCopy.COPY_BASE;
   var COPY_SOL = window.__zxPairsCopy.COPY_SOL;
   function setChainCopy(){
-    var c = currentChain === 'solana' ? COPY_SOL : COPY_BASE;
+    var c = currentChain === 'solana' ? COPY_SOL : currentChain === 'robinhood' ? window.__zxPairsCopy.COPY_RH : COPY_BASE;
+    document.documentElement.setAttribute('data-pairs-chain', currentChain);
+    var et = document.getElementById('emptyText');
+    if (et) et.textContent = 'Nothing collected yet. The hourly job writes at ' + (currentChain === 'robinhood' ? '37' : '17') + ' past the hour.';
     if (SUB_EL) SUB_EL.textContent = c.sub;
     if (NOTE_EL) NOTE_EL.textContent = c.note;
   }
@@ -1361,11 +1390,11 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
   var TITLE_BASE = window.__zxPairsCopy.TITLE_BASE;
   var TITLE_SOL = window.__zxPairsCopy.TITLE_SOL;
   function setChainTitle(){
-    document.title = currentChain === 'solana' ? TITLE_SOL : TITLE_BASE;
+    document.title = currentChain === 'solana' ? TITLE_SOL : currentChain === 'robinhood' ? window.__zxPairsCopy.TITLE_RH : TITLE_BASE;
   }
   // برچسبِ زنجیره — «Base»/«Solana»، هم برای چیپِ شبکه‌ی هدر (#srcTx) هم
   // برای بدنه‌ی ایمیلِ «Report a problem».
-  function chainLabel(){ return currentChain === 'solana' ? 'Solana' : 'Base'; }
+  function chainLabel(){ return currentChain === 'solana' ? 'Solana' : currentChain === 'robinhood' ? 'Robinhood Chain' : 'Base'; }
   // mailto فوتر — فقط «چه اتفاقی افتاد»، صفحه و زنجیره؛ هیچ دادهٔ دیگری
   // (نه جفتِ توکن، نه آدرسِ کیف‌پول — این صفحه هیچ‌کدام را نمی‌داند).
   function feedbackMailto(){
@@ -1387,7 +1416,7 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
         srcTxEl.textContent = narrow ? 'SOL' : 'Solana';
         srcTxEl.style.display = narrow ? 'inline' : '';
       } else {
-        srcTxEl.textContent = 'Base';
+        srcTxEl.textContent = chainLabel();
         srcTxEl.style.display = '';
       }
     }
@@ -1396,8 +1425,8 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
     // تداومِ زنجیره: روی تبِ Solana لینک‌های /app شبکه را هم می‌برند (index.html همین را
     // برای لینک‌های /pairs انجام می‌دهد)؛ روی Base دوباره لینکِ ساده.
     Array.prototype.forEach.call(document.querySelectorAll('a[href^="/app#"]'), function(a){
-      var m = /^(\/app#(?:swap|folio|flow))(?:\?chain=solana)?$/.exec(a.getAttribute('href'));
-      if (m) a.setAttribute('href', m[1] + (currentChain === 'solana' ? '?chain=solana' : ''));
+      var m = /^(\/app#(?:swap|folio|flow))(?:\?chain=(?:solana|robinhood))?$/.exec(a.getAttribute('href'));
+      if (m) a.setAttribute('href', m[1] + (currentChain === 'base' ? '' : '?chain=' + currentChain));
     });
     // گزینشگرِ تازه‌ی هدر (#srcPop) — همان الگوی [header parity] با اپ.
     var srcPopEl = document.getElementById('srcPop');
@@ -1416,9 +1445,15 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
   // یک‌جا برای هر دو گزینشگر (تب‌های پایین صفحه و منوی هدرِ تازه) — همان
   // کاری که قبلاً فقط داخلِ هندلرِ chainTabsEl بود.
   function setChain(chain){
-    chain = (chain === 'solana') ? 'solana' : 'base';
+    chain = chainOk(chain);
     if (chain === currentChain) return;
     currentChain = chain;
+    if (chain === 'robinhood' && currentFilter === 'nosell') { // این چیپ روی Robinhood نیست → «همه»
+      currentFilter = 'all';
+      if (statsStripEl) Array.prototype.forEach.call(statsStripEl.querySelectorAll('button[data-filter]'), function(b){
+        b.classList.toggle('on', b.getAttribute('data-filter') === 'all');
+      });
+    }
     setChainInURL(chain);
     setActiveChainTab();
     window.dispatchEvent(new CustomEvent("zaexa:pairs-chain",{detail:chain}));
@@ -1462,12 +1497,14 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
         statusEl.textContent = 'Loading the newest pairs' + ELLIPSIS;
       }
     }
-    return fetch(PAIRS_ENDPOINTS[currentChain] || PAIRS_ENDPOINTS.base).then(function(res){
+    var forChain = currentChain; // جوابِ دیررسِ شبکه‌ی قبلی زیرِ شبکه‌ی تازه نمی‌نشیند
+    return fetch(PAIRS_ENDPOINTS[forChain] || PAIRS_ENDPOINTS.base).then(function(res){
       if (!res.ok) throw new Error('bad status ' + res.status);
       return res.json();
     }).then(function(data){
+      if (forChain !== currentChain) return;
       if (!data || typeof data !== 'object' || !Array.isArray(data.rows)) throw new Error('bad body');
-      lastRows = data.rows; // آرایه‌ی کاملِ آخرین بارگذاریِ موفق — جست‌وجو/فیلتر رویِ همین کار می‌کند
+      lastRows = forChain !== 'robinhood' ? data.rows : data.rows.map(function(r){ return r && r.v !== 'sell' && r.v !== null ? Object.assign({}, r, { v: null }) : r; }); // آرایه‌ی کاملِ آخرین بارگذاریِ موفق — جست‌وجو/فیلتر رویِ همین کار می‌کند
       lastLoadAt = Date.now();
       updateUpdatedLabel();
       renderStats();
@@ -1490,7 +1527,7 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
       // بازخوانیِ پس‌زمینه‌ایِ ناموفق هرگز چیزِ نگران‌کننده‌ای نشان نمی‌دهد —
       // ردیف‌های قدیمی می‌مانند، فقط برچسبِ «Updated …» همان قدیمی می‌ماند
       // چون lastLoadAt فقط روی موفقیت به‌روز می‌شود.
-      if (!background) showError();
+      if (!background && forChain === currentChain) showError();
     });
   }
 
@@ -1675,6 +1712,7 @@ Solana</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();wind
   var LOGO_ENDPOINTS = {
     base: '/gt/networks/base/tokens/multi/',
     solana: '/gt/networks/solana/tokens/multi/',
+    robinhood: '/gt/networks/robinhood/tokens/multi/',
   };
   /* ۱۳ اکتبر: کلیدِ Worker به سقفِ ماهانه خورد و /gt هر چیزی را ۴۲۹ می‌داد؛
      GeckoTerminal بی‌کلید و مستقیم از مرورگر ۲۰۰ و CORS-خوانا بود. پس اول

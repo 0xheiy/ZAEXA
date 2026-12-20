@@ -2104,7 +2104,6 @@ html:not([data-rh]) .marketWatch[data-chain="robinhood"]{display:none!important}
 /* متنِ دکمه‌ی غیرفعال («Swaps coming soon»، قبلاً بلندتر) از عرضِ ستونِ ۳۹۶پیکسلی بلندتر است: به‌جای بریدن با «…» (که متن را پنهان می‌کند و روی موبایل ستون را از صفحه بیرون می‌زد) می‌شکند. فقط همین یک دکمه؛ بقیه‌ی ظاهر از کلاس‌های Base می‌آید. */
 #rhSwap{min-width:0}
 #rhActBtn{white-space:normal;line-height:1.3}
-html[data-rh] .mktSwitch a[data-mkt="pairs"]{pointer-events:none;opacity:.55}
 #tk-trade[hidden],#tk-copy[hidden]{display:none!important}
 .rhFlat{box-shadow:none!important;filter:none!important}
 .rhTkPools .rhRow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:10px 20px;border-top:1px solid var(--line);font-size:13px}
@@ -3086,14 +3085,6 @@ try{(function(){
   </div>
   <p class="tkFine" id="tk-fine">Heuristics on public bytecode, not an audit. A clean score is not a
     guarantee.</p>
-</div>
-
-<!-- Exit Report روی Robinhood Chain: صفحه‌ی /report مالِ Base/Solana است؛ کلیکِ تبِ بالا اینجا فقط اعلان نشان می‌دهد (setView فقط روی Robinhood این را می‌پذیرد) -->
-<div class="view" id="view-rhreport">
-  <section class="rhNa rhCard" data-rhna role="status">
-    <div class="rhNaHead"><span class="rhNaTtl">Exit Report</span><span class="grow"></span><div data-rhslot></div></div>
-    <p class="rhNaTx" data-rhtx>Not available on Robinhood Chain yet</p>
-  </section>
 </div>
 
 <!-- پرسش‌های متداول ابزار نیست، یک صفحه‌ی توضیح است — بدون دکمه در ناوبری بالا
@@ -7665,10 +7656,10 @@ function placeNetworkControl(){
   if(!menu||!bar)return;
   const inSwap=!tokenPage&&view==="swap";
   let destination;
-  /* Robinhood: Portfolio/Exit/Exit Report فقط اعلان دارند (Stocks از ۲۵ نوامبر کارتِ واقعی دارد و از #stocksNetworkSlot می‌گیرد)؛ انتخابگر داخلِ همان کارتِ اعلان می‌نشیند تا راهِ برگشت بسته نشود.
+  /* Robinhood: Portfolio/Exit فقط اعلان دارند (Stocks از ۲۵ نوامبر کارتِ واقعی دارد و از #stocksNetworkSlot می‌گیرد)؛ انتخابگر داخلِ همان کارتِ اعلان می‌نشیند تا راهِ برگشت بسته نشود.
      Swap اعلان ندارد: کارتِ سواپِ Robinhood (#rhSwap) مثلِ Base/Solana نوارِ #swapNetworkBar را در جایگاهِ خودش (#rhSwapNetworkSlot) می‌گیرد.
      Flow تابلوی واقعی دارد و مثلِ Base/Solana از فضای خودش (fbNetSlot) استفاده می‌کند. */
-  const rhSlot=activeChain==="robinhood"&&!tokenPage&&["folio","exit","rhreport"].includes(view)
+  const rhSlot=activeChain==="robinhood"&&!tokenPage&&["folio","exit"].includes(view)
     ?document.querySelector("#view-"+view+" [data-rhslot]"):null;
   if(rhSlot){
     destination=rhSlot;
@@ -9052,15 +9043,12 @@ function fmt(v,dec,p){
 }
 function note(k,h){return `<div class="note ${k}">${h}</div>`;}
 function setNotice(h){$("notices").innerHTML=h||"";}
+const pairsHref=()=>"/pairs"+(activeChain==="base"?"":"?chain="+activeChain);
 function paintSrc(){
   // data-rh: CSS با آن اعلانِ Robinhood را نشان و محتوای Base-only را پنهان می‌کند (تنها منبعِ این وضعیت؛ هر تغییرِ activeChain از paintSrc می‌گذرد)
   document.documentElement.toggleAttribute("data-rh",activeChain==="robinhood");
-  // صفحه‌ی /pairs (web/pairs.html) فقط Base/Solana را می‌شناسد: روی Robinhood پیوندش غیرفعال است و تازه‌ها در تابلوی Flow می‌آیند
-  document.querySelectorAll('.mktSwitch a[data-mkt="pairs"]').forEach(a=>{
-    if(activeChain==="robinhood"){a.setAttribute("aria-disabled","true");a.tabIndex=-1;a.title="New Robinhood Chain pools are listed in Flow";}
-    else{a.removeAttribute("aria-disabled");a.removeAttribute("tabindex");a.removeAttribute("title");}
-  });
-  document.querySelectorAll('a[href^="/pairs"]').forEach(a=>a.href="/pairs"+(activeChain==="solana"?"?chain=solana":""));
+  // ۲۰ دسامبر: /pairs هر سه شبکه را دارد؛ پیوندها شبکه‌ی فعلی را می‌برند
+  document.querySelectorAll('a[href^="/pairs"]').forEach(a=>a.href=pairsHref());
   const icon=$("srcNetworkIcon"),option=document.querySelector('#srcPop [data-chain="'+activeChain+'"] svg');
   if(icon&&option){
     const copy=option.cloneNode(true),ids=new Map();
@@ -9373,7 +9361,7 @@ function savedWatchExit(row){
 }
 async function savedWatchPairsLoad(){
   if(!/^https?:$/.test(location.protocol))return;
-  const chains=[...new Set(savedWatchRows.map(r=>r.chain))].filter(c=>c!=='robinhood');   // /pairs.json زنجیره‌ی Robinhood را ندارد
+  const chains=[...new Set(savedWatchRows.map(r=>r.chain))];
   let changed=false;
   await Promise.all(chains.map(async chain=>{
     const hit=savedWatchPairs.get(chain);
@@ -9386,7 +9374,7 @@ async function savedWatchPairsLoad(){
         const m=new Map();
         for(const r of j.rows){
           if(!r||typeof r!=='object'||(r.chain!=null&&r.chain!==chain)||typeof r.address!=='string')continue;
-          m.set(chain==='base'?r.address.toLowerCase():r.address,{v:r.v,checkedAt:r.checkedAt});
+          m.set(chain==='solana'?r.address:r.address.toLowerCase(),{v:r.v,checkedAt:r.checkedAt});
         }
         entry.rows=m;
       }
@@ -11275,7 +11263,12 @@ function fbAvatar(el,addr,symbol,url){
   el.appendChild(img);
 }
 async function fbLoad(chain){
-  if(chain==="robinhood")return fbLoadRh();
+  /* ۲۰ دسامبر — Robinhood هم مثلِ Base از /pairs.json (ردیف‌های سنجیده‌ی گزارش، کرونِ ۳۷) می‌آید. خوانده نشد یا خالی بود →
+     همان new_poolsِ GT بی‌حکم («Not checked»)، نه جدولِ خالی. */
+  if(chain==="robinhood"){const d=await fbLoadPairs(chain);if(d.pairsOk&&d.items.length){d.checked=true;return d;}return fbLoadRh();}
+  return fbLoadPairs(chain);
+}
+async function fbLoadPairs(chain){
   const out={chain,t:Date.now(),pairsOk:false,gtOk:true,items:[]};
   let j=null;
   if(/^https?:$/.test(location.protocol)){
@@ -11283,7 +11276,7 @@ async function fbLoad(chain){
   }
   if(!j||j.store!==true||!Array.isArray(j.rows))return out;
   out.pairsOk=true;
-  const sol=chain==="solana",net=sol?"solana":CHAIN.gtNetwork;
+  const sol=chain==="solana",rh=chain==="robinhood",net=sol?"solana":rh?gtNetOf(chain):CHAIN.gtNetwork;
   const addrRe=sol?SOL_MINT_RE:/^0x[0-9a-fA-F]{40}$/;
   const key=a=>sol?a:a.toLowerCase();
   const seen=new Set(),rows=[];
@@ -11293,7 +11286,7 @@ async function fbLoad(chain){
     const created=typeof row.poolCreatedAt==="string"?Date.parse(row.poolCreatedAt):NaN;
     if(!Number.isFinite(created))continue;
     seen.add(key(row.address));
-    rows.push({addr:row.address,symbol:liveStripName(row,chain),v:row.v==="sell"||row.v==="nosell"?row.v:null,
+    rows.push({addr:rh?key(row.address):row.address,symbol:liveStripName(row,rh?"base":chain),v:row.v==="sell"||(row.v==="nosell"&&!rh)?row.v:null,   // Robinhood: nosell وجود ندارد
       checkedAt:row.checkedAt,created,img:null,pool:null,act:null});
   }
   rows.sort((a,b)=>b.created-a.created);
@@ -11366,7 +11359,7 @@ function fbRows(d,w){
     const tot=a&&a.buys!==null&&a.sells!==null?a.buys+a.sells:null;
     return {it,a,net,share:tot>0?a.buys/tot:null,vol:a?a.vol:null};
   });
-  if(fbPref.only&&d.set!=="est"&&d.chain!=="robinhood")list=list.filter(r=>r.it.v==="sell");   // در حالت Established سوییچ پنهان است؛ روی Robinhood حکمی نداریم، پس فیلتر نمی‌شود
+  if(fbPref.only&&d.set!=="est"&&(d.chain!=="robinhood"||d.checked))list=list.filter(r=>r.it.v==="sell");   // در حالت Established سوییچ پنهان است؛ روی فهرستِ پشتیبانِ Robinhood حکمی نداریم، پس فیلتر نمی‌شود
   // کلیدِ نامعلوم همیشه آخر؛ اول خریدارِ خالص، بعد حجم، بعد تازه‌تر
   const cmp=(x,y,k)=>{
     if((x[k]===null)!==(y[k]===null))return x[k]===null?1:-1;
@@ -11390,7 +11383,7 @@ function fbHead(d){
   document.querySelectorAll("#fbHead [data-fbw]").forEach(b=>b.classList.toggle("on",b.dataset.fbw===w));
   const t=document.querySelector("#fbHead [data-fbtog]");if(t){
     t.setAttribute("aria-checked",fbPref.only?"true":"false");
-    const hideTog=est||rh;   // Robinhood: کلیدِ «مسیر فروش» معنا ندارد (حکمی نداریم) → همان حالتِ پنهانِ Established
+    const hideTog=est||(rh&&!!d&&!d.checked);   // فهرستِ پشتیبانِ Robinhood حکمی ندارد → کلید همان حالتِ پنهانِ Established
     t.style.visibility=hideTog?"hidden":"";t.setAttribute("aria-hidden",String(hideTog));t.inert=hideTog;t.tabIndex=hideTog?-1:0;
   }   // Reserve the switch's space without changing its stored preference.
   return "";
@@ -11448,7 +11441,7 @@ function fbPaint(){
           const m=/^(Not checked)( yet)$|^(.+?)( · .+)$/.exec(lbl);
           if(m)lblHtml=m[1]?`${esc(m[1])}<span class="fbOpt">${esc(m[2])}</span>`:`${esc(m[3])}<span class="fbOpt">${esc(m[4])}</span>`;
         }
-        if(rh){cls="";lbl="Not checked";ttl="Sell routes are not checked on Robinhood Chain yet";lblHtml=null;}   // حکمِ سمتِ سرور نداریم؛ هرگز «Unknown» یا حکمِ ساختگی
+        if(rh&&!d.checked){cls="";lbl="Not checked";ttl="Our check results could not be loaded";lblHtml=null;}   // فهرستِ پشتیبان: هرگز «Unknown» یا حکمِ ساختگی
         const sw=rh?false:fbStarOn(it.addr);
         h+=`<tr class="fbRow" tabindex="0" role="link" data-i="${i}" data-addr="${esc(it.addr)}">
           ${rh?'<td class="fbStarTd"></td>':''}${rh?'':`<td class="fbStarTd"><button type="button" class="iconBtn fbStar savedToggle" data-fbstar="${i}"${savedWatchOwner?"":" disabled"} aria-pressed="${sw?"true":"false"}" aria-label="${savedWatchOwner?(sw?"Stop watching ":"Watch ")+esc(it.symbol):SAVED_WATCH_LOCKED}" title="${savedWatchOwner?(sw?"Stop watching ":"Watch ")+esc(it.symbol):SAVED_WATCH_LOCKED}">${sw?"★":"☆"}</button></td>`}
@@ -11464,7 +11457,7 @@ function fbPaint(){
       if(!d.gtOk||!d.items.some(it=>it.act))h+=`<div class="fnote">Market activity is unavailable right now — unknown, not zero.</div>`;
     }
     h+=`<div class="fnote">Counts are GeckoTerminal's pool totals for the window. Net buyers = unique buyers − unique sellers. Not a recommendation.</div>`;
-    if(rh)h+=`<div class="fnote">Sell routes are not checked on Robinhood Chain yet, and anyone can list a token here, including look-alikes of well-known names. Check the contract address before you trust a name.</div>`;
+    if(rh)h+=`<div class="fnote">${d.checked?"The exit check here is one sell quote for $100 of the token, taken when we first listed it. Unknown is not proof that a token cannot be sold. Anyone":"Our check results could not be loaded, so nothing here is checked. Anyone"} can list a token here, including look-alikes of well-known names. Check the contract address before you trust a name.</div>`;
   }
   if(h===fbLast&&body.firstChild)return;     // بدون تغییر: بازنقاشی نکن تا لوگوها سوسو نزنند
   fbLast=h;
@@ -12070,7 +12063,7 @@ function lgStartBase(t,netId,opts){
    • آدرس‌ها EVM هستند → کلیدِ GT همیشه lower-case (مثلِ Base).
    ===================================================================== */
 const RH_MIN_RESERVE=5000;   // همان کفِ ذخیره‌ی REPORT_MIN_RESERVE_USDِ Worker برای فهرستِ Base؛ استخرِ بی‌ذخیره یا با ذخیره‌ی نامعلوم فهرست نمی‌شود
-// تابلوی «New tokens»: Base از /pairs.json (انبار Worker) می‌آید؛ Robinhood انباری ندارد، پس مستقیم از new_pools خودِ GT
+// پشتیبانِ تابلوی «New tokens» روی Robinhood وقتی /pairs.json خوانده نشد یا خالی بود: new_pools خودِ GT، بی‌حکم
 async function fbLoadRh(){
   const chain="robinhood",net=gtNetOf(chain),key=a=>a.toLowerCase();
   const out={chain,t:Date.now(),pairsOk:false,gtOk:true,items:[]};
@@ -16664,8 +16657,7 @@ function setView(v,push){
   if(v&&v.indexOf("?")>=0)v=v.slice(0,v.indexOf("?"));
   // بوتِ صفحه‌ی توکنِ Robinhood ethers ندارد؛ سواپ به بوتِ کامل نیاز دارد
   if(v==="swap"&&BOOT_RH&&!E&&activeChain==="robinhood"){location.assign("/app#swap?chain=robinhood");return;}
-  if(!["swap","folio","flow","token","faq","stocks","exit","rhreport"].includes(v))v="swap";
-  if(v==="rhreport"){if(activeChain!=="robinhood")v="swap";else push=false;}   // نمای اعلانِ Exit Report فقط روی Robinhood وجود دارد و در هش نمی‌نشیند
+  if(!["swap","folio","flow","token","faq","stocks","exit"].includes(v))v="swap";
   /* اگر از صفحه‌ی توکن بیرون می‌رویم، آدرس را خودِ leaveTokenPage عوض
      می‌کند، پس دیگر hash نباید دوباره نوشته شود. */
   const leaving=tokenPage&&v!=="token";
@@ -16896,13 +16888,9 @@ function wire(){
   /* ۱۸ اکتبر — تبِ Markets بازشو نیست: کلید zaexa.markets.v1 («flow» یا «pairs»؛ هر چیزِ دیگر = pairs) می‌گوید کدام
      صفحه باز شود. Flow همین‌جا نما را عوض می‌کند، pairs به /pairs می‌رود. */
   $("navMarkets").onclick=()=>{
-    if(activeChain==="robinhood"||mktGet()==="flow")setView("flow");else location.href="/pairs";};   // Robinhood: /pairs آن را نمی‌شناسد
-  /* Robinhood: /report مالِ Base/Solana است → کلیکِ تبِ Exit Report فقط نمای اعلان را باز می‌کند (روی Base/Solana پیوندِ واقعی دست‌نخورده می‌ماند) */
-  document.querySelectorAll('#nav a.navLink[href="/report"]').forEach(a=>a.addEventListener("click",e=>{
-    if(activeChain==="robinhood"){e.preventDefault();setView("rhreport");}}));
+    if(mktGet()==="flow")setView("flow");else location.href=pairsHref();};
   /* سوییچِ بالای نمای Flow: اول انتخاب ذخیره می‌شود، بعد Flow درجا (بدونِ بارگذاریِ دوباره) و New pairs با ناوبری. */
   document.querySelectorAll(".mktSwitch a[data-mkt]").forEach(a=>a.addEventListener("click",e=>{
-    if(activeChain==="robinhood"&&a.dataset.mkt==="pairs"){e.preventDefault();return;}
     mktSet(a.dataset.mkt);
     if(a.dataset.mkt==="flow"){e.preventDefault();setView("flow");}}));
   document.addEventListener("mousedown",e=>{

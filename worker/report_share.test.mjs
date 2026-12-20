@@ -46,3 +46,13 @@ test('Sharing adds no embedded artwork or font payload beyond the public report 
   assert.ok(embeddedAssets(empty).length>0,'The existing public shell supplies its assets');
   assert.deepEqual(embeddedAssets(populated),embeddedAssets(empty));
 });
+
+test('Robinhood Chain joins the share data only when it has rows, and a Robinhood-only day still offers sharing',()=>{
+  const rhRows=[{chain:'robinhood',v:'sell',traders:'few',checkedAt:'2026-12-18T12:00:00Z'},{chain:'robinhood',v:null,checkedAt:'2026-12-18T13:00:00Z'}];
+  const page=(rows,rh)=>renderReportPage({date:'2026-12-18',today:'2026-12-18',firstDate:'2026-09-07',rows,history:[],rhRows:rh});
+  const share=dataOf(page([],rhRows)).share;
+  assert.deepEqual(share.robinhood,{total:2,sell:1,few:1,unknown:1});
+  assert.equal(share.latest,'2026-12-18T13:00:00.000Z');
+  assert.match(share.text,/Robinhood Chain — 2 checked: 1 sell route quoted \(1 with few traders in 24h\), 1 unknown\./);
+  for(const rh of [[],null])assert.equal('robinhood' in dataOf(page([{chain:'base',v:'sell'}],rh)).share,false);
+});

@@ -1629,7 +1629,7 @@ export function renderReportPage(opts) {
     dnb(canNext, next, "&#8594;", "Next day") + '</div></div><p class="lede" id="lede">' + esc(lede) + "</p>" + (hasData ? REPORT_SHARE_HTML : "") + "</section>" +
     tiles + chart + table + method + "</main>";
 
-  const data = { date, solana: showSol, robinhood: rhRows.length > 0, rows: rows.concat(rhRows).map(islandRow), days: history.filter((h) => h.date >= firstDate), share: reportShareData(date, st, rows, showSol) };
+  const data = { date, solana: showSol, robinhood: rhRows.length > 0, rows: rows.concat(rhRows).map(islandRow), days: history.filter((h) => h.date >= firstDate), share: reportShareData(date, st, rows, showSol, rhRows.length ? { ...rhSt, rows: rhRows } : null) };
   const island = '<script type="application/json" id="reportData">' + jsonForScript(data) + "</script>\n";
   return pageShell({
     title, description, canonical: REPORT_SITE_ORIGIN + "/report/" + date,

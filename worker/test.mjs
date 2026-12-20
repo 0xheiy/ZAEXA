@@ -21746,11 +21746,42 @@ await runBadgesCases(ok, worker);
     const sec = /<section class="chain" id="rhChain">[\s\S]*?<\/section>/.exec(h)[0];
     ok((sec.match(/<b>(\d+)<\/b>/g) || []).join() === "<b>5</b>,<b>2</b>,<b>3</b>" && !/No sell route/.test(sec) && sec.includes("1 of them had few traders"), T("tiles 5 / 2 / 3, few = 1, no 'No sell route': " + sec));
     ok(h.includes("and 5 new Robinhood Chain tokens were checked.") && h.includes('/report/robinhood/' + D + '.json"') && !/rh:[a-z]/.test(h), T("lede, raw file link, and no raw why code"));
-    ok(!/Robinhood/.test(JSON.stringify(isl.share)) && isl.share.base.total === 1, T("the share card stays Base + Solana"));
+    // ۲۰ دسامبر [حسام]: کارتِ اشتراک و خلاصه هم Robinhood را دارند؛ nosellِ ذخیره‌شده آنجا هم «unknown» است
+    ok(JSON.stringify(isl.share.robinhood) === '{"total":5,"sell":2,"few":1,"unknown":3}' && isl.share.base.total === 1 &&
+      isl.share.text.includes("Robinhood Chain — 5 checked: 2 sell route quoted (1 with few traders in 24h), 3 unknown."), T("the share data and summary carry the Robinhood counts, got " + JSON.stringify(isl.share)));
+    // .txt: همان متنِ Base + بلوکِ Robinhood در انتها
+    const txt = await get("/report/" + D + ".txt", kv);
+    ok(txt.r.status === 200 && txt.h === reportText(JSON.parse(baseDoc(D)), { solana: true }) +
+      "\n5 new Robinhood Chain tokens checked.\n2 had a sell route quoted.\n1 of those had few traders in 24h.\n3 could not be checked. A missing quote is not proof of no exit.\n", T(".txt ends with the Robinhood block, got " + txt.h));
 
     const kvE = kvOf({ ["report:" + D]: baseDoc(D) });
     ({ r, h } = await get("/report/" + D, kvE));
     ok(h.includes("No Robinhood Chain tokens are listed for this day yet.") && island(h).robinhood === false, T("no document -> 'none listed', no chip"));
+    ok(!("robinhood" in island(h).share) && (await get("/report/" + D + ".txt", kvE)).h === reportText(JSON.parse(baseDoc(D)), { solana: true }), T("no document -> share data and .txt unchanged"));
+    const tb = await get("/report/" + D + ".txt", kvOf({ ["report:" + D]: baseDoc(D) }, "report-rh:"));
+    ok(tb.r.status === 200 && tb.h.endsWith("\nRobinhood Chain results could not be loaded right now.\n") && tb.r.headers.get("cache-control") === "no-store", T("unreadable document -> .txt says so and is not cached"));
+
+    /* [pairs rh] /pairs.json?chain=robinhood */
+    {
+      const P = (m) => "[pairs rh] " + m;
+      const TD = "2026-12-20", YD = "2026-12-19";
+      const doc = (d, rows) => JSON.stringify({ date: d, generatedAt: "g", chains: ["robinhood"], checked: rows.length, rows });
+      const kvP = kvOf({
+        ["report-rh:" + TD]: doc(TD, [row(1, { checkedAt: TD + "T08:00:00.000Z" }), row(3, { v: "nosell", checkedAt: TD + "T09:00:00.000Z", reserveUsd: 5e7 })]),
+        ["report-rh:" + YD]: doc(YD, [row(1, { checkedAt: YD + "T08:00:00.000Z", v: null, why: "rh:no-quote" }), row(2, { checkedAt: YD + "T20:00:00.000Z" }), { ...row(9), chain: "base" }]),
+      });
+      const g = await get("/pairs.json?chain=robinhood", kvP), j = JSON.parse(g.h);
+      ok(g.r.status === 200 && j.chain === "robinhood" && j.store === true && j.rows.map((x) => x.address).join() === [A(3), A(1), A(2)].join(), P("today + yesterday, today wins, newest check first, only Robinhood rows, got " + g.h));
+      ok(j.rows[0].v === null && j.rows[0].reserveUsd === null && j.rows[1].v === "sell" && j.rows[1].reserveUsd === 9000, P("never nosell; no claimed reserve beside an unchecked row"));
+      ok(kvP.reads.join() === ["report-rh:" + TD, "report-rh:" + YD].join(), P("exactly two KV reads, got " + kvP.reads));
+      const bad = await get("/pairs.json?chain=robinhood", kvOf({ ["report-rh:" + YD]: doc(YD, [row(2)]) }, "report-rh:" + TD));
+      ok(bad.r.status === 503 && bad.r.headers.get("cache-control") === "no-store", P("an unreadable document is 503, never an empty list"));
+      const none = JSON.parse((await get("/pairs.json?chain=robinhood", kvOf({}))).h);
+      ok(none.store === true && none.rows.length === 0, P("no documents -> an honest empty list"));
+      const noKv = await call("/pairs.json?chain=robinhood", { headers: { "cf-connecting-ip": "198.51.102.9" } }, { ASSETS });
+      ok(noKv.status === 200 && (await noKv.json()).store === false, P("no binding -> store:false"));
+      console.log("[pairs rh] /pairs.json?chain=robinhood: two KV reads, today wins, newest first, sell or null only, no claimed reserve without a quote; unreadable -> 503");
+    }
     for (const bad of [kvOf({ ["report:" + D]: baseDoc(D) }, "report-rh:"), kvOf({ ["report:" + D]: baseDoc(D), ["report-rh:" + D]: "{broken" })]) {
       ({ r, h } = await get("/report/" + D, bad));
       ok(r.status === 200 && h.includes("could not be loaded right now") && !h.includes("listed for this day yet") && r.headers.get("cache-control") === "no-store", T("an unreadable document says so, shows no zero, and is not cached: " + r.headers.get("cache-control")));
@@ -21759,7 +21790,7 @@ await runBadgesCases(ok, worker);
     ({ r, h } = await get("/report/" + early, kvB));
     ok(!/Robinhood Chain/.test(h.slice(h.indexOf("<main"), h.indexOf("</main>"))) && !kvB.reads.some((k) => k.startsWith("report-rh:")), T("the day before the first full day shows and reads nothing"));
   } finally { Date.now = savedNow; }
-  console.log("[report page rh] /report from " + FIRST + ": Robinhood tiles, rows and chip data from one extra KV read; only sell / could-not-be-checked; pool size hidden without a sell; few-traders counts; unreadable != empty and is never cached; earlier days and the share card unchanged");
+  console.log("[report page rh] /report from " + FIRST + ": Robinhood tiles, rows and chip data from one extra KV read; only sell / could-not-be-checked; pool size hidden without a sell; few-traders counts; unreadable != empty and is never cached; share data, summary and .txt carry the same counts; earlier days unchanged");
 }
 
 process.exit(fails === 0 ? 0 : 1);
