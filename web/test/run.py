@@ -11360,6 +11360,7 @@ async def main():
         await check_markets_pages_parity(p, errors)
         await check_markets_no_clip(p, errors)
         await check_review_1221(p, errors)
+        await check_price_moved(p, errors)
         await check_stocks_star(p, errors)
         await check_early_buyers(p, errors)
         await check_flow_large_trades(p, errors)
@@ -24892,6 +24893,58 @@ async def check_review_1221(p, errors):
         finally:
             srv.shutdown()
         assert not errs, "[review 1221] page errors: %s" % errs
+    finally:
+        await b.close()
+
+
+async def check_price_moved(p, errors):
+    """[price moved] ۲۱ دسامبر — کوتِ تازه‌ی لحظه‌ی سواپ بدتر از لغزش: هیچ ارسالی، اعلانِ خوانا، کلیکِ دوم می‌پذیرد؛
+    و کارتِ اشتراکِ Exit توکنِ بی‌قیمت را «unknown» می‌شمارد."""
+    b = await p.chromium.launch()
+    errs = []
+    try:
+        for vw, theme in ((390, "light"), (360, "dark"), (1240, "light")):
+            pg = await b.new_page(viewport={"width": vw, "height": 1000})
+            pg.on("pageerror", lambda e: errs.append("PAGEERROR %s" % e))
+            await pg.add_init_script("try { localStorage.setItem('zaexa.theme.v1', '%s'); } catch (e) {}" % theme)
+            await pg.goto(URL)
+            await pg.wait_for_function("() => typeof E !== 'undefined' && E && typeof DEXES !== 'undefined' && typeof swapPriceWorse === 'function'", timeout=20000)
+            await pg.evaluate(RH_WALLET_JS)
+            await pg.fill("#amtIn", "0.01")
+            await pg.wait_for_function("() => currentPlan && currentPlan.parts && currentPlan.parts.length > 0 && !busy", timeout=20000)
+            r = await pg.evaluate(r"""async () => {
+                const real = E.Contract, realErr = console.error, rq = runQuote; console.error = () => {};
+                const out = {sends: 0};
+                E.Contract = function () { const send = () => { out.sends++; throw new Error("probe: stop before sending"); };
+                    send.staticCall = async () => 1n; send.estimateGas = async () => 21000n; return {executeSwap: send}; };
+                try {
+                    // صفحه ۱۲٪ بیشتر از کوتِ تازه نشان می‌دهد
+                    currentPlan = {...currentPlan, totalOut: currentPlan.totalOut * 100n / 88n};
+                    await doSwap();
+                    out.first = out.sends; out.text = document.getElementById('notices').innerText.replace(/\s+/g, ' ');
+                    out.btn = document.getElementById('actBtn').textContent.trim(); out.dis = document.getElementById('actBtn').disabled; out.busy = busy;
+                    out.over = document.documentElement.scrollWidth - innerWidth;
+                } finally { E.Contract = real; console.error = realErr; }
+                return out; }""")
+            assert r["first"] == 0 and "moved against you by 12%" in r["text"] and "Nothing was sent" in r["text"], "[price moved] %d: %s" % (vw, r)
+            assert not r["busy"] and not r["dis"] and r["btn"].startswith("Swap") and r["over"] <= 0, "[price moved] %d: the button must stay usable and nothing may overflow: %s" % (vw, r)
+            await pg.evaluate("() => document.getElementById('notices').scrollIntoView({block: 'center'})")
+            await pg.screenshot(path="/tmp/shots/price-moved-%d.png" % vw)
+            again = await pg.evaluate(r"""async () => {
+                const real = E.Contract, realErr = console.error; console.error = () => {}; let sends = 0;
+                E.Contract = function () { const send = () => { sends++; throw new Error("probe: stop before sending"); };
+                    send.staticCall = async () => 1n; send.estimateGas = async () => 21000n; return {executeSwap: send}; };
+                try { await doSwap(); } finally { E.Contract = real; console.error = realErr; }
+                return sends; }""")
+            assert again == 1, "[price moved] %d: the second click accepts the new price and sends once, got %s" % (vw, again)
+            if vw == 1240:
+                u = await pg.evaluate("""() => { const c = (o) => Object.assign({state: 'counted', quote: 'done', why: '', paper: 10, exit: 9, bal: 1n, dec: 18}, o);
+                    const keep = exitState; exitState = {addr: '0x' + '1'.repeat(40), rows: [c({native: true}), c({}), c({exit: null}), c({state: 'small', why: 'unread', paper: null, exit: null}), c({state: 'small', why: 'noprice', paper: null, exit: null})]};
+                    const d = exitCardData(); exitState = keep; return d.unknown; }""")
+                assert u == 2, "[price moved] the exit share card counts an unread price as unknown (and not a token GT has no price for), got %s" % u
+            await pg.close()
+        assert not errs, "[price moved] page errors: %s" % errs
+        print("[price moved] a fresh quote 12% under the shown one stops before the wallet with a plain notice (360 dark, 390, 1240); the button stays usable and the second click sends once; the exit share card counts unread prices as unknown")
     finally:
         await b.close()
 

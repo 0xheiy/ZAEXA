@@ -396,6 +396,33 @@ function rateOk(request, bucket, limit, windowMs, now = Date.now()) {
   return e.n <= limit;
 }
 
+/* ۲۱ دسامبر (خواستِ حسام) — صفحه‌ی یک سایتِ دیگر نباید سهمیه‌ی کلیدهای ما را خرج کند. مرورگر روی POST و درخواستِ
+   میان‌سایتی خودش Origin می‌گذارد و روی GETِ no-cors دست‌کم Sec-Fetch-Site: cross-site؛ صفحه نمی‌تواند هیچ‌کدام را جعل کند.
+   درخواستِ بی‌هدر (curl، ربات، مرورگرِ قدیمیِ هم‌دامنه) رد نمی‌شود — آن را rateOk و سقفِ ساعتیِ پایین نگه می‌دارند. */
+const SITE_ORIGIN = "https://zaexa.com";
+function foreignSite(request) {
+  const o = request.headers.get("origin");
+  if (o) {
+    if (o === SITE_ORIGIN) return false;
+    try { return o !== new URL(request.url).origin; } catch (e) { return true; }
+  }
+  return request.headers.get("sec-fetch-site") === "cross-site";
+}
+
+/* سقفِ ساعتیِ مشترکِ همه‌ی IPها، برای کارهایی که یک سهمیه‌ی روزانه/ماهانه را خرج می‌کنند. مثلِ rateOk درون‌ایزوله است و
+   بایندینگ نمی‌خواهد؛ پرشدنش هرگز «نه» نمی‌سازد — فقط آن کارِ اختیاری در این ساعت انجام نمی‌شود. */
+const HOUR_MS = 3600000;
+const V4_ONDEMAND_PER_HOUR = 30;   // ایندکسِ v4 به درخواستِ بازدیدکننده (هر کدام تا یک نوشتنِ KV از ۱۰۰۰ِ روز)
+const CG_KEYED_PER_HOUR = 30;      // تماسِ کلیددارِ /cg/mcap (سهمیه: ۱۰هزار در ماه)؛ بیشتر از آن بی‌کلید می‌رود
+const hourSpend = new Map();
+function hourBudgetOk(name, limit, now = Date.now()) {
+  let e = hourSpend.get(name);
+  if (!e || now >= e.reset) { e = { n: 0, reset: now + HOUR_MS }; hourSpend.set(name, e); }
+  if (e.n >= limit) return false;
+  e.n++;
+  return true;
+}
+
 /* هر سه مسیر (ev، gt، og — این آخری پایین‌تر برای /t/<آدرس>) روی همین دو
    عدد. ⚠️ تنگ‌ترش نکن: بسیاری از کاربرانِ این سایت از پشتِ VPN می‌آیند و
    چند کاربرِ واقعی می‌توانند یک IP خروجیِ مشترک داشته باشند؛ ۱۲۰ در دقیقه
@@ -1466,7 +1493,7 @@ export async function v4PoolsEmpty(addr, env, deadlineAt) {
    GET /vd/v4/<address> صدا زده می‌شود — یک‌جا نوشته شده تا این دو مسیر
    هرگز از هم جدا نیفتند، دقیقاً همان استدلالِ همیشگیِ این فایل
    (cachedVerdict بالاتر برای verdict همین کار را می‌کند). */
-async function runV4Index(addr, env, diag) {
+async function runV4Index(addr, env, diag, opts) {
   /* diag، وقتی شیء باشد، دو آرایه‌ی مشاهده‌گر می‌گیرد: rpc (به‌ازای هر تلاشِ
      اندپوینت) و windows (به‌ازای هر تکه‌ی بلاک). فقط GET /vd/v4/…?debug=1
      آن را می‌دهد؛ مسیرِ عادی هیچ‌کدام را نمی‌سازد. */
@@ -1492,7 +1519,9 @@ async function runV4Index(addr, env, diag) {
       tokenAddr: addr, pools, rpcCall, ethCall: rpcCall, now: Date.now, collect: winLog, counters: V4_ALL_COUNTERS,
     });
   }
-  const stored = await storeV4Result(addr, env, result);
+  // keepMiss:false (فقط /v4/keys): «این توکن v4 ندارد» نوشتنِ KV نمی‌ارزد — هر آدرسِ دلخواهی یک نوشتن می‌سوزاند
+  const skipStore = !!opts && opts.keepMiss === false && result.reason !== "ok";
+  const stored = skipStore ? false : await storeV4Result(addr, env, result);
   const out = {
     reason: result.reason, keys: Array.isArray(result.keys) ? result.keys : [], stored,
     complete: result.complete === true,
@@ -1689,7 +1718,8 @@ async function ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx, metaWhy, m
       if (env && env.ZX_KV) {
         const entry = await readV4Entry(addr, env);
         v4Keys = entry.keys;
-        if ((!entry.found || entry.legacy) && ctx && typeof ctx.waitUntil === "function") {
+        if ((!entry.found || entry.legacy) && ctx && typeof ctx.waitUntil === "function" &&
+            hourBudgetOk("v4idx", V4_ONDEMAND_PER_HOUR)) {
           ctx.waitUntil(runV4Index(addr, env));
         }
       }
@@ -1900,13 +1930,14 @@ export function jupKeyFor(env) {
    /sol/quote ، /sol/swap ، /sol/rpc — سوآپِ زنده‌ی سولانا
    =====================================================================
    سه مسیرِ تازه، هر سه پشتِ همان الگوی /gt: نرخ‌محدود با سطلِ خودشان،
-   cache-control: no-store، CORSِ باز، واژگانِ خطا بسته (هرگز متنِ بالادست).
+   cache-control: no-store، CORS فقط برای zaexa.com (foreignSite → ۴۰۳)، واژگانِ خطا بسته (هرگز متنِ بالادست).
    کلیدها (JUP_KEY از jupKeyFor، SOL_RPC از solRpcsFor) فقط در هدر/به‌عنوانِ
    اندپوینتِ داخلی به‌کار می‌روند و هرگز در بدنه‌ی پاسخ منعکس نمی‌شوند —
    دقیقاً همان قاعده‌ای که diagVerdictRpc برای GET /vd/rpc رعایت می‌کند. */
 
 const SOL_CORS = {
-  "access-control-allow-origin": "*",
+  "access-control-allow-origin": SITE_ORIGIN,   // ۲۱ دسامبر: قبلاً * بود — هر سایتی با سهمیه‌ی کلیدهای ما سواپ می‌ساخت
+  "vary": "Origin",
   "access-control-allow-methods": "GET,POST,OPTIONS",
   "access-control-max-age": "86400",
 };
@@ -2050,6 +2081,7 @@ async function solQuoteCacheGet(inM, outM, amount) {
 async function solQuoteRoute(request, url, env, ctx) {
   if (!rateOk(request, "solq", RL_LIMIT, RL_WINDOW_MS))
     return solDone(429, { error: "too many requests" }, { "retry-after": "60" });
+  if (foreignSite(request)) return solDone(403, { error: "origin-not-allowed" });
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: SOL_CORS });
   if (request.method !== "GET") return solDone(405, { error: "only GET" });
 
@@ -2111,6 +2143,7 @@ export function solQuoteFailReason(status, json) {
 async function solSwapRoute(request, url, env) {
   if (!rateOk(request, "sols", RL_LIMIT, RL_WINDOW_MS))
     return solDone(429, { error: "too many requests" }, { "retry-after": "60" });
+  if (foreignSite(request)) return solDone(403, { error: "origin-not-allowed" });
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: SOL_CORS });
   if (request.method !== "POST") return solDone(405, { error: "only POST" });
 
@@ -2343,6 +2376,7 @@ function solRpcParamsOk(method, params) {
 async function solRpcRoute(request, url, env) {
   if (!rateOk(request, "solr", RL_LIMIT, RL_WINDOW_MS))
     return solDone(429, { error: "too many requests" }, { "retry-after": "60" });
+  if (foreignSite(request)) return solDone(403, { error: "origin-not-allowed" });
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: SOL_CORS });
   if (request.method !== "POST") return solDone(405, { error: "only POST" });
 
@@ -4659,10 +4693,12 @@ async function cgMcapRoute(request, url, ctx, env) {
     } catch (e) { /* کش خراب = بی‌کش */ }
   }
 
+  // ۲۱ دسامبر: سایتِ دیگر فقط جوابِ کش‌شده را می‌گیرد؛ تماسِ تازه سهمیه‌ی ماست
+  if (foreignSite(request)) return fail(403, "origin not allowed");
   const q = "?vs_currency=usd&ids=" + id;
   const key = (env && typeof env.CG_KEY === "string" && env.CG_KEY) || "";
   let r = null;
-  if (key && cgKeyDownUntil <= Date.now()) {
+  if (key && cgKeyDownUntil <= Date.now() && hourBudgetOk("cgkey", CG_KEYED_PER_HOUR)) {
     r = await cgMcapCall(CG_MARKETS_URL + q, { accept: "application/json", "x-cg-demo-api-key": key });
     cgUsage(env, "cg-mcap", r.status, request.cf?.asn);
     if (r.status === 429 || r.status === 401 || r.status === 403) { cgKeyDownUntil = Date.now() + CG_KEY_DOWN_MS; r = null; }
@@ -5925,8 +5961,24 @@ async function v4KeysRoute(request, url, env) {
   const addr = url.pathname.slice("/v4/keys/".length);
   if (!EVM_ADDR.test(addr)) return fail(400, "bad address");
   let entry = await readV4Entry(addr, env);
-  if (!entry.found && env && env.ZX_KV) {
-    try { await runV4Index(addr, env); entry = await readV4Entry(addr, env); } catch (e) { /* ادامه با خالی */ }
+  /* ۲۱ دسامبر — ایندکسِ درخواستی فقط برای بازدیدکننده‌ی خودمان، با سقفِ ساعتی. میسِ صادقانه به‌جای KV در Cache API
+     می‌نشیند (همان ۶ ساعت)، پس آدرس‌های دلخواه سهمیه‌ی ۱۰۰۰ نوشتنِ روز را که گزارش هم از آن می‌خورد نمی‌سوزانند. */
+  if (!entry.found && env && env.ZX_KV && !foreignSite(request)) {
+    const store = cacheStore();
+    const missKey = new Request("https://v4-miss.zaexa.internal/" + addr.toLowerCase(), { method: "GET" });
+    let miss = false;
+    try { miss = !!(store && await store.match(missKey)); } catch (e) { /* کش خراب = بی‌کش */ }
+    if (miss) entry = { ...entry, found: true };
+    else if (hourBudgetOk("v4idx", V4_ONDEMAND_PER_HOUR)) {
+      try {
+        const res = await runV4Index(addr, env, undefined, { keepMiss: false });
+        if (res.reason === "ok") entry = { found: true, keys: res.keys, complete: res.complete };
+        else if (v4StoreTtl(res.reason) !== null) {
+          entry = { ...entry, found: true };
+          if (store) await store.put(missKey, new Response("1", { headers: { "cache-control": "public, max-age=" + V4_MISS_TTL_S } }));
+        }
+      } catch (e) { /* ادامه با خالی */ }
+    }
   }
   const keys = v4KeysShape(entry.keys);
   return new Response(JSON.stringify({ keys, indexed: entry.found === true }), {
@@ -6149,6 +6201,7 @@ export default {
 // برای تست‌ها — در زمان اجرا روی Worker استفاده نمی‌شود.
 export { injectOg, pageChainOf, PATH_OK, QUERY_OK, ttlFor, EV_OK, EV_DETAIL_OK, EV_SURFACE_OK, EV_MAX_BODY, pairsRowsFor };
 export { rateOk, rlHits, RL_LIMIT, RL_WINDOW_MS };
+export { foreignSite, hourBudgetOk, hourSpend, V4_ONDEMAND_PER_HOUR, CG_KEYED_PER_HOUR };
 export { OG_NETWORK, OG_TIMEOUT_MS, ogFetchMeta, ogFetchVerdict, ogFetchMetaMany };
 export { baseVenueCovered, baseVenueCoveredDetail, ogFetchVerdictDetail };
 export { solNosellVeto };

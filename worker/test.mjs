@@ -4707,6 +4707,58 @@ const REPORT_LOCS_EXPECTED = expectedReportLocs();
      "[v4 keys] unindexed token with a failing index must be keys:[] indexed:false no-store, got " + JSON.stringify(bu));
   let last; for (let i = 0; i < 130; i++) last = await call("/v4/keys/" + T, { method: "GET" }, e);
   ok(last.status === 429, "[v4 keys] must be rate limited by rateOk, got " + last.status);
+  // ---- ۲۱ دسامبر: [own quota] سایتِ دیگر سهمیه‌ی ما را خرج نمی‌کند ----
+  {
+    const X = await import("./index.js");
+    let ipQ = 0;
+    const H = (h) => Object.assign({ "cf-connecting-ip": "198.18.7." + (++ipQ) }, h || {});
+    const EVIL = { origin: "https://evil.example" }, OURS = { origin: "https://zaexa.com" }, NOCORS = { "sec-fetch-site": "cross-site" };
+    const savedF = globalThis.fetch, savedC = globalThis.caches;
+    const shelf = new Map(); let ups = [];
+    globalThis.caches = { default: { match: async (r) => { const v = shelf.get(r.url); return v ? v.clone() : undefined; }, put: async (r, v) => { shelf.set(r.url, v); } } };
+    globalThis.fetch = async (u) => { ups.push(String(u)); return new Response(JSON.stringify(String(u).includes("coingecko.com") ? [{ id: "aa", market_cap: 5, fully_diluted_valuation: 6 }] : { data: [] }), { status: 200, headers: { "content-type": "application/json" } }); };
+    X.hourSpend.clear();
+    try {
+      const SOLQ = "/sol/quote?inputMint=So11111111111111111111111111111111111111112&outputMint=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v&amount=1000";
+      const gb = JSON.stringify({ method: "getBalance", params: ["So11111111111111111111111111111111111111112"] });
+      for (const bad of [EVIL, NOCORS, { origin: "null" }]) {
+        ups = [];
+        const a = await call(SOLQ, { headers: H(bad) }, { ASSETS });
+        const b2 = await call("/sol/rpc", { method: "POST", headers: H(bad), body: gb }, { ASSETS });
+        const c = await call("/sol/swap", { method: "POST", headers: H(bad), body: "{}" }, { ASSETS });
+        const d = await call("/cg/mcap/aa", { headers: H(bad) }, { ASSETS, CG_KEY: "K" });
+        ok([a, b2, c, d].every((x) => x.status === 403) && ups.length === 0, "[own quota] another site gets 403 and causes no upstream call, got " + [a, b2, c, d].map((x) => x.status) + " ups=" + ups.length);
+        ok(a.headers.get("access-control-allow-origin") === "https://zaexa.com", "[own quota] CORS names only zaexa.com");
+        const v = await call("/v4/keys/0x3333333333333333333333333333333333333333", { headers: H(bad) }, e);
+        ok(v.status === 200 && (await v.json()).indexed === false && ups.length === 0, "[own quota] /v4/keys from another site never starts an index");
+      }
+      for (const good of [OURS, { "sec-fetch-site": "same-origin" }, {}]) {
+        const a = await call(SOLQ, { headers: H(good) }, { ASSETS });
+        ok(a.status !== 403, "[own quota] our own page (and a header-less client) still gets through, got " + a.status);
+      }
+      // میس: یک ایندکس، بی‌نوشتنِ KV، بارِ دوم از کش
+      const MISS = "0x4444444444444444444444444444444444444444", before = store.size;
+      ups = [];
+      const m1 = await (await call("/v4/keys/" + MISS, { headers: H(OURS) }, e)).json(), n1 = ups.length;
+      const m2 = await (await call("/v4/keys/" + MISS, { headers: H(OURS) }, e)).json();
+      ok(n1 > 0 && m1.indexed === true && m1.keys.length === 0 && m2.indexed === true && ups.length === n1 && store.size === before,
+         "[own quota] an honest v4 miss is cached outside KV and not re-indexed, got " + JSON.stringify([n1, ups.length, m1, m2, store.size - before]));
+      // سقفِ ساعتی
+      ups = [];
+      for (let i = 0; i < 40; i++) await call("/v4/keys/0x" + (0x5000 + i).toString(16).padStart(40, "0"), { headers: H() }, e);
+      const runs = new Set(ups.filter((u) => u.includes("/tokens/")).map((u) => u.toLowerCase().match(/0x[0-9a-f]{40}/)[0])).size;
+      ok(runs === X.V4_ONDEMAND_PER_HOUR - 1, "[own quota] on-demand v4 indexing stops at the hourly cap, got " + runs);
+      ups = []; let keyed = 0;
+      globalThis.fetch = async (u, i) => { ups.push(String(u)); if (i && i.headers && i.headers["x-cg-demo-api-key"]) keyed++; return new Response("[]", { status: 200 }); };
+      for (let i = 0; i < 40; i++) await call("/cg/mcap/rnd-" + i, { headers: H() }, { ASSETS, CG_KEY: "K" });
+      ok(keyed === X.CG_KEYED_PER_HOUR && ups.length === 40, "[own quota] keyed CoinGecko calls stop at the hourly cap, the rest go keyless, got " + keyed + "/" + ups.length);
+      ok(X.hourBudgetOk("t", 1, 0) && !X.hourBudgetOk("t", 1, 1) && X.hourBudgetOk("t", 1, 3600000), "[own quota] the hourly budget refills after an hour");
+    } finally {
+      globalThis.fetch = savedF; X.hourSpend.clear();
+      if (savedC === undefined) delete globalThis.caches; else globalThis.caches = savedC;
+    }
+    console.log("[own quota] /sol/quote, /sol/swap, /sol/rpc and uncached /cg/mcap refuse other sites (403, no upstream); /v4/keys never indexes for them; misses stay out of KV; hourly caps: v4 " + X.V4_ONDEMAND_PER_HOUR + ", keyed CoinGecko " + X.CG_KEYED_PER_HOUR);
+  }
   console.log("[v4 keys] GET /v4/keys/<token> returns at most 8 PoolKeys (currency0/1, fee, tickSpacing, hooks) from the v4 index, indexes once when absent, 400 bad address, GET only, rate limited, public max-age=300 on success, no URL or key in the body");
 }
 
@@ -15274,7 +15326,7 @@ function stripAllowedWording(t) {
     }
     const limited = await call("/sol/quote?inputMint=" + MINT_A + "&outputMint=" + MINT_B + "&amount=1000",
       { headers: { "cf-connecting-ip": RL_IP_SOL } });
-    ok(limited.status === 429 && limited.headers.get("access-control-allow-origin") === "*",
+    ok(limited.status === 429 && limited.headers.get("access-control-allow-origin") === "https://zaexa.com",
       "[sol swap routes] /sol/quote must rate-limit its own bucket and still answer with CORS, got " + limited.status);
     globalThis.fetch = savedFetch;
   }
@@ -19092,7 +19144,7 @@ console.log(fails === 0
       const wm = mkWorld({ tokens: list });
       const rm = await COMPUTE(wm, { budget: 3 });                 // هلدینگ + دو دسته‌ی قیمت؛ دسته‌ی سوم و کوت جا ندارند
       ok(wm.calls.length === 3 && wm.kinds.join() === "holdings,gt,gt", "[exit og] 60 tokens need 3 price batches (25 each); budget 3 stops after the second batch, got " + wm.kinds.join());
-      ok(rm.s && near(rm.s.exit, ETHP) && rm.s.unknownCount === 49 && near(rm.s.quotedPaper, ETHP), "[exit og] WETH is priced in the first batch; 49 priced-but-unquoted tokens are Unknown and the 11 never priced are not counted; nothing becomes $0, got " + JSON.stringify(rm.s));
+      ok(rm.s && near(rm.s.exit, ETHP) && rm.s.unknownCount === 60 && near(rm.s.quotedPaper, ETHP), "[exit og] WETH is priced in the first batch; 49 priced-but-unquoted tokens and the 11 whose price batch never came back are all Unknown (60); nothing becomes $0, got " + JSON.stringify(rm.s));
       const wm2 = mkWorld({ tokens: list });
       const rm2 = await COMPUTE(wm2);
       ok(wm2.kinds.join() === "holdings,gt,gt,gt,quote" && rm2.fetches === 5, "[exit og] 60 tokens with a full budget: holdings + 3 price batches + 1 quote = 5, got " + wm2.kinds.join());
@@ -21518,7 +21570,20 @@ await runBadgesCases(ok, worker);
     const kv = mkKv();
     await rr.runRhReportPass(deps(kv, [{ ok: true, rows: [pool({ token: A(0x5001), n: 1 }), pool({ token: A(0x5002), n: 2 })] }]).d);
     ok(kv.puts.length === 2 && kv.puts.join() === "report-rh:" + DATE + ",report:passlog:rh", T("writes: doc + log only: " + kv.puts));
-    ok(kv.gets.length === 2 && kv.gets.join() === "report-rh:" + DATE + ",report:passlog:rh", T("reads: doc + log only: " + kv.gets));
+    const YDAY = utcDateOf(NOW - 86400000);
+    ok(kv.gets.join() === "report-rh:" + DATE + ",report-rh:" + YDAY + ",report:passlog:rh", T("reads: today's doc, yesterday's doc, log only: " + kv.gets));
+    // ۲۱ دسامبر — توکنِ سندِ دیروز دوباره «تازه» نمی‌شود؛ سندِ خرابِ دیروز گذر را نمی‌شکند
+    {
+      const OLD = A(0x5101), NEW = A(0x5102), pg = [{ ok: true, rows: [pool({ token: OLD, n: 1 }), pool({ token: NEW, n: 2 })] }];
+      const ky = mkKv({ ["report-rh:" + YDAY]: JSON.stringify({ date: YDAY, chains: ["robinhood"], checked: 1, rows: [{ address: OLD, v: "sell" }] }) });
+      const ey = deps(ky, pg);
+      await rr.runRhReportPass(ey.d);
+      ok(ey.calls.verdict.map((c) => c[0]).join() === NEW, T("yesterday's token is not re-checked after UTC midnight: " + JSON.stringify(ey.calls.verdict)));
+      ok(docOf(ky).rows.map((r) => r.address).join() === NEW && JSON.parse(ky.m.get("report-rh:" + YDAY)).rows.length === 1, T("only the new token is in today's doc; yesterday's doc untouched"));
+      const eb = deps(mkKv({ ["report-rh:" + YDAY]: "{broken" }), pg);
+      await rr.runRhReportPass(eb.d);
+      ok(eb.calls.verdict.length === 2, T("an unreadable yesterday doc drops nothing"));
+    }
     const kv2 = mkKv();
     await rr.runRhReportPass(deps(kv2, [{ ok: true, rows: [] }]).d);
     ok(kv2.puts.join() === "report:passlog:rh", T("nothing checked -> only the log is written: " + kv2.puts));

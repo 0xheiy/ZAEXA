@@ -162,12 +162,15 @@ export function exitSummaryFrom(rows, h, at) {
   const T = exitTotals(rows);
   if (!T.known || !(T.exit >= 0.01)) return null;
   const unread = h && Number.isInteger(h.unread) && h.unread > 0 ? h.unread : 0;
+  /* ۲۱ دسامبر (تصمیمِ حسام): توکنی که دسته‌ی قیمتش شکست خورد (why:"unread") ارزشش نامعلوم است، نه «کوچک» — پس کارت و
+     تلگرام باید «at least» بگویند. «noprice» (GT جواب داد و قیمتی ندارد) همچنان شمرده نمی‌شود. */
+  const priceUnread = rows.filter((r) => r && !r.native && r.why === "unread").length;
   return {
     paper: T.paper,
     exit: T.exit,
     lostPct: T.lost == null ? null : Math.max(0, T.lost),
     quotedPaper: T.paperBoth,
-    unknownCount: T.unknown + unread,
+    unknownCount: T.unknown + unread + priceUnread,
     counted: T.counted,
     at,
     partial: !!(h && h.more === true),

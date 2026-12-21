@@ -237,7 +237,10 @@ export async function runRhReportPass({ kv, fetchPoolsPage, metaOf, verdictOf, n
     const startMs = now();
     const dateStr = utcDateOf(startMs);
     const prevDoc = await kvGetJson(kv, rhReportKey(dateStr));
-    const seenToday = (prevDoc && Array.isArray(prevDoc.rows) ? prevDoc.rows : [])
+    /* ۲۱ دسامبر (تصمیمِ حسام): سندِ دیروز هم دیده می‌شود، وگرنه توکنی که ۲۳:۳۷ چک شد در اولین گذرِ بعد از نیمه‌شبِ UTC
+       دوباره «تازه» می‌آمد و جای یک توکنِ واقعاً تازه را می‌گرفت. سندِ ناخوانای دیروز = فقط مثلِ قبل (بی‌حذف). */
+    const ydayDoc = await kvGetJson(kv, rhReportKey(utcDateOf(startMs - 86400000)));
+    const seenRecent = [prevDoc, ydayDoc].flatMap((d) => (d && Array.isArray(d.rows) ? d.rows : []))
       .filter((r) => r && typeof r.address === "string").map((r) => r.address);
 
     // صفحه‌ها: روی اولین ناموفق می‌ایستد؛ هر صفحه بودجه‌ی COST_RH_POOLS می‌خواهد
@@ -255,7 +258,7 @@ export async function runRhReportPass({ kv, fetchPoolsPage, metaOf, verdictOf, n
       for (const r of page.rows) rawRows.push(r);
     }
 
-    const tokens = stoppedAt === null ? selectRhCandidates(rawRows, seenToday).slice(0, REPORT_RH_MAX_TOKENS) : [];
+    const tokens = stoppedAt === null ? selectRhCandidates(rawRows, seenRecent).slice(0, REPORT_RH_MAX_TOKENS) : [];
 
     const builtRows = [];
     let checked = 0;

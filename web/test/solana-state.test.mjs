@@ -117,6 +117,29 @@ test('changing amount during transaction build prevents wallet handoff', async (
   await assert.rejects(pending, /changed/i);
 });
 
+// ۲۱ دسامبر — کوتِ کهنه (>۲۰ث) نو می‌شود؛ بدتر از لغزش = توقف پیش از ساختِ تراکنش، کلیکِ بعدی همان را می‌پذیرد
+for (const [name, seen, now, stops] of [
+  ['worse output', { swapMode: 'ExactIn', inAmount: '100', outAmount: '1000' }, { swapMode: 'ExactIn', inAmount: '100', outAmount: '900' }, true],
+  ['output inside the slippage', { swapMode: 'ExactIn', inAmount: '100', outAmount: '1000' }, { swapMode: 'ExactIn', inAmount: '100', outAmount: '996' }, false],
+  ['exact-output pays more', { swapMode: 'ExactOut', inAmount: '1000', outAmount: '5' }, { swapMode: 'ExactOut', inAmount: '1100', outAmount: '5' }, true],
+]) test('a refreshed Solana quote: ' + name, async () => {
+  let builds = 0;
+  const c = context(['solBuildFreshTx', 'solSwapContext', 'solAssertSwapContext', 'swapPriceWorse'], {
+    location: { origin: 'https://example.test' }, withTimeout: p => p,
+    fetch: async () => { builds++; throw new Error('reached the build'); },
+    solQuote: seen, solQuoteAt: Date.now() - 30000,
+    solFetchQuote: async () => { c.solQuote = now; c.solQuoteAt = Date.now(); },
+  });
+  c.solNeedsImpactArm = () => false;
+  c.$('solAmt').value = '1';
+  if (stops) {
+    await assert.rejects(c.solBuildFreshTx(null), e => e.priceMoved === true && e.uiHandled && /against you by 10%.*Nothing was sent/.test(e.message));
+    assert.equal(builds, 0);
+  }
+  await assert.rejects(c.solBuildFreshTx(null), /reached the build/);
+  assert.equal(builds, 1);
+});
+
 test('an old quote arriving within the debounce window stays discarded', async () => {
   const quote = deferred();
   const c = context(['solFetchQuote', 'solScheduleQuote', 'solInvalidateQuote'], {

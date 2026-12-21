@@ -11,14 +11,15 @@ function load(names,values){
   }
   return context;
 }
-for(const changed of [false,true])test(changed?'Base amount change during simulation cannot reach wallet submission':'unchanged Base swap reaches wallet submission',async()=>{
+for(const changed of [false,true,'worse','slightly'])test(changed==='worse'?'a fresh Base quote worse than the slippage stops before the wallet, and the next click accepts it':
+  changed==='slightly'?'a fresh Base quote inside the slippage goes straight to the wallet':changed?'Base amount change during simulation cannot reach wallet submission':'unchanged Base swap reaches wallet submission',async()=>{
   let release,started;const gate=new Promise(r=>{release=r;}),began=new Promise(r=>{started=r;});
   const elements=new Map(),el=id=>{if(!elements.has(id))elements.set(id,{value:id==='amtIn'?'100':'',textContent:'',style:{}});return elements.get(id);};
   const plan={totalIn:100n,totalOut:1000n,parts:[{route:{hops:[{venue:{dex:{}},tokenIn:{symbol:'IN'},tokenOut:{symbol:'OUT'}}]},amountIn:100n}]};
   let sends=0,error;
   const executeSwap=async()=>{sends++;return {hash:'test',wait:async()=>({status:0})};};
   executeSwap.staticCall=async()=>{started();await gate;return 1000n;};executeSwap.estimateGas=async()=>100000n;
-  const c=load(['baseSwapContext','baseAssertSwapContext','doSwap'],{
+  const c=load(['baseSwapContext','baseAssertSwapContext','netOfFee','swapPriceWorse','swapPriceWorseHtml','doSwap'],{
     currentPlan:plan,quoteSeq:0,busy:false,mode:'exactIn',activeChain:'base',slippageBps:50,deadlineMin:3,
     tokenIn:{address:'input',symbol:'IN',decimals:0},tokenOut:{address:'output',symbol:'OUT',decimals:0},
     account:'wallet',signer:{},walletEip1193:{},CHAIN:{executor:'executor',explorer:'https://invalid.test'},ABI:{executor:[]},E:{Contract:function(){return {executeSwap};}},
@@ -28,8 +29,25 @@ for(const changed of [false,true])test(changed?'Base amount change during simula
     balances:{},balKey:t=>t.address,fmt:String,esc:String,note:(_kind,h)=>h,setNotice(){},sendOrLoseTrack:async p=>p,
     withTimeout:async p=>p,shortAddr:String,isUserRejection:()=>false,showError:(_title,e)=>{error=e;},refreshButton(){},
   });
+  // ۲۱ دسامبر — کوتِ تازه‌ی لحظه‌ی کلیک از عددِ روی صفحه بدتر است (لغزش ۰٫۵٪: مرز ۹۹۵)
+  if(typeof changed==='string'){
+    const notices=[],events=[];c.setNotice=h=>notices.push(h);c.ev=n=>events.push(n);release();
+    c.runQuote=async()=>{c.currentPlan={...plan,totalOut:changed==='worse'?900n:996n};};
+    await c.doSwap();
+    if(changed==='slightly'){assert.equal(sends,1);assert.ok(!notices.some(n=>/moved against/.test(n)));return;}
+    assert.equal(sends,0);assert.ok(events.includes('swap:blocked'));
+    assert.match(notices.at(-1),/moved against you by 10%\. Nothing was sent/);assert.match(notices.at(-1),/900 OUT<\/b> instead of <b>1000 OUT/);
+    await c.doSwap();assert.equal(sends,1);return;
+  }
   const pending=c.doSwap();await began;if(changed){el('amtIn').value='1';c.currentPlan=null;c.quoteSeq++;}
   release();await pending;assert.equal(sends,changed?0:1);if(changed)assert.match(error.message,/changed/i);else assert.equal(error,undefined);
+});
+test('swapPriceWorse: boundary, better price, exact-output mode, zero seen',()=>{
+  const c=load(['swapPriceWorse'],{}),w=(...a)=>c.swapPriceWorse(...a);
+  assert.equal(w(1000n,995n,1n,1n,false,50),null);assert.equal(w(1000n,994n,1n,1n,false,50).pct,0.6);
+  assert.equal(w(1000n,2000n,1n,1n,false,50),null);assert.equal(w(0n,1n,1n,1n,false,50),null);
+  assert.equal(w(5n,1n,1000n,1005n,true,50),null);
+  const p=w(5n,5n,1000n,1100n,true,50);assert.equal(p.pay,true);assert.equal(p.pct,10);assert.equal(p.now,1100n);
 });
 test('changed output, threshold, route or impact invalidates risk acknowledgement',()=>{
   const q={inputMint:'a',outputMint:'b',inAmount:'100',outAmount:'1000',otherAmountThreshold:'990',swapMode:'ExactIn',priceImpactPct:'0.15',routePlan:[{venue:'a'}]};

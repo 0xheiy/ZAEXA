@@ -11008,7 +11008,8 @@ function exitCardData(){
   const st=exitState;if(!st)return null;
   const T=exitTotals(st.rows);
   if(T.pending>0||!T.known)return null;
-  return {addr:st.addr,paper:T.paperBoth,exit:T.exit,lost:T.lost,unknown:T.unknown};
+  // ۲۱ دسامبر: توکنی که قیمتش خوانده نشد هم بیرون از عدد است — هم‌شمارشِ exitSummaryFrom در ورکر
+  return {addr:st.addr,paper:T.paperBoth,exit:T.exit,lost:T.lost,unknown:T.unknown+st.rows.filter(r=>!r.native&&r.why==="unread").length};
 }
 function exitDrawCard(cv,d){
   const W=1200,H=630,c=cv.getContext("2d");
@@ -13320,8 +13321,29 @@ function baseAssertSwapContext(context,expectedSigner,expectedWallet){
   if(context!==baseSwapContext()||signer!==expectedSigner||walletEip1193!==expectedWallet)
     throw new Error("The swap details or wallet changed. Review the new quote and try again. Nothing was sent.");
 }
+/* ۲۱ دسامبر (تصمیمِ حسام) — سواپ لحظه‌ی کلیک کوتِ تازه می‌گیرد و کفِ لغزش از همان ساخته می‌شود؛ پس لغزش فقط از حرکتِ
+   *بعد از* کوتِ تازه محافظت می‌کرد، نه از فاصله‌ی عددی که کاربر دید تا کلیک. مرزِ هشدار همان لغزشِ خودِ اوست: خروجیِ تازه
+   زیرِ «Min received»ِ روی صفحه، یا در حالتِ «دریافتِ دقیق» پرداختِ تازه بالای همان درصد. چیزی فرستاده نمی‌شود؛ عددِ تازه
+   روی صفحه است و کلیکِ بعدی با همان مقایسه می‌شود — یعنی خودِ کلیکِ دوم تأیید است و قفلی نمی‌ماند.
+   خروجی: null یا {seen,now,pct,pay}. ورودی‌ها BigInt. */
+function swapPriceWorse(seenOut,nowOut,seenIn,nowIn,byOutput,bps){
+  const pct=(a,b)=>Number((a-b)*10000n/(a>0n?a:1n))/100;
+  if(byOutput){
+    if(!(seenIn>0n)||nowIn*10000n<=seenIn*BigInt(10000+bps))return null;
+    return {seen:seenIn,now:nowIn,pct:-pct(seenIn,nowIn),pay:true};
+  }
+  if(!(seenOut>0n)||nowOut*10000n>=seenOut*BigInt(10000-bps))return null;
+  return {seen:seenOut,now:nowOut,pct:pct(seenOut,nowOut),pay:false};
+}
+function swapPriceWorseHtml(w,dec,sym){
+  const amt=x=>`<b>${esc(fmt(x,dec))} ${esc(sym)}</b>`;
+  return `<b>The price moved against you by ${w.pct.toFixed(w.pct<10?1:0)}%. Nothing was sent.</b><br>`+
+    (w.pay?`You would now pay ${amt(w.now)} instead of ${amt(w.seen)}.`:`You would now receive about ${amt(w.now)} instead of ${amt(w.seen)}.`)+
+    ` That is more than your ${slippageBps/100}% slippage. Press Swap again to accept the new price.`;
+}
 async function doSwap(){
   if(busy||!currentPlan||parsedAmountIn()===null)return;
+  const seenPlan=currentPlan;   // همان نقشه‌ای که اعدادش روی صفحه است
   const context=baseSwapContext(),expectedSigner=signer,expectedWallet=walletEip1193;
   let expectedQuoteSeq=null;
   const assertContext=()=>{baseAssertSwapContext(context,expectedSigner,expectedWallet);
@@ -13340,6 +13362,13 @@ async function doSwap(){
        parts با totalAmountIn نمی‌خواند و minOut برای اندازه‌ی دیگری حساب
        شده بود — یعنی محافظت لغزش ضعیف‌تر از آنچه روی صفحه نوشته بود. */
     const amountIn=currentPlan.totalIn;
+    const worse=swapPriceWorse(netOfFee(seenPlan.totalOut),netOfFee(currentPlan.totalOut),
+      seenPlan.totalIn,amountIn,mode==="targetOut",slippageBps);
+    if(worse){
+      const t=worse.pay?tokenIn:tokenOut;
+      setNotice(note("warn",swapPriceWorseHtml(worse,t.decimals,t.symbol)));
+      setBusy(false);refreshButton();ev("swap:blocked","","base");return;
+    }
     setBusy(true,"Safety checks…");
     const fresh=currentPlan;
     expectedQuoteSeq=quoteSeq;
@@ -15744,6 +15773,7 @@ async function solBuildFreshTx(btn,context=solSwapContext()){
   }
   if(!solQuote||Date.now()-solQuoteAt>20000){
     if(btn)btn.textContent="Refreshing quote…";
+    const seenQuote=solQuote;
     await solFetchQuote();
     solAssertSwapContext(context);
     if(!solQuote)throw Object.assign(new Error("could not refresh the quote"),
@@ -15751,6 +15781,15 @@ async function solBuildFreshTx(btn,context=solSwapContext()){
     if(solNeedsImpactArm()){
       const msg="The price impact changed with the refreshed quote. Review it and press Swap again.";
       throw Object.assign(new Error(msg),{uiHandled:true,uiMessage:msg});
+    }
+    // ۲۱ دسامبر — همان قاعده‌ی Base (swapPriceWorse). کلیکِ بعدی همین کوتِ تازه را «دیده‌شده» می‌گیرد.
+    const exOut=solQuote.swapMode==="ExactOut",raw=x=>/^\d+$/.test(String(x))?BigInt(x):0n;
+    if(seenQuote&&(seenQuote.swapMode==="ExactOut")===exOut){
+      const w=swapPriceWorse(raw(seenQuote.outAmount),raw(solQuote.outAmount),raw(seenQuote.inAmount),raw(solQuote.inAmount),exOut,slippageBps);
+      if(w){
+        const msg=`The price moved against you by ${w.pct.toFixed(w.pct<10?1:0)}%, more than your ${slippageBps/100}% slippage. Nothing was sent. Review the new quote and press Swap again to accept it.`;
+        throw Object.assign(new Error(msg),{uiHandled:true,uiMessage:msg,priceMoved:true});
+      }
     }
   }
   solAssertSwapContext(context);
@@ -15937,6 +15976,7 @@ async function solDoSwap(){
       solSetNotice(note("warn","<b>Your wallet didn't answer.</b> If a wallet window is still open, finish or close it before swapping again."));
       return;
     }
+    if(e&&e.priceMoved){ev("swap:blocked","","solana");solSetNotice(note("warn","<b>"+esc(e.uiMessage)+"</b>"));return;}
     ev("swap:fail","","solana");
     if(isUserRejection(e)){solSetNotice(note("warn","<b>Cancelled in your wallet.</b> Nothing was sent."));}
     else if(e&&e.uiHandled){
