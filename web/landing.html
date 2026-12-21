@@ -414,7 +414,7 @@ svg.diag{display:block;width:100%;height:auto}
     <a class="header-cta" href="/app">Open the app <span>↗</span></a>
     <button class="menu-toggle" id="menuToggle" aria-expanded="false" aria-label="Open navigation">☰</button>
   </div>
-<div class="mobile-menu" id="mobileMenu" data-open="0"><nav aria-label="Mobile navigation"><a href="#features">Capabilities</a><a href="#exit-check">Exit test</a><a href="#how">How it works</a><a href="#faq">FAQ</a><a href="#closing">Why Zaexa</a><a href="/report">Exit Report</a><a class="button button-primary" href="/app">Open the app <span>↗</span></a></nav></div>
+<div class="mobile-menu" id="mobileMenu" data-open="0" inert><nav aria-label="Mobile navigation"><a href="#features">Capabilities</a><a href="#exit-check">Exit test</a><a href="#how">How it works</a><a href="#faq">FAQ</a><a href="#closing">Why Zaexa</a><a href="/report">Exit Report</a><a class="button button-primary" href="/app">Open the app <span>↗</span></a></nav></div>
 </header>
 <script>
 /* کلاسِ scrolled روی هدر — عیناً همان منطق در web/index.html، با
@@ -1168,7 +1168,8 @@ svg.diag{display:block;width:100%;height:auto}
   (function(){
     var btn=document.getElementById('menuToggle'), panel=document.getElementById('mobileMenu');
     if(!btn||!panel) return;
-    function setOpen(v){ panel.dataset.open=v?'1':'0'; btn.setAttribute('aria-expanded',v?'true':'false'); }
+    // ۲۱ دسامبر: پنلِ بسته فقط با max-height:0 پنهان بود و لینک‌هایش هنوز با Tab و صفحه‌خوان در دسترس بودند → inert
+    function setOpen(v){ panel.dataset.open=v?'1':'0'; panel.inert=!v; btn.setAttribute('aria-expanded',v?'true':'false'); }
     btn.addEventListener('click',function(){ setOpen(panel.dataset.open!=='1'); });
     panel.addEventListener('click',function(e){ if(e.target.closest('a')) setOpen(false); });
     document.addEventListener('keydown',function(e){ if(e.key==='Escape') setOpen(false); });

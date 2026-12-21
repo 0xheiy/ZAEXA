@@ -1635,6 +1635,7 @@ footer .fine{max-width:78ch;margin:46px 0 0;font-size:11.5px;color:var(--tx3);li
 .seg button.on{background:var(--acc);color:var(--on-acc);font-weight:620}
 .seg input{width:62px;padding:8px;border-radius:11px;text-align:right;background:var(--card2);
   border:none;outline:none}
+.seg input[aria-invalid="true"]{box-shadow:inset 0 0 0 1.5px var(--neg)} /* ۲۱ دسامبر: لغزشِ نامعتبر (زیرِ ۰٫۰۱ یا بالای ۵۰) نه اعمال می‌شود نه ذخیره */
 .pop p{margin:0;font-size:11.5px;color:var(--tx3);line-height:1.55}
 .walletPop{width:238px;padding:8px}
 .walletHead{display:flex;align-items:center;justify-content:space-between;gap:10px;
@@ -8103,11 +8104,10 @@ function setChain(next){
   activeChain=next;
   storeChain(next);
   footContractPaint();
-  if(next==="robinhood"){
-    // هر کارِ نیمه‌کاره‌ی Base (کوتِ زمان‌بندی‌شده، نمودار، اسکن) همین‌جا باطل می‌شود؛ جوابِ دیررسشان نادیده گرفته می‌شود
-    clearTimeout(qTimer);currentPlan=null;++quoteSeq;++chartSeq;++scanSeq;++exitSeq;
-    stocksStop();liveStripStop();
-  }
+  /* ۲۱ دسامبر: این باطل‌سازی قبلاً فقط در شاخه‌ی next==="robinhood" بود — شاخه‌ای که هرگز اجرا نمی‌شد
+     (هر عبور به/از رابین‌هود بالاتر reload است). پس Base → سولانا کوت/اسکن/خروجِ نیمه‌کاره‌ی Base را
+     باطل نمی‌کرد و جوابِ دیررسش روی نمای سولانا اعلان یا کارتِ مسیر می‌گذاشت. */
+  clearTimeout(qTimer);currentPlan=null;++quoteSeq;++chartSeq;++scanSeq;++exitSeq;
   if(next==="base"&&baseBootPaintPending){baseBootPaintPending=false;paintToken("in",tokenIn);paintToken("out",tokenOut);loadChart();}
   updateSwapViewForChain();
   if(next==="base")ensureBaseDexes().then(()=>{if(activeChain==="base"&&view==="swap")scheduleQuote();}).catch(()=>{});
@@ -8842,9 +8842,13 @@ async function chooseMarketPair(chain,t){
     runScan(tokenOut);loadChart();paintFlowToken();refreshAllowance().then(scheduleQuote);
   }
 }
-function routeTokenMarkup(t){return `<span class="routeToken"><span class="av" data-route-symbol="${esc(t.symbol||"?")}"></span>${esc(t.symbol||"?")}</span>`;}
+/* ۲۱ دسامبر: آواتار با شماره‌ی توکن در همین مسیر پیدا می‌شود، نه با نماد — دو توکنِ هم‌نماد (مثلاً یک «USDC» جعلی)
+   هر دو لوگوی اولی را می‌گرفتند. */
+let routeTokSeq=0;const routeTokByKey=new Map();
+function routeTokenMarkup(t){const k=++routeTokSeq;routeTokByKey.set(String(k),t);return `<span class="routeToken"><span class="av" data-route-symbol="${esc(t.symbol||"?")}" data-route-key="${k}"></span>${esc(t.symbol||"?")}</span>`;}
 function paintRouteVisual(id,legs){
   const box=$(id);if(!box)return;box.hidden=!legs?.length;if(box.hidden){box.innerHTML="";return;}
+  routeTokByKey.clear();
   const row=(leg,tail="")=>'<div class="routeVisualRow">'+leg.tokens.map((t,i)=>routeTokenMarkup(t)+(i<leg.tokens.length-1?`<span class="routeArrow">→</span><span class="routeVenue">${esc(leg.venues[i]||"Venue")}</span><span class="routeArrow">→</span>`:"")).join("")+
     `<span class="routeShare mono">${leg.share==null?"":leg.share.toFixed(0)+"%"}</span>${tail}</div>`;
   /* ۳ اکتبر — فقط یک ردیف در جای رزروشده: ردیفِ دوم ارتفاعِ کارت را بسته به جفت عوض می‌کرد و دکمه‌ی
@@ -8853,7 +8857,8 @@ function paintRouteVisual(id,legs){
   const more=legs.length>1?`<details class="routeMore"><summary aria-label="${legs.length-1} more route legs">+${legs.length-1}</summary><div class="routeMorePop">${legs.slice(1).map(l=>row(l)).join("")}</div></details>`:"";
   box.innerHTML=row(legs[0],more);
   box.querySelectorAll("[data-route-symbol]").forEach(el=>{
-    const token=legs.flatMap(l=>l.tokens).find(t=>t.symbol===el.dataset.routeSymbol);
+    const token=routeTokByKey.get(el.dataset.routeKey);
+    if(!token)return;
     if(token.mint)paintWatchAvatar(el,token,token.logo);else paintAvatar(el,token);
   });
 }
@@ -9738,7 +9743,8 @@ function paintRouteIdle(){
 let qTimer=null;
 function scheduleQuote(){
   hideSwapDone();
-  clearTimeout(qTimer);currentPlan=null;
+  /* ۲۱ دسامبر: ++quoteSeq — کوتِ در راهِ مبلغِ قبلی دیگر نمی‌تواند نقشه و اعدادِ قدیمی را برگرداند */
+  clearTimeout(qTimer);currentPlan=null;++quoteSeq;
   $(mode==="exactIn"?"amtOut":"amtIn").value="";
   $("routeWrap").style.display="none";
   paintRouteIdle();
@@ -10005,12 +10011,16 @@ function fmtOutField(v){
 const VENUE_COLOR={ "uniswap-v2":"#FF007A","uniswap-v3":"#FF007A","uniswap-v4":"#FF007A",
 "aerodrome":"#2E6BFF","aerodrome-cl":"#6F9BFF","aerodrome-cl-v1":"#8FB3FF","aerodrome-cl-3":"#B3CCFF","pancake-v3":"#1FC7D4","baseswap":"#8A94A6",
 "sushiswap":"#E86FD0","alienbase":"#9BE15D" };
+/* ۲۱ دسامبر: نرخِ زیرِ ۰٫۰۰۰۰۰۱ با maximumFractionDigits:6 «= 0» می‌شد (کوتِ واقعیِ مثبت به‌شکلِ صفر) */
+function fmtRate(r){return r>0&&r<1?r.toLocaleString("en-US",{maximumSignificantDigits:6}):r.toLocaleString("en-US",{maximumFractionDigits:6});}
+/* ۲۱ دسامبر: قیمتِ صفحه‌ی توکن — toPrecision زیرِ ۱e-6 نمایی می‌شد («$1.200e-7») */
+function fmtTkPx(px){return "$"+(px<1?px.toLocaleString("en-US",{minimumSignificantDigits:4,maximumSignificantDigits:4}):px.toLocaleString(undefined,{maximumFractionDigits:2}));}
 function renderPlan(plan,reverse){
   if(!reverse)
     $("amtOut").value=fmtOutField(Number(E.formatUnits(netOfFee(plan.totalOut),tokenOut.decimals)));
   const rate=Number(E.formatUnits(netOfFee(plan.totalOut),tokenOut.decimals))/
              Number(E.formatUnits(plan.totalIn,tokenIn.decimals));
-  $("kRate").textContent="1 "+tokenIn.symbol+" = "+rate.toLocaleString("en-US",{maximumFractionDigits:6})+" "+tokenOut.symbol;
+  $("kRate").textContent="1 "+tokenIn.symbol+" = "+fmtRate(rate)+" "+tokenOut.symbol;
   const im=plan.impact,el=$("kImpact");
   el.textContent=im===null?"unknown":im.toFixed(2)+"%";
   el.style.color=im===null?"var(--tx3)":im>=5?"var(--neg)":im>=1.5?"var(--warn)":"";
@@ -12327,7 +12337,7 @@ async function openRhTokenPage(addr){
   $("tk-name").textContent=meta&&typeof meta.name==="string"?meta.name:"";
   if(rhTkCur&&rhTkCur.address===a){rhTkCur={address:a,symbol:sym==="Unknown token"?"":sym,name:meta&&typeof meta.name==="string"?meta.name:""};savedWatchSelection();}
   const px=meta&&meta.price_usd!=null?Number(meta.price_usd):NaN;
-  $("tk-px").textContent=(isFinite(px)&&px>0)?("$"+(px<1?px.toPrecision(4):px.toLocaleString(undefined,{maximumFractionDigits:2}))):"—";
+  $("tk-px").textContent=(isFinite(px)&&px>0)?fmtTkPx(px):"—";
   const av=$("tk-av");av.innerHTML="";paintFallbackAvatar(av,a,sym);
   if(meta&&typeof meta.image_url==="string"&&okLogo(meta.image_url)){
     const img=new Image();img.alt="";img.loading="lazy";img.onload=()=>img.classList.add("on");img.onerror=()=>img.remove();img.src=meta.image_url;av.appendChild(img);
@@ -13465,8 +13475,11 @@ async function doSwap(){
     let rec=null;
     try{rec=await withTimeout(tx.wait?tx.wait():waitForReceipt(tx.hash,180000),180000);}
     catch{
-      setNotice(note("warn",`<b>The transaction was sent</b> but the receipt could not be read. Check <a href="${url}" target="_blank" rel="noopener">${shortAddr(tx.hash)}</a>.`));
-      setBusy(false);return;}
+      /* ۲۱ دسامبر: فرم و نقشه دست‌نخورده می‌ماندند و دکمه دوباره فعال می‌شد → یک کلیکِ دیگر = سواپِ دوم.
+         همان رفتارِ شاخه‌ی «lost track»: هشدارِ تکرارنکردن، فرم خالی، موجودی دوباره خوانده می‌شود. */
+      setNotice(note("warn",`<b>The transaction was sent</b> but the receipt could not be read. Check <a href="${url}" target="_blank" rel="noopener">${shortAddr(tx.hash)}</a> before swapping again — repeating it could swap twice.`));
+      $("amtIn").value="";$("amtOut").value="";currentPlan=null;$("routeWrap").style.display="none";
+      setBusy(false);refreshButton();refreshBalances().catch(()=>{});return;}
     if(rec&&rec.status===1){
       /* برای بلوکِ نتیجه لازم است — قبل از اینکه خطوطِ زیر فیلدها را پاک
          کنند و نقشه را null، از همان نقشه‌ای که واقعاً امضا شد (chosen.plan)
@@ -13993,8 +14006,7 @@ async function openTokenPage(addr){
   renderTokenStats(t);
   priceUsdOf(t).then(px=>{
     // قیمت نامعلوم «۰ دلار» نیست. خط تیره یعنی نمی‌دانیم.
-    $("tk-px").textContent=px==null?"—":("$"+(px<1?px.toPrecision(4):px.toLocaleString(
-      undefined,{maximumFractionDigits:2})));
+    $("tk-px").textContent=px==null?"—":fmtTkPx(px);
   }).catch(()=>{});
   runScan(t);
 }
@@ -14237,7 +14249,7 @@ async function openSolanaTokenPage(mint){
   $("tk-name").textContent=(meta&&meta.name)||"";
   const px=meta&&meta.price_usd!=null?Number(meta.price_usd):NaN;
   $("tk-px").textContent=(isFinite(px)&&px>0)
-    ?("$"+(px<1?px.toPrecision(4):px.toLocaleString(undefined,{maximumFractionDigits:2})))
+    ?fmtTkPx(px)
     :"—";
   paintSolAvatar(meta);
   renderSolStats(meta,undefined,mint);
@@ -16424,7 +16436,8 @@ async function stocksLoad(){
         const s=STK.find(x=>x.pool===id);
         if(!s)continue;
         rows++;
-        const v=Number(a.volume_usd&&a.volume_usd.h24),c=Number(a.price_change_percentage&&a.price_change_percentage.h24);
+        // ۲۱ دسامبر: Number(null) صفر است → «$0» و «▲ 0.00%» برای دادهٔ نامعلوم؛ همان stkNumِ مسیرِ سولانا/رابین‌هود
+        const v=stkNum(a.volume_usd&&a.volume_usd.h24),c=stkNum(a.price_change_percentage&&a.price_change_percentage.h24);
         if(isFinite(v))vol[s.sym]=v;
         if(isFinite(c))chg[s.sym]=c;
       }
@@ -16971,11 +16984,17 @@ $("copyAddrBtn").onclick=(e)=>{
   document.querySelectorAll("#slipSeg [data-bps]").forEach(b=>b.onclick=()=>{
     slippageBps=+b.dataset.bps;
     document.querySelectorAll("#slipSeg [data-bps]").forEach(x=>x.classList.toggle("on",x===b));
-    $("slipCustom").value="";if(currentPlan)renderPlan(currentPlan,mode==="targetOut");
+    $("slipCustom").value="";$("slipCustom").removeAttribute("aria-invalid");if(currentPlan)renderPlan(currentPlan,mode==="targetOut");
     if(solMintCur)solScheduleQuote();
     saveSwapSettings();});
-  $("slipCustom").oninput=e=>{const v=parseFloat(e.target.value);
-    if(!isNaN(v)&&v>0&&v<=50){slippageBps=Math.round(v*100);
+  /* ۲۱ دسامبر: ۰٫۰۰۴ به ۰ bps گرد می‌شد و پذیرفته می‌شد (minOut = کوتِ دقیق → تقریباً هر سواپ ریوِرت)؛
+     و ۶۰ پذیرفته نمی‌شد ولی ذخیره می‌شد و بعد از reload «۶۰» در کادر بود درحالی‌که لغزشِ قبلی اعمال می‌شد.
+     حالا فقط ۰٫۰۱ تا ۵۰ پذیرفته و ذخیره می‌شود؛ مقدارِ نامعتبر aria-invalid می‌گیرد و ذخیره نمی‌شود. */
+  $("slipCustom").oninput=e=>{const raw=String(e.target.value||"").trim(),v=parseFloat(raw),bps=Math.round(v*100);
+    const ok=!isNaN(v)&&bps>=1&&v<=50;
+    if(raw&&!ok){e.target.setAttribute("aria-invalid","true");return;}
+    e.target.removeAttribute("aria-invalid");
+    if(ok){slippageBps=bps;
       document.querySelectorAll("#slipSeg [data-bps]").forEach(x=>x.classList.remove("on"));
       if(currentPlan)renderPlan(currentPlan,mode==="targetOut");
       if(solMintCur)solScheduleQuote();}

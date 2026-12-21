@@ -531,6 +531,12 @@ html[data-pairs-chain=robinhood] #verdictLegend .legend-item:nth-child(2),html[d
   .token-name{flex:1;min-width:0}
 }
 @media(max-width:760px){.pairsTableScroll{display:none}}
+/* ۲۱ دسامبر (خواستِ حسام): بینِ ۷۶۱ و ۱۱۲۰px جدولِ ۱۰۲۰px داخلِ کارت اسکرولِ افقی می‌خورد.
+   همان کارتِ تأییدشده‌ی گوشی (طرحِ «F») دو ستونه می‌نشیند؛ بالای ۱۱۲۰px جدول دست‌نخورده است. */
+@media(min-width:761px) and (max-width:1120px){
+  .pairsTableScroll{display:none}
+  .pairs-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+}
 
 /* Soft sculpted controls shared across light and dark surfaces. */
 :root{--soft-hi:rgba(255,255,255,.9);--soft-lo:rgba(35,45,65,.13);--face-gap-shadow:rgba(24,31,45,.35);--switch-track:#e2e5ea;--switch-knob:#edeff2;--switch-knob-hi:#f8f9fb;--switch-rim:#f6f7f9;--switch-rim-edge:rgba(30,40,60,.08);--switch-line:rgba(40,50,70,.16);--switch-in-lo:rgba(40,50,70,.24);--switch-drop:rgba(40,50,70,.26);--switch-groove:rgba(30,40,60,.16);--switch-cap-hi:#ffffff;--switch-cap:#f4f5f8;--switch-cap-base:#c9cdd8}
@@ -1004,8 +1010,9 @@ Robinhood</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();w
     // شوند، نه بیشتر — وگرنه ۰.۰۰۰۰۱۲۳ با دو رقمِ اعشار می‌شود $0.00 که
     // گمراه‌کننده است.
     var decimals = 2, x = abs;
-    while (x < 1 && decimals < 9) { x *= 10; decimals++; }
-    decimals = Math.min(decimals + 1, 10);
+    // ۲۱ دسامبر: سقفِ ۱۰ رقم قیمتِ زیرِ ~۵e-11 را «$0» می‌کرد؛ Intl تا ۲۰ رقمِ اعشار می‌پذیرد
+    while (x < 1 && decimals < 19) { x *= 10; decimals++; }
+    decimals = Math.min(decimals + 1, 20);
     return new Intl.NumberFormat('en-US', {
       style: 'currency', currency: 'USD', maximumFractionDigits: decimals, minimumFractionDigits: 0,
     }).format(n);
@@ -1874,8 +1881,13 @@ Robinhood</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();w
     });
   }
 
+  /* ۲۱ دسامبر: صف بی‌شبکه بود و flush با شبکه‌ی «همان لحظه» می‌پرسید — تعویضِ تب در ۲۵۰ms کلیدهای Base را
+     از شبکه‌ی دیگر می‌پرسید و «لوگو ندارد» یک ساعت ذخیره می‌شد. حالا صف شبکه‌ی خودش را دارد. */
+  var logoQueueChain = null;
   function queueLogo(key){
     if (!key || logoKnown(key, currentChain) || logoQueue.has(key) || logoInFlight.has(key)) return;
+    if (logoQueue.size && logoQueueChain !== currentChain) { clearTimeout(logoTimer); flushLogoQueue(); }
+    logoQueueChain = currentChain;
     logoQueue.add(key);
     if (!logoTimer) logoTimer = setTimeout(flushLogoQueue, LOGO_DEBOUNCE_MS);
   }
@@ -1884,7 +1896,7 @@ Robinhood</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();w
     logoTimer = null;
     var keys = Array.from(logoQueue);
     logoQueue.clear();
-    var chain = currentChain;
+    var chain = logoQueueChain || currentChain;
     for (var i = 0; i < keys.length; i += LOGO_CHUNK) fetchLogos(keys.slice(i, i + LOGO_CHUNK), chain);
   }
 
@@ -2539,7 +2551,8 @@ Robinhood</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();w
     e.stopPropagation();
     if (!account) return;
     var span = copyAddrBtnEl.querySelector('span');
-    var old = span ? span.textContent : null;
+    if (span && span.dataset.zxOrig == null) span.dataset.zxOrig = span.textContent;   // ۲۱ دسامبر: همان گیرِ کلیکِ دوم
+    var old = span ? span.dataset.zxOrig : null;
     try{
       if (navigator.clipboard && window.isSecureContext){
         navigator.clipboard.writeText(account).then(function(){

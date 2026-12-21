@@ -4388,6 +4388,14 @@ const REPORT_LOCS_EXPECTED = expectedReportLocs();
   const rowBase = reportRow(baseArgs({ chain: "base" }));
   const rowSol = reportRow(baseArgs({ chain: "solana", verdict: null }));
   const rowEth = reportRow(baseArgs({ chain: "ethereum" }));
+  // ۲۱ دسامبر — [sol why case]: whyِ سولانا با حروفِ بزرگ (rpc:getBalance:429) دیگر «internal» نمی‌شود؛ رشته‌ی ناامن همچنان می‌شود
+  {
+    const w1 = reportRow(baseArgs({ chain: "solana", verdict: null, address: "So11111111111111111111111111111111111111112", why: "rpc:getBalance:429" }));
+    const w2 = reportRow(baseArgs({ chain: "solana", verdict: null, address: "So11111111111111111111111111111111111111112", why: "rpc:get Balance<b>" }));
+    ok(w1 && w1.why === "rpc:getBalance:429" && w2 && w2.why === "internal",
+       "[sol why case] camelCase Solana why is kept, an unsafe one is still internal, got " + (w1 && w1.why) + " / " + (w2 && w2.why));
+    console.log("[sol why case] Solana why rpc:getBalance:429 survives reportRow; unsafe strings still become internal");
+  }
   ok(rowBase && rowBase.checkKind === "sell-quote",
      "a Base row must carry checkKind \"sell-quote\", got " + (rowBase && rowBase.checkKind));
   ok(rowSol && rowSol.checkKind === "roundtrip",
@@ -9767,6 +9775,30 @@ function stripAllowedWording(t) {
     { ASSETS, ZX_KV: kvBadJson });
   ok(rBadJsonTxt.status === 503 && (await rBadJsonTxt.text()) === "report unreadable\n",
      "unparseable JSON in KV must be 503 \"report unreadable\\n\", got " + rBadJsonTxt.status);
+  // ۲۱ دسامبر — [report unread]: همان شکست در مسیرِ JSON، صفحه‌ی HTML و /pairs.json دیگر «سندِ خالی» با کشِ یک‌روزه نیست
+  {
+    const kvMissingAll = { get: async () => null };
+    for (const [name, kv] of [["throw", kvThrows], ["bad json", kvBadJson], ["rows not array", { get: async () => JSON.stringify({ date: "2026-09-10", rows: 5 }) }]]) {
+      const rj = await call("/report/2026-09-10.json", { method: "GET" }, { ASSETS, ZX_KV: kv });
+      ok(rj.status === 503 && rj.headers.get("cache-control") === "no-store",
+         "[report unread] " + name + ": /report/<date>.json must be 503 no-store, got " + rj.status + " " + rj.headers.get("cache-control"));
+      const rp = await call("/report/2026-09-10", { method: "GET" }, { ASSETS, ZX_KV: kv });
+      ok(rp.status === 503 && rp.headers.get("cache-control") === "no-store",
+         "[report unread] " + name + ": the report page must be 503 no-store, got " + rp.status + " " + rp.headers.get("cache-control"));
+      for (const ch of ["base", "solana"]) {
+        const rq = await call("/pairs.json?chain=" + ch, { method: "GET" }, { ASSETS, ZX_KV: kv });
+        ok(rq.status === 503 && rq.headers.get("cache-control") === "no-store",
+           "[report unread] " + name + ": /pairs.json?chain=" + ch + " must be 503 no-store, got " + rq.status);
+      }
+    }
+    const rjm = await call("/report/2026-09-10.json", { method: "GET" }, { ASSETS, ZX_KV: kvMissingAll });
+    const bjm = await rjm.json();
+    ok(rjm.status === 200 && Array.isArray(bjm.rows) && bjm.rows.length === 0 && bjm.store === true,
+       "[report unread] control: a missing key is still the honest empty 200 doc, got " + rjm.status);
+    const rqm = await call("/pairs.json?chain=base", { method: "GET" }, { ASSETS, ZX_KV: kvMissingAll });
+    ok(rqm.status === 200, "[report unread] control: an empty pairs ring is still 200, got " + rqm.status);
+    console.log("[report unread] a throwing or corrupt report doc / pairs ring gives 503 no-store on /report/<date>.json, the report page and /pairs.json (base, solana); a missing key stays the empty 200");
+  }
   const kvWrongDate = { get: async () => JSON.stringify({ date: "2026-09-11", rows: [] }) };
   const rWrongDateTxt = await call("/report/2026-09-10.txt", { method: "GET" },
     { ASSETS, ZX_KV: kvWrongDate });

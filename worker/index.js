@@ -3635,6 +3635,13 @@ async function sitemapStatsResponse(env, ctx) {
    کش و رفتارِ «بدونِ KV نشکن» هستند. هر سه مسیر بستهٔ نرخِ خودشان را دارند
    («report»، جدا از ev/gt/vd/og) تا کاوش روی این سه سهمیهٔ بقیه را نخورد. */
 
+/* ۲۱ دسامبر: «نتوانستیم بخوانیم» ≠ «امروز چیزی بررسی نشد». سندِ خالیِ حاصل از پرتابِ KV یا JSONِ خراب
+   در این WeakSet علامت می‌خورد تا مسیرها ۵۰۳/no-store بدهند و یک خطای گذرا یک روز در کش نماند.
+   (کلیدِ غایب همان سندِ خالیِ واقعی است و علامت نمی‌خورد.) */
+const REPORT_UNREAD = new WeakSet();
+function reportDocUnread(doc) { return !!doc && REPORT_UNREAD.has(doc); }
+function unreadReportDoc(dateStr) { const d = emptyReportDoc(dateStr); REPORT_UNREAD.add(d); return d; }
+
 async function reportDocFor(env, dateStr) {
   const kv = env && env.ZX_KV;
   if (!kv) return emptyReportDoc(dateStr); // بایندینگ نبود → سایت نباید بشکند، فقط سندِ خالی
@@ -3642,12 +3649,12 @@ async function reportDocFor(env, dateStr) {
     const raw = await kv.get(reportKey(dateStr));
     if (typeof raw !== "string") return emptyReportDoc(dateStr);
     const parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.rows)) return emptyReportDoc(dateStr);
+    if (!parsed || !Array.isArray(parsed.rows)) return unreadReportDoc(dateStr);
     // گاردِ زمانِ انتشار (publishGuardRow در worker/report.js) — انبار دست نمی‌خورد.
     return { ...parsed, rows: parsed.rows.map((r) => publishGuardRow(r, undefined)) };
   } catch (e) {
-    // 🔴 خواندنِ KV پرتاب کرد یا JSON خراب بود — همان «سندِ خالی»، هرگز ۵۰۰
-    return emptyReportDoc(dateStr);
+    // 🔴 خواندنِ KV پرتاب کرد یا JSON خراب بود — سندِ خالی (هرگز ۵۰۰)، ولی علامت‌خورده
+    return unreadReportDoc(dateStr);
   }
 }
 
@@ -3670,9 +3677,10 @@ async function pairsRowsFor(env, chain) {
     const raw = await kv.get(PAIRS_KEY_BASE);
     if (typeof raw !== "string") return [];
     const parsed = JSON.parse(raw);
-    ringRows = Array.isArray(parsed) ? parsed.map((r) => publishGuardRow(r, "base")) : [];
+    if (!Array.isArray(parsed)) return null;   // ۲۱ دسامبر: حلقه‌ی خراب = ناخوانا (۵۰۳)، نه «جفتِ تازه‌ای نیست»
+    ringRows = parsed.map((r) => publishGuardRow(r, "base"));
   } catch (e) {
-    return [];
+    return null;
   }
 
   const nowMs = Date.now();
@@ -3744,6 +3752,7 @@ async function pairsRowsForSolana(env) {
     reportDocFor(env, todayStr),
     reportDocFor(env, yesterdayStr),
   ]);
+  if (reportDocUnread(todayDoc) || reportDocUnread(yesterdayDoc)) return null;   // ۲۱ دسامبر: فهرستِ ناقص ۵ دقیقه کش نشود
 
   const byAddr = new Map();
   for (const r of (yesterdayDoc && Array.isArray(yesterdayDoc.rows) ? yesterdayDoc.rows : [])) {
@@ -3836,13 +3845,17 @@ async function reportPageRoute(request, url, env) {
     Promise.all(dates.map((d) => reportDocFor(env, d))),
     rhWanted ? rhReportRows(env, date) : undefined,
   ]);
+  // ۲۱ دسامبر: سندِ همین روز خوانده نشد → ۵۰۳ بی‌کش، نه صفحه‌ی «هیچ توکنی» که یک روز کش می‌شد
+  if (reportDocUnread(docs[dates.length - 1]))
+    return reportHtmlDone(503, renderReportNotFound("This report could not be loaded right now. Please try again in a minute."), { "cache-control": "no-store" }, method);
+  const someUnread = docs.some(reportDocUnread);
   const history = dates.map((d, i) => dayCounts(d, docs[i].rows));
   const rows = docs[dates.length - 1].rows;
 
   const html = renderReportPage({ date, today, firstDate: REPORT_TEXT_FIRST_DATE, rows, history, rhRows });
   const live = date >= today;
   // سندِ Robinhood خوانده نشد → صفحه‌ی ناقص نباید یک روز در کش بماند
-  return reportHtmlDone(200, html, { "cache-control": rhRows === null ? "no-store" : live ? "public, max-age=300" : "public, max-age=86400" }, method);
+  return reportHtmlDone(200, html, { "cache-control": rhRows === null || someUnread ? "no-store" : live ? "public, max-age=300" : "public, max-age=86400" }, method);
 }
 
 /* ردیف‌های Robinhood برای صفحه‌ی HTML — [] یعنی سندی برای این روز نیست؛ null یعنی نتوانستیم بخوانیم (هرگز صفر نمایش داده نمی‌شود). */
@@ -3898,6 +3911,7 @@ async function reportRoute(request, url, env) {
 
   const dateStr = isToday ? utcDateOf(Date.now()) : datePart;
   const doc = await reportDocFor(env, dateStr);
+  if (reportDocUnread(doc)) return vdDone(503, { error: "report store unreadable" }, { "cache-control": "no-store" });
   const live = dateStr >= utcDateOf(Date.now());
   // امروز زود عوض می‌شود (اجرای ساعتی بعدی)، روزِ گذشته دیگر هرگز عوض
   // نمی‌شود — عمرِ کش هم همین تفاوت را باید نشان بدهد. تاریخِ صریحِ امروز هم

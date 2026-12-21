@@ -3834,8 +3834,13 @@ async def check_landing_menu(p, errors):
         await pg.wait_for_timeout(300)
         await pg.evaluate("t => { document.documentElement.dataset.theme = t; }", theme)
         await pg.wait_for_timeout(150)
+        # ۲۱ دسامبر: منوی بسته (max-height:0) نباید فوکوس یا صفحه‌خوان بگیرد
+        await pg.focus("#menuToggle"); await pg.keyboard.press("Tab")
+        closed = await pg.evaluate("() => ({inert: document.getElementById('mobileMenu').inert, inMenu: !!document.activeElement.closest('#mobileMenu')})")
+        assert closed["inert"] and not closed["inMenu"], "[landing menu inert] %s: the closed menu takes keyboard focus: %s" % (theme, closed)
         await pg.click("#menuToggle")
         await pg.wait_for_timeout(450)
+        assert not await pg.evaluate("() => document.getElementById('mobileMenu').inert"), "[landing menu inert] %s: the open menu is still inert" % theme
         m = await pg.evaluate("""() => {
             const menu = document.getElementById('mobileMenu'), cta = menu.querySelector('a.button-primary');
             const hero = document.querySelector('.hero .button-primary');
@@ -3852,6 +3857,7 @@ async def check_landing_menu(p, errors):
         rows.append("%s cta=%s" % (theme, m["ctaColor"]))
     await b.close()
     print("[landing menu fits] open menu holds the whole CTA at 390x844 in light and dark")
+    print("[landing menu inert] closed menu is inert (Tab skips it), open menu is not")
     print("[landing menu cta text] CTA text matches the hero button (%s)" % "; ".join(rows))
 
 
@@ -11353,6 +11359,7 @@ async def main():
         await check_header_star_parity(p, errors)
         await check_markets_pages_parity(p, errors)
         await check_markets_no_clip(p, errors)
+        await check_review_1221(p, errors)
         await check_stocks_star(p, errors)
         await check_early_buyers(p, errors)
         await check_flow_large_trades(p, errors)
@@ -18255,7 +18262,7 @@ async def main():
         # [pairs card fit] ۱۷ دسامبر — نمادِ بلند + «Unknown» + سن در کارتِ موبایل: سن نباید زیرِ Trade برود
         fit_reports = []
         LONG_ROW = dict(UNKNOWN_ROW, address="0x" + "4" * 40, symbol="INTISMERANLONG", checkedAt="2020-01-01T00:00:00.000Z")
-        for vw in (360, 390):
+        for vw in (360, 390, 768, 1024, 1120):
             fpg, ferrs = await open_pairs({"chain": "base", "rows": [LONG_ROW, SELL_ROW, NOSELL_ROW, UNKNOWN_ROW], "store": True},
                                           viewport={"width": vw, "height": 900})
             frep = await fpg.evaluate("""() => [...document.querySelectorAll('#pairsCards .card, .pairs-cards .card')].filter(c => c.getBoundingClientRect().width > 0).map(c => {
@@ -18271,6 +18278,13 @@ async def main():
                         meta: q('.card-meta').textContent, badgeFont: getComputedStyle(q('.card-row2 > .badge')).fontFamily};
             })""")
             fit_reports.append((vw, frep))
+            if vw > 760:
+                # ۲۱ دسامبر: تبلت همان کارت‌ها را دو ستونه نشان می‌دهد؛ جدول و اسکرولِ افقی‌اش نیست
+                tab = await fpg.evaluate("""() => { const v = e => e && e.getBoundingClientRect().width > 0, cs = [...document.querySelectorAll('.pairs-cards .card')].filter(v);
+                    return {table: v(document.querySelector('.pairsTableScroll')), cols: new Set(cs.map(c => Math.round(c.getBoundingClientRect().left))).size,
+                            over: document.documentElement.scrollWidth > innerWidth, inBoard: cs.every(c => c.getBoundingClientRect().right <= document.getElementById('pairsBoard').getBoundingClientRect().right + 0.5)}; }""")
+                assert not tab["table"] and tab["cols"] == 2 and not tab["over"] and tab["inBoard"], "[pairs tablet] %d: expected two card columns, no table, no overflow: %s" % (vw, tab)
+                await fpg.screenshot(path="/tmp/shots/pairs-tablet-%d.png" % vw)
             await fpg.close()
             assert not ferrs, "pairs card page errors: %s" % ferrs
         for vw, rows in fit_reports:
@@ -18282,7 +18296,7 @@ async def main():
                     "[pairs card fit] card = (star logo symbol … price) / (badge … Liq · Vol) / (Pool … · checked … … Trade Copy), each one line, nothing clipped, at %d: %s" % (vw, c)
             hs = {c["h"] for c in rows if not c["note"]}
             assert max(hs) - min(hs) <= 2, "[pairs card fit] cards without a note must share one height at %d: %s" % (vw, rows)
-        print("[pairs card fit] mobile cards are three fixed lines (star·symbol…price / badge…Liq·Vol / pool age·checked…Trade·Copy), nothing clipped, equal heights, nothing under Trade (360/390): %s" % [(w, [(c["sym"], c["lvClip"] or c["priceClip"], c["h"]) for c in rows]) for w, rows in fit_reports])
+        print("[pairs card fit] mobile cards are three fixed lines (star·symbol…price / badge…Liq·Vol / pool age·checked…Trade·Copy), nothing clipped, equal heights, nothing under Trade (360/390/768/1024/1120; two columns, no table above 760): %s" % [(w, [(c["sym"], c["lvClip"] or c["priceClip"], c["h"]) for c in rows]) for w, rows in fit_reports])
         print("[pairs legend] always-visible legend under the subtitle: %s" % [(w, r["h"], r["visible"], r["overflow"], r["updOverlap"]) for w, r in legend_reports])
         for vw, rep in legend_reports:
             assert rep["visible"] and rep["below"] and rep["above"], "legend must sit between the subtitle note and the chain tabs at %d: %s" % (vw, rep)
@@ -24810,8 +24824,80 @@ async def check_flow_header_stable(p, errors):
         await b.close(); srv.shutdown()
 
 
+async def check_review_1221(p, errors):
+    """[review 1221] ۲۱ دسامبر — بازبینیِ کد: لغزشِ نامعتبر، نرخ/قیمتِ ریز، seqِ کوت، باطل‌سازیِ تعویضِ شبکه، آواتارِ مسیرِ هم‌نماد؛
+    و در /pairs: قیمتِ زیرِ ۵e-11 دیگر «$0» نیست."""
+    b = await p.chromium.launch()
+    errs = []
+    try:
+        pg = await b.new_page(viewport={"width": 1240, "height": 1000})
+        pg.on("pageerror", lambda e: errs.append("PAGEERROR %s" % e))
+        await pg.goto(URL)
+        await pg.wait_for_function("() => typeof E !== 'undefined' && E && typeof DEXES !== 'undefined' && typeof fmtRate === 'function'", timeout=20000)
+        await pg.wait_for_timeout(600)
+        sl = await pg.evaluate("""() => { const i = document.getElementById('slipCustom'), set = v => { i.value = v; i.dispatchEvent(new Event('input')); };
+            const saved = () => { try { return (JSON.parse(localStorage.getItem(SWAP_LS_KEY) || '{}') || {}).custom; } catch (e) { return 'x'; } };
+            const out = {};
+            set('0.004'); out.tiny = [slippageBps, i.getAttribute('aria-invalid'), saved()];
+            set('0.3'); out.ok = [slippageBps, i.getAttribute('aria-invalid'), saved()];
+            set('60'); out.big = [slippageBps, i.getAttribute('aria-invalid'), saved()];
+            set(''); out.empty = [slippageBps, i.getAttribute('aria-invalid')];
+            return out; }""")
+        assert sl["tiny"][0] != 0 and sl["tiny"][1] == "true" and sl["tiny"][2] != "0.004", "[review slip] 0.004%% must be rejected, not 0 bps: %s" % sl
+        assert sl["ok"] == [30, None, "0.3"], "[review slip] 0.3%% = 30 bps, saved: %s" % sl
+        assert sl["big"][0] == 30 and sl["big"][1] == "true" and sl["big"][2] == "0.3", "[review slip] 60%% is rejected and not saved: %s" % sl
+        assert sl["empty"][1] is None, "[review slip] an empty box is not invalid: %s" % sl
+        fm = await pg.evaluate("() => [fmtRate(3.2e-9), fmtRate(0.5), fmtRate(1234.5678912), fmtTkPx(1.2e-7), fmtTkPx(0.12345), fmtTkPx(2.5)]")
+        assert fm[0] != "0" and "32" in fm[0] and fm[1] == "0.5" and fm[2] == "1,234.567891", "[review rate] tiny rates keep their digits: %s" % fm
+        assert fm[3] == "$0.0000001200" and fm[4] == "$0.1235" and fm[5] == "$2.5", "[review tk px] token-page price without exponent: %s" % fm
+        sq = await pg.evaluate("() => { const q0 = quoteSeq; scheduleQuote(); clearTimeout(qTimer); return quoteSeq - q0; }")
+        assert sq == 1, "[review quote seq] scheduleQuote must invalidate the quote in flight: %s" % sq
+        sc = await pg.evaluate("""() => { const q0 = quoteSeq, e0 = exitSeq; currentPlan = {fake: 1}; let err = null;
+            try { setChain('solana'); } catch (e) { err = String(e); }
+            return {chain: activeChain, plan: currentPlan, dq: quoteSeq - q0, de: exitSeq - e0, err}; }""")
+        assert sc["chain"] == "solana" and sc["plan"] is None and sc["dq"] >= 1 and sc["de"] >= 1, "[review chain switch] Base → Solana must drop the Base quote/exit in flight: %s" % sc
+        rv = await pg.evaluate("""() => { const host = document.getElementById('baseRouteVisual'); if (!host) return 'no box';
+            const A = {symbol: 'USDC', address: '0x' + '1'.repeat(40)}, B = {symbol: 'WETH', address: '0x' + '2'.repeat(40)}, F = {symbol: 'USDC', address: '0x' + '3'.repeat(40)};
+            const seen = new Map(), keep = window.paintAvatar;
+            window.paintAvatar = (el, t) => { seen.set(el, t); };
+            try { paintRouteVisual('baseRouteVisual', [{tokens: [A, B, F], venues: ['x', 'y'], share: 100}]); } finally { window.paintAvatar = keep; }
+            const els = [...host.querySelectorAll('.av')];
+            return els.map(el => seen.get(el)).map(t => t ? t.address.slice(2, 3) : '-').join(''); }""")
+        assert rv == "123", "[review route avatar] same-symbol tokens in one route keep their own avatar: %s" % rv
+        await pg.close()
+        print("[review 1221] app: slippage 0.004/60 rejected and not saved (0.3 = 30 bps); fmtRate(3.2e-9) = %s; token price %s; scheduleQuote bumps quoteSeq; Base → Solana drops the Base plan/quote/exit; same-symbol route tokens map to their own avatar" % (fm[0], fm[3]))
+
+        srv, origin = we_serve()
+        try:
+            tiny = {"chain": "robinhood", "address": "0x" + "7" * 40, "symbol": "TINY", "name": "Tiny", "v": "sell", "checkKind": "roundtrip",
+                    "checkedAt": fb_iso(600), "poolCreatedAt": fb_iso(3600), "dex": "uniswap-v2", "priceUsd": 1.2e-12, "reserveUsd": 12000, "vol24hUsd": 5000}
+            ctx = await b.new_context(viewport={"width": 1280, "height": 900})
+            pp = await ctx.new_page()
+            pp.on("pageerror", lambda e: errs.append("PAGEERROR %s" % e))
+            async def h(route):
+                u = route.request.url
+                if u.startswith(origin):
+                    if u.split("?")[0][len(origin):] == "/pairs.json":
+                        return await route.fulfill(status=200, content_type="application/json", body=_fbj.dumps({"chain": "robinhood", "store": True, "rows": [tiny]}))
+                    return await route.continue_()
+                return await route.abort()
+            await pp.route("**/*", h)
+            await pp.add_init_script("Object.defineProperty(navigator, 'clipboard', {value: {writeText: t => { window.__clip = t; return Promise.resolve(); }}, configurable: true});")
+            await pp.goto(origin + "/pairs?chain=robinhood")
+            await pp.wait_for_selector("#rowsBody tr", state="attached", timeout=15000)
+            px = await pp.evaluate("() => [...document.querySelectorAll('#rowsBody tr td')].map(td => td.textContent.trim()).find(t => t.startsWith('$'))")
+            assert px and px != "$0" and "12" in px, "[review pairs tiny] a 1.2e-12 price must not read as $0: %s" % px
+            await ctx.close()
+            print("[review 1221] /pairs: a 1.2e-12 price shows as %s, not $0" % px)
+        finally:
+            srv.shutdown()
+        assert not errs, "[review 1221] page errors: %s" % errs
+    finally:
+        await b.close()
+
+
 async def check_markets_no_clip(p, errors):
-    """[markets no clip] Bound the last column and actions by the visible card, with only internal scrolling below desktop."""
+    """[markets no clip] Bound the last column and actions by the visible card, with the two-column cards (no table) from 761 to 1120px."""
     srv, origin = we_serve()
     b = await p.chromium.launch()
     errs = []
@@ -24846,9 +24932,9 @@ async def check_markets_no_clip(p, errors):
                         assert m["shareFits"], "%s: buy-share contents spill into the next column: %s" % (tag,m)
                         assert abs(m["card"][2]-min(1320,m["viewport"]-40))<=.5, "%s: wrong board width: %s" % (tag,m)
                     if kind=='pairs' and 760<width<1121:
-                        assert m["scroll"]>m["client"] and await pg.locator('.pairsTableScroll').evaluate("e=>getComputedStyle(e).overflowX")=='auto', "%s: narrow table must scroll inside its region" % tag
-                        await pg.locator('.pairsTableScroll').evaluate("e=>e.scrollLeft=e.scrollWidth")
-                        assert await pg.locator('.pairsTableScroll').evaluate("e=>e.scrollLeft>0"), tag+": internal scrolling does not work"
+                        # ۲۱ دسامبر: زیرِ ۱۱۲۱px جدول (و اسکرولِ داخلی‌اش) جای خود را به کارت‌های دو ستونه داده است
+                        assert await pg.locator('.pairsTableScroll').evaluate("e=>getComputedStyle(e).display")=='none' and \
+                            await pg.locator('.pairs-cards').evaluate("e=>getComputedStyle(e).display")=='grid', "%s: tablet must show the two-column cards, not the table" % tag
                     await pg.unroute_all(behavior="wait");await pg.context.close()
                 assert abs(widths[0]-widths[1])<=.5, "[markets no clip] %d/%s: boards differ: %s" % (width,theme,widths)
                 print("[markets no clip] %d/%s: equal board widths; last cells/actions visible on desktop; no page overflow" % (width,theme))

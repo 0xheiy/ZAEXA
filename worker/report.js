@@ -145,7 +145,8 @@ function storedNumber(n) {
 function whyForRow(chain, verdict, why) {
   if (verdict === "sell" || verdict === "nosell") return null;
   if (chain === "base") return isBaseWhy(why) ? why : "internal";
-  if (chain === "solana") return typeof why === "string" && /^[a-z0-9:-]{1,40}$/.test(why) ? why : "internal";
+  // ۲۱ دسامبر: A-Z هم — verdict_sol «rpc:getBalance:429» می‌دهد و همه «internal» ذخیره می‌شدند
+  if (chain === "solana") return typeof why === "string" && /^[A-Za-z0-9:-]{1,40}$/.test(why) ? why : "internal";
   return "internal";
 }
 
