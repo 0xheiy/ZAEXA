@@ -1183,7 +1183,7 @@ ok(res.status === 200, "index.html must still be served");
     const png = new Uint8Array(await res.arrayBuffer());
     await Promise.all(pending);
     ok(res.status === 200 && res.headers.get("content-type") === "image/png", "[og token logo] route did not answer an image/png (" + res.status + ")");
-    ok(res.headers.get("cache-control") === "public, max-age=900", "[og token logo] cache-control: " + res.headers.get("cache-control"));
+    ok(res.headers.get("cache-control") === "public, max-age=60", "[og token logo] a card without a verdict lives 60 s, not 15 min: " + res.headers.get("cache-control"));
     ok(res.headers.get("x-zaexa-logo") === "ok", "[og token logo] a baseline JPEG must give X-Zaexa-Logo: ok, got " + res.headers.get("x-zaexa-logo"));
     const dec = decodePng(png);
     ok(dec.problems.length === 0, "[og token logo] route output is not a valid PNG: " + dec.problems.join("; "));
@@ -2604,6 +2604,21 @@ function isSolidlyReqId(id) { return PROBE_KIND_BY_ID.get(id) === "SOLIDLY"; }
         return vs.VD_SOL_WHY.includes(s.slice(0, i));
     }
     return vs.VD_SOL_WHY.includes(s);
+  }
+
+  // ۲۲ دسامبر — خودِ wSOL: SOL→USDC→SOL فقط quote، هرگز SOL→SOL و هرگز nosell
+  {
+    const run = async (second) => { const seen = [];
+      const res = await vs.fetchVerdictSol(vs.SOL_MINT_ADDR, opts({ fetchImpl: async (u) => {
+        const q = new URL(String(u)).searchParams; seen.push(q.get("inputMint").slice(0, 4) + ">" + q.get("outputMint").slice(0, 4) + ":" + q.get("amount"));
+        const inLam = Math.round(vs.VD_SOL_NOTIONAL_SOL * 1e9);
+        if (seen.length === 1) return new Response(JSON.stringify({ outAmount: "777" }), { status: 200 });
+        return second(inLam); } })); return [res, seen]; };
+    const [r1, s1] = await run((lam) => new Response(JSON.stringify({ outAmount: String(Math.round(lam * 0.998)) }), { status: 200 }));
+    ok(r1.v === "sell" && r1.basis === "quote" && r1.ret === 99.8, "[review 1222] wSOL verdict from SOL→USDC→SOL quotes, got " + JSON.stringify(r1));
+    ok(s1.length === 2 && s1[0].startsWith("So11>EPjF:") && s1[1] === "EPjF>So11:777", "[review 1222] wSOL never asks SOL→SOL, got " + s1);
+    const [r2] = await run(() => new Response("{}", { status: 400 }));
+    ok(r2.v === null && isFrozenWhy(r2.why), "[review 1222] a failed wSOL quote is unknown, got " + JSON.stringify(r2));
   }
 
   // الف) مسیرِ سبز — رفت‌وبرگشت موفق *و* کنترل (فقط‌فروش) شکست می‌خورد
@@ -4758,6 +4773,37 @@ const REPORT_LOCS_EXPECTED = expectedReportLocs();
       if (savedC === undefined) delete globalThis.caches; else globalThis.caches = savedC;
     }
     console.log("[own quota] /sol/quote, /sol/swap, /sol/rpc and uncached /cg/mcap refuse other sites (403, no upstream); /v4/keys never indexes for them; misses stay out of KV; hourly caps: v4 " + X.V4_ONDEMAND_PER_HOUR + ", keyed CoinGecko " + X.CG_KEYED_PER_HOUR);
+  }
+  // ---- ۲۲ دسامبر: [review 1222] ----
+  {
+    const X = await import("./index.js");
+    const savedF = globalThis.fetch;
+    try {
+      // سندِ رابین‌هودِ ناخوانا → ۵۰۳؛ غایب → ۲۰۰ِ خالی
+      for (const kvB of [{ get: async () => { throw new Error("down"); } }, { get: async () => "{bad" }, { get: async () => '{"rows":5}' }]) {
+        const r1 = await call("/report/robinhood/2026-12-15.json", { method: "GET" }, { ASSETS, ZX_KV: kvB });
+        ok(r1.status === 503 && r1.headers.get("cache-control") === "no-store", "[review 1222] unreadable Robinhood doc must be 503 no-store, got " + r1.status);
+      }
+      const r2 = await call("/report/robinhood/2026-12-15.json", { method: "GET" }, { ASSETS, ZX_KV: { get: async () => null } });
+      ok(r2.status === 200, "[review 1222] a missing Robinhood doc stays 200");
+      // sendTransaction: اولی بی‌جواب، دومی «رد» → نامعلوم (…:0)، نه رد؛ همه سالم ولی رد → همان کد و detail
+      const send = (seq) => { let n = 0; globalThis.fetch = async () => { const s = seq[Math.min(n++, seq.length - 1)]; if (s === "throw") throw new Error("t/o"); return new Response(JSON.stringify(s), { status: 200 }); };
+        return call("/sol/rpc", { method: "POST", headers: { "cf-connecting-ip": "198.18.9." + Math.floor(Math.random() * 250) }, body: JSON.stringify({ method: "sendTransaction", params: ["AQID", { encoding: "base64", skipPreflight: false, maxRetries: 3 }] }) }, { ASSETS }); };
+      const rej = { error: { code: -32002, data: { err: "BlockhashNotFound" } } };
+      const s1 = await (await send(["throw", rej])).json(), s2 = await (await send([rej])).json();
+      ok(s1.error === "rpc:sendTransaction:0" && s1.detail === undefined, "[review 1222] a refusal after a silent RPC is unknown, got " + JSON.stringify(s1));
+      ok(s2.error === "rpc:sendTransaction:-32002" && s2.detail.err.includes("BlockhashNotFound"), "[review 1222] a plain refusal keeps its reason, got " + JSON.stringify(s2));
+      // /gt پشتِ رله‌ای که جواب نمی‌دهد: تماس signal دارد
+      let sigs = 0; globalThis.fetch = async (u, i) => { if (i && i.signal) sigs++; return new Response('{"data":[]}', { status: 200 }); };
+      await call("/gt/networks/base/tokens/0x7777777777777777777777777777777777777777", { method: "GET" }, { ASSETS });
+      ok(sigs === 1, "[review 1222] /gt upstream call must carry a timeout signal, got " + sigs);
+      // انتقالِ بی‌مقدار → unreadable
+      const t = (h, v) => ({ hash: h, value: v, rawContract: {} });
+      ok(X.pnlJoin([t("0x1", null), t("0x2", 5)], [], [], [], 1).unreadable === 1, "[review 1222] an unreadable transfer is counted, not dropped");
+      const k = await call("/cmc/kline?chain=base&address=0x7777777777777777777777777777777777777777&tf=1D", { method: "GET", headers: { origin: "https://evil.example" } }, { ASSETS, CMC_KEY: "K" });
+      ok(k.status === 403, "[review 1222] /cmc/kline refuses other sites, got " + k.status);
+    } finally { globalThis.fetch = savedF; }
+    console.log("[review 1222] Robinhood doc unreadable -> 503; sendTransaction refusal after a silent RPC -> unknown; /gt calls carry a timeout; unreadable transfers counted; /cmc/kline own-site only");
   }
   console.log("[v4 keys] GET /v4/keys/<token> returns at most 8 PoolKeys (currency0/1, fee, tickSpacing, hooks) from the v4 index, indexes once when absent, 400 bad address, GET only, rate limited, public max-age=300 on success, no URL or key in the body");
 }
@@ -18215,7 +18261,8 @@ console.log(fails === 0
     ok(calls4.length === 1 && Date.now() - tt <= 700, "[v4 rpc split] when the timeout leaves no room for 800ms + a retry there is no retry, got " + calls4.length);
     // اولین تلاش کند (تایم‌اوتِ باقی‌مانده کوچک) → تلاشِ دوم هم از سقف بیرون نمی‌زند
     calls4.length = 0;
-    globalThis.fetch = async () => { calls4.push(Date.now()); await new Promise((r) => setTimeout(r, 600)); return new Response("rate", { status: 429 }); };
+    globalThis.fetch = async (u, i) => { calls4.push(Date.now()); // مثلِ fetchِ واقعی: abort قطعش می‌کند (۶۰۰+۸۰۰ درست لبِ مرزِ ۱۰۰ms است)
+      await new Promise((r, j) => { setTimeout(r, 600); if (i && i.signal) i.signal.addEventListener("abort", () => j(new Error("aborted"))); }); return new Response("rate", { status: 429 }); };
     tt = Date.now();
     await rpcCallBase("eth_getLogs", [{}], 1500, [], v4.V4_LOGS_ONLY_RPCS, 800);
     ok(Date.now() - tt <= 1500 + 100, "[v4 rpc split] a slow 429 never pushes the total past the timeout, got " + (Date.now() - tt));
@@ -21598,6 +21645,42 @@ await runBadgesCases(ok, worker);
     let threw = false;
     try { await rr.runRhReportPass(deps(bad, [{ ok: true, rows: [pool({ token: A(0x5003), n: 1 })] }]).d); } catch (e) { threw = true; }
     ok(!threw, T("a failing KV never makes the pass throw"));
+    /* ۲۲ دسامبر — [kv overwrite]: خواندنِ ناموفقِ سندِ امروز هرگز آن را با سندِ تازه عوض نمی‌کند (رابین‌هود و Base)؛
+       یک خطای لحظه‌ای با تلاشِ دوباره رد می‌شود */
+    {
+      const flaky = (kv0, key, fails) => { const g = kv0.get; let n = 0; const puts = [];
+        return { puts, get: async (k) => { if (k === key && n++ < fails) throw new Error("kv down"); return g(k); }, put: async (k, v, o) => { puts.push(k); return kv0.put(k, v, o); }, m: kv0.m }; };
+      const K = "report-rh:" + DATE, OLDROW = { address: A(0x5201), v: "sell" };
+      const seed = () => mkKv({ [K]: JSON.stringify({ date: DATE, generatedAt: "x", chains: ["robinhood"], checked: 1, rows: [OLDROW] }) });
+      const pg = [{ ok: true, rows: [pool({ token: A(0x5202), n: 1 })] }];
+      const dead = flaky(seed(), K, 9), ed = deps(dead, pg);
+      await rr.runRhReportPass(ed.d);
+      ok(dead.puts.length === 0 && ed.calls.pages.length === 0 && JSON.parse(dead.m.get(K)).rows.length === 1, T("[kv overwrite] rh: an unreadable doc stops the pass before any work, nothing written: " + dead.puts));
+      const blip = flaky(seed(), K, 1);
+      await rr.runRhReportPass(deps(blip, pg).d);
+      ok(JSON.parse(blip.m.get(K)).rows.map((r) => r.address).join() === [A(0x5202), OLDROW.address].join() || JSON.parse(blip.m.get(K)).rows.length === 2, T("[kv overwrite] rh: one blip is retried and both rows survive"));
+
+      const R = await import("./report.js");
+      const tok = "0x" + "ab".repeat(20), old = "0x" + "cd".repeat(20), RK = R.reportKey(DATE);
+      const bpool = { attributes: { pool_created_at: "2026-12-12T11:00:00Z", reserve_in_usd: "9000", base_token_price_usd: "1", address: "0x" + "12".repeat(20) },
+        relationships: { base_token: { data: { id: "base_" + tok } }, quote_token: { data: { id: "base_0x4200000000000000000000000000000000000006" } }, dex: { data: { id: "uniswap_v3" } } } };
+      const run = async (key, fails) => {
+        const kv = flaky(mkKv({ [RK]: JSON.stringify({ date: DATE, generatedAt: "x", chains: ["base"], checked: 1, rows: [{ chain: "base", address: old, v: "sell" }] }),
+          [R.PAIRS_KEY_BASE]: JSON.stringify([{ chain: "base", address: old, v: "sell" }]) }), key, fails);
+        const res = await R.runReportPass({ kv, fetchPools: async () => [bpool], metaOf: async () => ({ meta: { symbol: "T", name: "T", priceUsd: 1, decimals: 18 }, why: null }),
+          verdictOf: async () => ({ v: "sell", why: null }), now: () => NOW, sleep: async () => {} });
+        return { kv, res, doc: JSON.parse(kv.m.get(RK)).rows.length, ring: JSON.parse(kv.m.get(R.PAIRS_KEY_BASE)).length };
+      };
+      const good = await run("none", 0);
+      ok(good.doc === 2 && good.ring === 2, T("[kv overwrite] base control: the new row joins the old one, got " + good.doc + "/" + good.ring));
+      for (const key of [RK, R.PAIRS_KEY_BASE]) {
+        const bad1 = await run(key, 9);
+        ok(bad1.kv.puts.length === 0 && bad1.doc === 1 && bad1.ring === 1, T("[kv overwrite] base: unreadable " + key + " writes nothing, got " + bad1.kv.puts));
+        const b1 = await run(key, 1);
+        ok(b1.doc === 2 && b1.ring === 2, T("[kv overwrite] base: one blip on " + key + " is retried"));
+      }
+      console.log("[kv overwrite] an unreadable report doc or pairs ring is never replaced by a fresh one (Base/Solana and Robinhood); one blip is retried");
+    }
     let threw2 = false;
     try { await rr.runRhReportPass({ kv: mkKv(), fetchPoolsPage: async () => { throw new Error("x"); }, metaOf: null, verdictOf: null, now: () => NOW, sleep: async () => {} }); } catch (e) { threw2 = true; }
     ok(!threw2, T("a throwing pool fetch never makes the pass throw"));

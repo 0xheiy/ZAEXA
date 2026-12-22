@@ -599,6 +599,20 @@ async function safeKvGetJson(kv, key) {
   }
 }
 
+/* ۲۲ دسامبر (تصمیمِ حسام) — خواندنی که نتیجه‌اش دوباره *روی همان کلید* نوشته می‌شود. «نتوانستیم بخوانیم» ≠ «خالی است»:
+   با safeKvGetJson یک خطای لحظه‌ایِ KV سندِ امروز را null می‌کرد و نوشتنِ بعدی همه‌ی ردیف‌های قبلیِ روز را پاک می‌کرد.
+   یک تلاشِ دوباره؛ باز پرتاب شد → { ok:false } و کالر نباید بنویسد. JSONِ خراب با تلاشِ دوباره درست نمی‌شود و چیزی برای
+   نگه‌داشتن ندارد → ok با null (وگرنه آن روز تا نیمه‌شب قفل می‌ماند). */
+export async function kvReadForUpdate(kv, key) {
+  for (let i = 0; i < 2; i++) {
+    let raw;
+    try { raw = await kv.get(key); } catch (e) { continue; }
+    if (typeof raw !== "string") return { ok: true, value: null };
+    try { return { ok: true, value: JSON.parse(raw) }; } catch (e) { return { ok: true, value: null }; }
+  }
+  return { ok: false, value: null };
+}
+
 async function safeKvPutJson(kv, key, value) {
   try {
     await kv.put(key, JSON.stringify(value));
@@ -798,7 +812,10 @@ export async function runReportPass({
       candidates.push(t);
     }
 
-    const prevPairsRows = (await safeKvGetJson(kv, PAIRS_KEY_BASE)) || [];
+    // حلقه پایین‌تر بازنویسی می‌شود؛ ناخوانا → همین‌جا بایست (هم حلقه پاک نشود، هم توکنِ تکراری چک نشود)
+    const pairsRead = await kvReadForUpdate(kv, PAIRS_KEY_BASE);
+    if (!pairsRead.ok) return { checked: 0, added: 0 };
+    const prevPairsRows = pairsRead.value || [];
     const prevPairsArr = Array.isArray(prevPairsRows) ? prevPairsRows : [];
     const knownAddr = new Set(
       prevPairsArr.filter((r) => r && typeof r.address === "string").map((r) => r.address),
@@ -928,7 +945,10 @@ export async function runReportPass({
        Base → نوشتن → فالوآپ → رِی‌چک → سولانا است (پایِ سولانا پایین‌تر،
        بعد از رِی‌چک می‌آید — دلیلش کنارِ همان بلوک توضیح داده شده)، پس تا
        همین‌جا فقط همین چیزی است که داریم. */
-    const prevDoc = await safeKvGetJson(kv, reportKey(dateStr));
+    const docRead = await kvReadForUpdate(kv, reportKey(dateStr));
+    // ناخوانا → نه سند نوشته می‌شود نه حلقه، پس همین توکن‌ها در گذرِ بعدی دوباره کاندیدند و هیچ ردیفی گم نمی‌شود
+    if (!docRead.ok) return { checked: 0, added: 0 };
+    const prevDoc = docRead.value;
     const newDoc = mergeReportDoc(prevDoc, dateStr, builtRows, checkedBase, generatedAt);
     // 🔴 حلقه‌ی «تازه‌ها» فقط Base است — سولانا هرگز وارد pairs:base:latest
     // نمی‌شود، حتی وقتی همین گذر ردیفِ سولانایی هم اضافه کرده باشد.
@@ -1235,7 +1255,9 @@ export async function runReportPass({
       };
       if (capProbe !== undefined) passRecord.capProbe = capProbe;
       if (m && typeof m.snapshot === "function") passRecord.sub = m.snapshot();
-      const prevLog = await readPassLog(kv);
+      const logRead = await kvReadForUpdate(kv, PASS_LOG_KEY);
+      if (!logRead.ok) throw new Error("log unreadable");   // ۴۸ رکوردِ قبلی را با یکی عوض نکن
+      const prevLog = Array.isArray(logRead.value) ? logRead.value : [];
       const nextLog = [passRecord, ...prevLog].slice(0, REPORT_PASS_LOG_CAP);
       mStage("kv-write");
       await safeKvPutJson(kv, PASS_LOG_KEY, nextLog);

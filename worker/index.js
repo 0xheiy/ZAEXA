@@ -150,9 +150,12 @@ function usageSnapshot() {
   for (const [r, m] of usageMem.asn) topAsn[r] = [...m].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([asn, n]) => ({ asn, n }));
   return { day: usageMem.day, isolateStartedAt: usageMem.started, counts, topAsn, note: "per-isolate, resets on deploy/evict" };
 }
+const GT_STALL_MS = 8000;
 async function gtUpstream(rest, env, opts) {
   const key = (env && typeof env.CG_KEY === "string" && env.CG_KEY) || "";
-  const sig = opts && opts.signal ? { signal: opts.signal } : {};
+  /* ۲۲ دسامبر: کالرِ بی‌signal (/gt، فهرستِ استخرهای کرون) پشتِ رله‌ای که وصل می‌شود ولی جواب نمی‌دهد تا ابد می‌ماند و هرگز به
+     منبعِ بعدی نمی‌رسید. هر تماس مهلتِ خودش را دارد؛ پرتابش همان مسیرِ «رله پایین است» را می‌رود. */
+  const stallSig = () => (opts && opts.signal ? { signal: opts.signal } : { signal: AbortSignal.timeout(GT_STALL_MS) });
   const dl = opts && opts.dl;
   const rl = relayCfg(env);
   const pc = currentPace();
@@ -162,7 +165,7 @@ async function gtUpstream(rest, env, opts) {
       try {
         if (pc) { await paceSlot(pc); if (dl) dl.arm(); pc.calls++; }
         const res = await fetch(rl.base + "/gt/" + rest,
-          { headers: { accept: "application/json", "x-zaexa-relay": rl.key }, ...sig });
+          { headers: { accept: "application/json", "x-zaexa-relay": rl.key }, ...stallSig() });
         if (res.status === 403 || res.status >= 500) {
           relayDownUntil = Date.now() + RELAY_DOWN_MS;
         } else if (res.status !== 429) {
@@ -192,7 +195,7 @@ async function gtUpstream(rest, env, opts) {
       let res;
       try {
         res = await fetch(UPSTREAM_KEYED + "/" + rest,
-          { headers: { accept: "application/json", "x-cg-demo-api-key": key }, ...sig });
+          { headers: { accept: "application/json", "x-cg-demo-api-key": key }, ...stallSig() });
       } catch (e) { cgUsage(env, uRoute, 0, opts && opts.asn); throw e; }
       cgUsage(env, uRoute, res.status, opts && opts.asn);
       if (res.status === 429 || res.status === 401 || res.status === 403) {
@@ -205,7 +208,7 @@ async function gtUpstream(rest, env, opts) {
       if (opts && opts.signal && opts.signal.aborted) throw e;
     }
   }
-  const res = await fetch(UPSTREAM_FREE + "/" + rest, { headers: { accept: "application/json" }, ...sig });
+  const res = await fetch(UPSTREAM_FREE + "/" + rest, { headers: { accept: "application/json" }, ...stallSig() });
   return { res, src: "gt" };
 }
 
@@ -414,6 +417,7 @@ function foreignSite(request) {
 const HOUR_MS = 3600000;
 const V4_ONDEMAND_PER_HOUR = 30;   // ایندکسِ v4 به درخواستِ بازدیدکننده (هر کدام تا یک نوشتنِ KV از ۱۰۰۰ِ روز)
 const CG_KEYED_PER_HOUR = 30;      // تماسِ کلیددارِ /cg/mcap (سهمیه: ۱۰هزار در ماه)؛ بیشتر از آن بی‌کلید می‌رود
+const CMC_KEYED_PER_HOUR = 60;     // تماسِ کلیددارِ /cmc/kline (فقط پشتیبانِ نمودار)؛ بیشتر از آن بی‌کلید
 const hourSpend = new Map();
 function hourBudgetOk(name, limit, now = Date.now()) {
   let e = hourSpend.get(name);
@@ -2389,6 +2393,7 @@ async function solRpcRoute(request, url, env) {
   if (!solRpcParamsOk(method, params)) return solDone(400, { error: "bad-params" });
 
   const rpcs = solRpcsFor(env);
+  let maybeSent = false;   // ۲۲ دسامبر: یک RPC شاید تراکنش را پخش کرده و بعد بی‌جواب مانده؛ خطای RPCِ بعدی دیگر «رد شد» نیست
   for (let i = 0; i < rpcs.length && i < 3; i++) {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), SOL_RPC_TIMEOUT_MS);
@@ -2402,14 +2407,16 @@ async function solRpcRoute(request, url, env) {
       });
     } catch {
       clearTimeout(timer);
+      maybeSent = true;
       continue;
     }
     clearTimeout(timer);
-    if (res.status !== 200) continue;
+    if (res.status !== 200) { if (res.status >= 500) maybeSent = true; continue; }
     let json;
-    try { json = await res.json(); } catch { continue; }
-    if (!json || typeof json !== "object") continue;
+    try { json = await res.json(); } catch { maybeSent = true; continue; }
+    if (!json || typeof json !== "object") { maybeSent = true; continue; }
     if (json.error) {
+      if (method === "sendTransaction" && maybeSent) return solDone(502, { error: "rpc:sendTransaction:0" });
       const code = typeof json.error === "object" && typeof json.error.code === "number"
         ? json.error.code : 200;
       // ۲۸ سپتامبر — مورد B: پیش‌تر فقط همین کد برمی‌گشت و کلاینت هیچ‌وقت
@@ -2733,7 +2740,8 @@ async function ogTokenRoute(request, url, env, ctx, addr) {
       headers: {
         "content-type": "image/png",
         "content-length": String(png.length),
-        "cache-control": "public, max-age=900",
+        // ۲۲ دسامبر: کارتِ بی‌حکم (مهلت یا ۴۲۹) ۱۵ دقیقه زیرِ همان نشانیِ کارتِ «Sellable» نماند
+        "cache-control": verdict ? "public, max-age=900" : "public, max-age=60",
         "access-control-allow-origin": "*",
         "x-zaexa-logo": OG_LOGO_OUTCOMES.includes(lg.why) ? lg.why : "fetch",
       },
@@ -3474,7 +3482,8 @@ async function buildSitemapTokens(env) {
   for(const network of ["base","solana"]){
     let count=0,netOk=false;
     for(let page=1;page<=SITEMAP_TOKEN_PAGES;page++){
-      let rows;try{rows=await fetchSitemapPoolsPage(page,env,network);succeeded=true;netOk=true;}catch{break;}
+      // صفحه‌ی بعدیِ شکست‌خورده هم یعنی فهرستِ ناقص (قبلاً یک روز کش می‌شد)
+      let rows;try{rows=await fetchSitemapPoolsPage(page,env,network);succeeded=true;netOk=true;}catch{partial=true;break;}
       for(const row of rows){
         const addr=sitemapTokenFromPool(row,network),key=network=== "base"?addr?.toLowerCase():addr;
         if(!addr||seen.has(key)||count>=SITEMAP_TOKEN_CAP)continue;
@@ -3925,7 +3934,10 @@ async function reportRhRoute(request, url, env) {
       const raw = await kv.get(rhReportKey(dateStr));
       const parsed = typeof raw === "string" ? JSON.parse(raw) : null;
       if (parsed && Array.isArray(parsed.rows)) doc = { ...parsed, rows: parsed.rows.map(publishRhRow) };
-    } catch (e) { /* سندِ خالی، هرگز ۵۰۰ */ }
+      else if (typeof raw === "string") throw new Error("shape");
+    } catch (e) {   // ۲۲ دسامبر: همان قاعده‌ی reportDocFor — ناخوانا سندِ خالیِ یک‌روزه نیست
+      return vdDone(503, { error: "report store unreadable" }, { "cache-control": "no-store" });
+    }
   }
   const live = dateStr >= utcDateOf(Date.now());
   return vdDone(200, { ...doc, store: !!kv },
@@ -4579,11 +4591,12 @@ async function cmcKlineRoute(request, url, ctx, env) {
     }
   }
 
+  if (foreignSite(request)) return fail(403, "origin not allowed");   // ۲۲ دسامبر: مثلِ /cg/mcap — فقط جوابِ کش‌شده
   const q = "?platform=" + chain + "&address=" + encodeURIComponent(addr) +
     "&interval=" + interval + "&limit=" + limit + "&unit=usd";
   let body = null, src = "";
   const key = cmcKey(env);
-  if (key) {
+  if (key && hourBudgetOk("cmckey", CMC_KEYED_PER_HOUR)) {
     body = await cmcKlineCall(CMC_KLINE_KEYED + q, { accept: "application/json", "X-CMC_PRO_API_KEY": key });
     if (body) src = "cmc-key";
   }
@@ -4938,7 +4951,8 @@ export function pnlSwapQuote(logs, token, holder, keyOf) {
 // join بر اساس hash — خالص، برای تست
 function pnlJoin(tokIn, tokOut, qIn, qOut, ethUsd, swapLegs) {
   const inM = new Map(), outM = new Map(); // hash → مجموعِ توکن
-  const add = (m, t) => { const a = pnlAmt(t, null); if (a == null) return 0; const h = String(t.hash).toLowerCase(); m.set(h, (m.get(h) || 0) + a); return 1; };
+  let unreadable = 0;   // ۲۲ دسامبر: انتقالِ بی‌مقدار (توکنِ بی‌decimals) بی‌صدا می‌افتاد و سود از تاریخچه‌ی ناقص «کامل» حساب می‌شد
+  const add = (m, t) => { const a = pnlAmt(t, null); if (a == null) { unreadable++; return 0; } const h = String(t.hash).toLowerCase(); m.set(h, (m.get(h) || 0) + a); return 1; };
   let transfers = 0;
   for (const t of tokIn) transfers += add(inM, t);
   for (const t of tokOut) transfers += add(outM, t);
@@ -4977,7 +4991,7 @@ function pnlJoin(tokIn, tokOut, qIn, qOut, ethUsd, swapLegs) {
   boughtTok = b.tok; soldTok = s.tok; unIn = b.un; unOut = s.un; unInTok = b.unTok; unOutTok = s.unTok;
   boughtUsd = b.usd; soldUsd = s.usd;
   const holdingTok = Math.max(0, boughtTok + unInTok - soldTok - unOutTok);
-  return {
+  return { unreadable,
     boughtUsd: boughtUsd == null ? null : pnlR2(boughtUsd), boughtTok: pnlR6(boughtTok),
     soldUsd: soldUsd == null ? null : pnlR2(soldUsd), soldTok: pnlR6(soldTok),
     holdingTok: pnlR6(holdingTok), transfers, unmatchedIn: unIn, unmatchedOut: unOut,
@@ -5028,6 +5042,8 @@ const PNL_SWAP_MAX = 20, PNL_SWAP_IDS_MAX = 8;
 async function pnlSwapLegs(rpcUrl, hashes, token, wallet) {
   const rcs = await pnlRpcBatch(rpcUrl, hashes.map((h) => ["eth_getTransactionReceipt", [h]]));
   if (rcs == null) return null;
+  // tx ها وجود دارند؛ رسیدِ null یعنی خطای همان ردیف (۴۲۹ داخلِ دسته) → ناقص، کالر کش نمی‌کند
+  let holes = rcs.some((r) => r == null);
   const ids = new Set();
   for (const rc of rcs) for (const id of pnlV4SwapIds(rc && rc.logs)) ids.add(id);
   const keyOf = new Map();
@@ -5035,6 +5051,7 @@ async function pnlSwapLegs(rpcUrl, hashes, token, wallet) {
   if (idl.length) {
     const ks = await pnlRpcBatch(rpcUrl, idl.map((id) => ["eth_call", [{ to: PNL_V4_POSM, data: "0x86b6be7d" + id.slice(2, 52).padEnd(64, "0") }, "latest"]]));
     if (ks == null) return null;
+    holes = holes || ks.some((r) => r == null);
     idl.forEach((id, i) => {
       const r = ks[i];
       if (typeof r !== "string" || !/^0x[0-9a-fA-F]{320}$/.test(r)) return;
@@ -5049,6 +5066,7 @@ async function pnlSwapLegs(rpcUrl, hashes, token, wallet) {
     const q = pnlSwapQuote(rc.logs, token, wallet, keyOf);
     if (q && (q.eth > 0 || q.usd > 0)) out.set(h, q);
   });
+  out.holes = holes;
   return out;
 }
 
@@ -5102,12 +5120,13 @@ async function pnlWalletCore(token, wallet, ctx, env) {
   let swapFail = false;
   if (j.unpaid.length > 0 && j.unpaid.length <= PNL_SWAP_MAX) {
     const legs = await pnlSwapLegs(rpcUrl, j.unpaid, token, wallet);
-    if (legs == null) swapFail = true;
+    if (legs == null || legs.holes) swapFail = true;
+    if (legs == null) { /* بی‌داده */ }
     else if (legs.size) j = pnlJoin(a.transfers, b.transfers, c.transfers, d.transfers, ethUsd, legs);
   }
-  const { unpaid: _unpaid, ...jc } = j;
+  const { unpaid: _unpaid, unreadable: _unreadable, ...jc } = j;
   const core = { ...core0, ...jc, sinceBlock: since, noInternal, ethUsd: ethUsd == null ? null : pnlR2(ethUsd),
-    partial: a.more || b.more || c.more || d.more };
+    partial: a.more || b.more || c.more || d.more || j.unreadable > 0 };
   // ناقص (قیمتِ اتر لازم بود و نیامد، یا خواندنِ رسیدها شکست) = شکستِ جزئی: بدونِ کش
   const incomplete = core.boughtUsd == null || core.soldUsd == null || swapFail;
   if (incomplete) return { core, cc: "no-store" };

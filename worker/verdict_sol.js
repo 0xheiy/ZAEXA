@@ -837,6 +837,7 @@ export function simDiagFrom(err, instructions) {
    بازگشت حالا همیشه یک شیء است: { v: "sell" } / { v: "nosell" } برای
    موفقیت (بدونِ کلیدِ why)، یا { v: null, why } برای هر بن‌بست — نگاشتِ
    دقیقِ هر why بالای فایل، کنارِ VD_SOL_WHY، یک‌جا نوشته شده. */
+const VD_SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 export async function fetchVerdictSol(mint, opts) {
   try {
     const o = opts || {};
@@ -863,6 +864,24 @@ export async function fetchVerdictSol(mint, opts) {
     }
     // یک نقطه‌ی واحد برای «نامعلوم» — تا هیچ return بی‌برچسب نماند.
     function unknown(why) { return { v: null, why }; }
+
+    /* ۲۲ دسامبر — خودِ wrapped SOL: مسیرِ پایین SOL→SOL می‌پرسید و Jupiter ۴۰۰ می‌داد، پس صفحه‌ی SOL
+       «نتوانستیم تأیید کنیم» می‌گفت. اینجا فروش به USDC و خریدِ برگشت، هر دو فقط quote (basis:"quote")؛ هرگز nosell. */
+    if (mint === SOL_MINT_ADDR) {
+      const inLam = Math.round(VD_SOL_NOTIONAL_SOL * 1e9);
+      const q = (inputMint, outputMint, amount) => jupCall(fetchImpl, jupBase, "/swap/v1/quote", {
+        query: { inputMint, outputMint, amount: String(amount), slippageBps: "500" } }, timeoutMs, jupKey);
+      if (pastDeadline()) return unknown("deadline");
+      const out = await q(mint, VD_SOL_USDC, inLam);
+      if (!out.ok) return unknown(jupQuoteFailWhy(out, "sell"));
+      if (!out.json || !(Number(out.json.outAmount) > 0)) return unknown("no-route-sell");
+      if (pastDeadline()) return unknown("deadline");
+      const back = await q(VD_SOL_USDC, mint, out.json.outAmount);
+      if (!back.ok) return unknown(jupQuoteFailWhy(back, "buy"));
+      const ret = Math.round((Number(back.json && back.json.outAmount) / inLam) * 1000) / 10;
+      if (!Number.isFinite(ret) || ret <= 0) return unknown("no-route");
+      return { v: "sell", basis: "quote", ret };
+    }
 
     // ۱. موجودیِ SOL فی‌پیر — کمتر از ۱ SOL یعنی این آدرس نمی‌تواند پروب را
     // تامین کند؛ این یک واقعیت درباره‌ی *این آدرس* است، نه درباره‌ی توکن.

@@ -276,7 +276,8 @@ test('resetting token does not unlock a wallet request already in progress', () 
 
 test('token page with missing metadata still initializes the wallet', async () => {
   let initialized = false;
-  const c = context(['openSolanaTokenPage'], {
+  const c = context(['openSolanaTokenPage', 'solPaintTokenMeta'], {
+    gtCoolUntil: 0, GT_COOLDOWN: 20000, solMetaRetry() {}, setTimeout() {}, fmtTkPx: String,
     SOL_APP_TOKEN_LIST: [], solPresetLogo: () => null, solKnownToken: () => null, solJupMeta: async () => null, solNormalizeLegs: async () => false, shortAddr: s => s, solTokenUrl: s => s,
     paintSolAvatar() {}, paintReportNetwork() {}, paintWallet() {}, renderRoundTrip() {}, ev() {}, renderSolStats() {},
     renderSolExit() {}, solPaintSellPill() {}, solTryAutoRestoreName() {},

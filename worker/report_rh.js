@@ -10,7 +10,7 @@
    report:passlog یا کلیدهای tokfacts/badges.
 
    همه‌چیز تزریق‌شدنی است (مثل runReportPass) و تابع هرگز پرتاب نمی‌کند. */
-import { REPORT_MIN_RESERVE_USD, REPORT_PACE_MS, REPORT_PASS_LOG_CAP, utcDateOf } from "./report.js";
+import { REPORT_MIN_RESERVE_USD, REPORT_PACE_MS, REPORT_PASS_LOG_CAP, utcDateOf, kvReadForUpdate } from "./report.js";
 import { RH_VD, RH_VD_WHY } from "./verdict_rh.js";
 
 export const RH_REPORT_CRON = "37 * * * *";
@@ -236,7 +236,10 @@ export async function runRhReportPass({ kv, fetchPoolsPage, metaOf, verdictOf, n
 
     const startMs = now();
     const dateStr = utcDateOf(startMs);
-    const prevDoc = await kvGetJson(kv, rhReportKey(dateStr));
+    // ۲۲ دسامبر: این سند پایین‌تر بازنویسی می‌شود. ناخوانا → گذر همین‌جا می‌ایستد؛ قبلاً null می‌شد و ردیف‌های قبلیِ روز پاک می‌شدند
+    const docRead = await kvReadForUpdate(kv, rhReportKey(dateStr));
+    if (!docRead.ok) return { checked: 0, added: 0 };
+    const prevDoc = docRead.value;
     /* ۲۱ دسامبر (تصمیمِ حسام): سندِ دیروز هم دیده می‌شود، وگرنه توکنی که ۲۳:۳۷ چک شد در اولین گذرِ بعد از نیمه‌شبِ UTC
        دوباره «تازه» می‌آمد و جای یک توکنِ واقعاً تازه را می‌گرفت. سندِ ناخوانای دیروز = فقط مثلِ قبل (بی‌حذف). */
     const ydayDoc = await kvGetJson(kv, rhReportKey(utcDateOf(startMs - 86400000)));
@@ -317,7 +320,9 @@ export async function runRhReportPass({ kv, fetchPoolsPage, metaOf, verdictOf, n
         capAt: m && m.capAt ? m.capAt : null,
       };
       if (m && typeof m.snapshot === "function") rec.sub = m.snapshot();
-      const prevLogRaw = await kvGetJson(kv, RH_PASS_LOG_KEY);
+      const logRead = await kvReadForUpdate(kv, RH_PASS_LOG_KEY);
+      if (!logRead.ok) throw new Error("log unreadable");
+      const prevLogRaw = logRead.value;
       const prevLog = Array.isArray(prevLogRaw) ? prevLogRaw : [];
       mStage("kv-write");
       await kvPutJson(kv, RH_PASS_LOG_KEY, [rec, ...prevLog].slice(0, REPORT_PASS_LOG_CAP));

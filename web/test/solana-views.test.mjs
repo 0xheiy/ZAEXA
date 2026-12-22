@@ -82,7 +82,7 @@ test('flow renders window totals from pool attributes, sample trades and safe po
   const now=Date.now();
   const attrs={address:SOL,name:'<img src=x>',reserve_in_usd:'100',volume_usd:{h1:'1234567.8'},
     transactions:{h1:{buys:60,sells:40,buyers:30,sellers:20}},price_change_percentage:{h1:'-1.5'}};
-  const c=ctx(['renderSolFlow','solFlowTrades'],{gtJson:async url=>url.endsWith('/trades')?
+  const c=ctx(['renderSolFlow','solFlowTrades'],{ebStartSol(){},lgStartSol(){},gtJson:async url=>url.endsWith('/trades')?
     {data:[trade('a',SOL,USDC,now,'8'),trade('b',USDC,SOL,now,'3')]}:
     {data:[{attributes:attrs,relationships:{base_token:{data:{id:'solana_'+USDC}}}}]},
   });await c.renderSolFlow();const html=c.$('flowBody').innerHTML;
@@ -93,7 +93,7 @@ test('flow renders window totals from pool attributes, sample trades and safe po
 });
 test('missing pool attributes render as a dash, never zero',async()=>{
   const now=Date.now();
-  const c=ctx(['renderSolFlow','solFlowTrades'],{gtJson:async url=>url.endsWith('/trades')?
+  const c=ctx(['renderSolFlow','solFlowTrades'],{ebStartSol(){},lgStartSol(){},gtJson:async url=>url.endsWith('/trades')?
     {data:[trade('a',SOL,USDC,now,'8')]}:
     {data:[{attributes:{address:SOL,name:'X',reserve_in_usd:'100',volume_usd:{h1:''},transactions:{h1:{buys:'x'}}},relationships:{base_token:{data:{id:'solana_'+USDC}}}}]},
   });await c.renderSolFlow();const html=c.$('flowBody').innerHTML;
@@ -101,7 +101,7 @@ test('missing pool attributes render as a dash, never zero',async()=>{
   assert.doesNotMatch(html,/flowbar"/);
 });
 test('history outage stays unknown instead of zero activity',async()=>{
-  const c=ctx(['renderSolFlow','solFlowTrades'],{gtJson:async()=>{throw Error('offline');}});
+  const c=ctx(['renderSolFlow','solFlowTrades'],{ebStartSol(){},lgStartSol(){},gtJson:async()=>{throw Error('offline');}});
   await c.renderSolFlow();assert.match(c.$('flowBody').innerHTML,/unknown, not zero/);
 });
 

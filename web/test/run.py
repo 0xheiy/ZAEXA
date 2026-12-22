@@ -11361,6 +11361,7 @@ async def main():
         await check_markets_no_clip(p, errors)
         await check_review_1221(p, errors)
         await check_price_moved(p, errors)
+        await check_review_1222(p, errors)
         await check_stocks_star(p, errors)
         await check_early_buyers(p, errors)
         await check_flow_large_trades(p, errors)
@@ -24949,6 +24950,119 @@ async def check_price_moved(p, errors):
         await b.close()
 
 
+async def check_review_1222(p, errors):
+    """[review 1222] ۲۲ دسامبر — بازبینیِ دوم: ریوِرت، گم‌شدنِ تراکنش، تأیید، رفت‌وبرگشتِ شبکه، موجودیِ نخوانده، طرفِ استخر، مودال‌ها، /exit."""
+    b = await p.chromium.launch()
+    errs = []
+    try:
+        pg = await b.new_page(viewport={"width": 1240, "height": 1000})
+        pg.on("pageerror", lambda e: errs.append("PAGEERROR %s" % e))
+        await pg.goto(URL)
+        await pg.wait_for_function("() => typeof E !== 'undefined' && E && typeof DEXES !== 'undefined' && typeof waitOutcome === 'function'", timeout=20000)
+        await pg.evaluate(RH_WALLET_JS)
+        await pg.fill("#amtIn", "0.01")
+        await pg.wait_for_function("() => currentPlan && currentPlan.parts && currentPlan.parts.length > 0 && !busy", timeout=20000)
+        sw = await pg.evaluate(r"""async () => {
+            const real = E.Contract, realErr = console.error, lose = sendOrLoseTrack, moved = balanceMoved; console.error = () => {};
+            const sleep = ms => new Promise(r => setTimeout(r, ms)), out = {};
+            const run = async (name, waitErr, opt) => {
+                $("amtIn").value = "0.01"; scheduleQuote();
+                for (let i = 0; i < 200 && !currentPlan; i++) await sleep(50);
+                E.Contract = function () { const send = async () => ({hash: "0x" + "ab".repeat(32), wait: async () => { throw waitErr; }});
+                    send.staticCall = async () => 1n; send.estimateGas = async () => 21000n; return {executeSwap: send}; };
+                if (opt === "lost") { sendOrLoseTrack = async () => null; balanceMoved = async () => false; }
+                await doSwap(); sendOrLoseTrack = lose; balanceMoved = moved; E.Contract = real;
+                out[name] = {t: $("notices").innerText.replace(/\s+/g, " ").slice(0, 160), amt: $("amtIn").value};
+            };
+            try {
+                await run("revert", Object.assign(new Error("x"), {code: "CALL_EXCEPTION", receipt: {status: 0}}));
+                await run("speedup", Object.assign(new Error("x"), {code: "TRANSACTION_REPLACED", reason: "repriced", receipt: {status: 0}}));
+                await run("cancel", Object.assign(new Error("x"), {code: "TRANSACTION_REPLACED", reason: "cancelled", receipt: {status: 1}}));
+                await run("unread", new Error("network"));
+                await run("lost", null, "lost");
+            } finally { E.Contract = real; console.error = realErr; sendOrLoseTrack = lose; balanceMoved = moved; }
+            return out; }""")
+        assert sw["revert"]["t"].startswith("Reverted") and sw["speedup"]["t"].startswith("Reverted"), "[review 1222 revert] a reverted swap must say Reverted: %s" % sw
+        assert "Replaced or cancelled" in sw["cancel"]["t"], "[review 1222 cancel] %s" % sw
+        assert "could not be read" in sw["unread"]["t"] and sw["unread"]["amt"] == "", "[review 1222 unread] %s" % sw
+        assert "Still unknown" in sw["lost"]["t"] and sw["lost"]["amt"] == "", "[review 1222 lost] the form must be emptied: %s" % sw
+        ap = await pg.evaluate(r"""async () => {
+            const lose = sendOrLoseTrack, wait = waitForAllowance; let tokOk = null;
+            const real = E.Contract; E.Contract = function () { return {approve: async () => null, allowance: async () => 0n}; };
+            $("amtIn").value = "5"; tokenIn = BASE_TOKENS.find(t => t.symbol === "USDC"); const mine = tokenIn;
+            sendOrLoseTrack = async () => null; waitForAllowance = async (m, ms, t) => { tokOk = t === mine; tokenIn = BASE_TOKENS.find(x => x.symbol === "WETH"); return true; };
+            try { await doApprove(); } finally { sendOrLoseTrack = lose; waitForAllowance = wait; E.Contract = real; }
+            return [tokOk, busy, $("notices").innerText]; }""")
+        assert ap[0] is True and ap[1] is False and "USDC approved" in ap[2], "[review 1222 approve] the approved token is named and the button is free: %s" % ap
+        bm = await pg.evaluate("""async () => { const rb = refreshBalances, st = setTimeout; const T = {address: '0x' + '9'.repeat(40)}, k = balKey(T); window.setTimeout = (f, ms) => st(f, Math.min(ms, 5));
+            try { refreshBalances = async () => { balances[k] = 5n; }; const down = await balanceMoved(T, 9n, 0.05); refreshBalances = async () => { balances[k] = 12n; }; return [down, await balanceMoved(T, 9n, 0.5)]; } finally { refreshBalances = rb; window.setTimeout = st; } }""")
+        assert bm == [False, True], "[review 1222 moved] only an increase proves delivery: %s" % bm
+        wr = await pg.evaluate("""async () => { tokenIn = BASE_TOKENS.find(t => t.native); tokenOut = BASE_TOKENS.find(t => t.symbol === 'WETH'); mode = 'targetOut'; $('amtOut').value = '1.5'; await runQuote(); const r = [$('amtIn').value, $('notices').innerText, $('actBtn').textContent]; mode = 'exactIn'; return r; }""")
+        assert wr[0] == "1.5" and "this is a wrap" in wr[1] and wr[2] in ("Wrap to WETH", "Insufficient ETH"), "[review 1222 wrap] %s" % wr
+        fo = await pg.evaluate("""async () => { const o = [], keep = balances; const show = async () => { await renderFolio(); return $('folioBody').innerText; };
+            balances = {}; balRead = null; o.push(await show()); balRead = {acc: account, missed: 7}; o.push(await show()); balRead = {acc: account, missed: 0}; o.push(await show()); balances = keep; return o; }""")
+        assert "Reading your balances" in fo[0] and "unknown, not zero" in fo[1] and "No balances found" in fo[2], "[review 1222 folio] %s" % fo
+        fl = await pg.evaluate("""() => { const key = a => a.toLowerCase(), row = {relationships: {base_token: {data: {id: 'base_0xAA'}}}}, a = {transactions: {h1: {buys: 9, sells: 2, buyers: 7, sellers: 1}}, price_change_percentage: {h1: '3'}};
+            const p = fbPoolAttrs(row, a, 'base', key), same = fbForToken(p, '0xaa'), other = fbForToken(p, '0xbb'); return [same.transactions.h1.buyers, same.price_change_percentage.h1, other.transactions.h1.buyers, other.transactions.h1.sells, other.price_change_percentage, fbForToken(a, '0xbb').transactions.h1.buyers]; }""")
+        assert fl == [7, "3", 1, 9, None, 7], "[review 1222 side] buyers of the pool's other token are swapped, its change is unknown: %s" % fl
+        ss = await pg.evaluate("""() => { const i = $('slipCustom'), set = v => { i.value = v; i.dispatchEvent(new Event('input')); }; set('3'); set('60'); saveSwapSettings(); const a = JSON.parse(localStorage.getItem(SWAP_LS_KEY)).custom;
+            localStorage.setItem(SWAP_LS_KEY, JSON.stringify({bps: 600, custom: '60', deadline: 3, unlim: false})); slippageBps = 50; loadSwapSettings(); return [a, slippageBps, i.value]; }""")
+        assert ss == ["3", 600, "6"], "[review 1222 slip save] a rejected value never replaces the active slippage: %s" % ss
+        # رفت‌وبرگشتِ شبکه بیرون از نمای Swap
+        rt = await pg.evaluate("""async () => { const lc = loadChart, rs = runScan, n = {c: 0, s: 0}; loadChart = () => { n.c++; }; runScan = () => { n.s++; };
+            tokenIn = BASE_TOKENS.find(t => t.native); tokenOut = BASE_TOKENS.find(t => t.symbol === 'USDC'); $('amtIn').value = '0.02'; localStorage.removeItem(SWAP_LS_KEY);
+            try { setView('faq'); setChain('solana'); setChain('base'); } finally { loadChart = lc; runScan = rs; }
+            for (let i = 0; i < 200 && !currentPlan; i++) await new Promise(r => setTimeout(r, 50));
+            setView('swap'); return [n.c, n.s, !!currentPlan]; }""")
+        assert rt[0] >= 1 and rt[1] >= 1 and rt[2], "[review 1222 round trip] Base → Solana → Base reloads chart, scan and quote: %s" % rt
+        # مودال: نقش، تله‌ی Tab، برگشتِ فوکوس
+        await pg.evaluate("() => { const t = document.querySelector('.tokbtn'); t.focus(); openPicker('in'); }")
+        await pg.wait_for_timeout(120)
+        md = await pg.evaluate("() => [document.querySelector('#tokOv [role=dialog]').getAttribute('aria-modal'), tokClose.getAttribute('aria-label'), document.activeElement.id]")
+        await pg.focus("#tokClose"); await pg.keyboard.press("Shift+Tab")
+        inside = await pg.evaluate("() => !!document.activeElement.closest('#tokOv')")
+        await pg.keyboard.press("Escape"); await pg.wait_for_timeout(80)
+        back = await pg.evaluate("() => document.activeElement.classList.contains('tokbtn')")
+        assert md == ["true", "Close", "tokSearch"] and inside and back, "[review 1222 modal] role, focus trap, focus return: %s %s %s" % (md, inside, back)
+        ti = await pg.evaluate("() => { document.title = 'AERO — x · Zaexa'; setView('swap'); const o = [document.title]; setView('exit'); o.push(document.title); setView('faq'); o.push(document.title); return o; }")
+        assert ti == ["Zaexa", "Exit value — Zaexa", "Zaexa"], "[review 1222 title] %s" % ti
+        mr = await pg.evaluate("""async () => { const f = fetchSolMeta, tp = tokenPage; let n = 0; const M = 'So11111111111111111111111111111111111111112', id = x => document.getElementById(x).textContent;
+            tokenPage = true; solMintCur = M; $('tk-px').textContent = '—'; fetchSolMeta = async () => { n++; return {symbol: 'SOL', name: 'Wrapped SOL', price_usd: '57.9', decimals: 9}; };
+            try { solMetaWait = M; gtCoolDone(); await new Promise(r => setTimeout(r, 50)); gtCoolDone(); const o = [id('tk-px'), id('tk-sym'), n, solMetaWait]; solMetaWait = 'other'; gtCoolDone(); await new Promise(r => setTimeout(r, 20)); o.push(n); return o; } finally { fetchSolMeta = f; tokenPage = tp; } }""")
+        assert mr == ["$57.9", "SOL", 1, None, 1], "[review 1222 sol meta] a busy price source is asked once more after the back-off: %s" % mr
+        await pg.close()
+        srv, origin = rh_srv()
+        try:
+            pg = await b.new_page()
+            await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin) else r.abort())
+            await pg.add_init_script("try { localStorage.setItem('zaexa.chain.v1', 'robinhood'); } catch (e) {}")
+            await pg.route(origin + "/exit/0x**", lambda r: r.fulfill(path=os.path.join(HERE, "harness.html"), content_type="text/html"))
+            await pg.goto(origin + "/exit/0x" + "1" * 40)
+            await pg.wait_for_function("() => typeof activeChain !== 'undefined'", timeout=20000)
+            ex = await pg.evaluate("() => [BOOT_RH, CHAIN.id, activeChain, document.documentElement.hasAttribute('data-rh')]")
+            assert ex == [False, 8453, "base", False], "[review 1222 exit] a shared /exit/<wallet> link opens on Base even when Robinhood is the saved chain: %s" % ex
+            await pg.close()
+            # عنوانِ سرور روی /t/ و /exit دست‌نخورده می‌ماند (گوگل همین DOM را می‌بیند)
+            doc = open(os.path.join(HERE, "harness.html"), encoding="utf-8").read().replace("<title>Zaexa</title>", "<title>SERVER TITLE</title>", 1)
+            assert "SERVER TITLE" in doc
+            for path in ("/t/0x940181a94A35A4569E4529A3CDfB74e38FD98631", "/t/" + "J" * 43, "/exit", "/exit/0x" + "1" * 40):
+                pg = await b.new_page()
+                await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin) else r.abort())
+                await pg.route(origin + path, lambda r: r.fulfill(body=doc, content_type="text/html"))
+                await pg.goto(origin + path)
+                await pg.wait_for_function("() => window.__zxEnd === 1 && typeof activeChain !== 'undefined'", timeout=20000)
+                await pg.wait_for_timeout(1200)
+                got = await pg.title()
+                assert got == "SERVER TITLE", "[review 1222 title] %s must keep the server's title, got %r" % (path, got)
+                await pg.close()
+        finally:
+            srv.shutdown()
+        assert not errs, "[review 1222] page errors: %s" % errs
+        print("[review 1222] reverted / sped-up / cancelled swaps are named, lost ones empty the form; approval names its own token; unread balances are not zero; pool side respected; slippage save; Base→Solana→Base reloads; dialogs trap and return focus; /exit/<wallet> ignores a saved Robinhood")
+    finally:
+        await b.close()
+
+
 async def check_markets_no_clip(p, errors):
     """[markets no clip] Bound the last column and actions by the visible card, with the two-column cards (no table) from 761 to 1120px."""
     srv, origin = we_serve()
@@ -25176,8 +25290,8 @@ async def check_footer_columns(p, errors):
         pg = await env.open("", path="/pairs", board=False); await pg.wait_for_timeout(500)
         results["pairs"] = await pg.evaluate(FOOT_JS); await pg.context.close()
         want_hrefs = {
-            "landing": [["/app", "/app#flow", "/pairs", "/app#stocks"], ["/exit", "/report", "/app#folio", "/api"], ["/app#faq", None, "https://github.com/0xheiy/ZAEXA", "https://www.geckoterminal.com"], ["https://t.me/zaexadex", "https://x.com/zaexadex", "/app"]],
-            "report": [["/app", "/app#flow", "/pairs", "/app#stocks"], ["/exit", "/report", "/app#folio", "/api"], ["/app#faq", None, "https://github.com/0xheiy/ZAEXA", "https://www.geckoterminal.com"], ["https://t.me/zaexadex", "https://x.com/zaexadex", "/app"]],
+            "landing": [["/app", "/app#flow", "/pairs", "/app#stocks"], ["/exit", "/report", "/app#folio", "/api"], ["/app#faq", None, "https://github.com/0xheiy/ZAEXA", "https://www.geckoterminal.com"], ["https://t.me/zaexadex", "https://x.com/zaexadex", "mailto:zaexadex@gmail.com"]],
+            "report": [["/app", "/app#flow", "/pairs", "/app#stocks"], ["/exit", "/report", "/app#folio", "/api"], ["/app#faq", None, "https://github.com/0xheiy/ZAEXA", "https://www.geckoterminal.com"], ["https://t.me/zaexadex", "https://x.com/zaexadex", "mailto:zaexadex@gmail.com"]],
             "app": [["#swap", "#flow", "/pairs", "#stocks"], ["/exit", "/report", "#folio", "/api"], ["#faq", None, "https://github.com/0xheiy/ZAEXA", "https://www.geckoterminal.com"], ["https://t.me/zaexadex", "https://x.com/zaexadex", None]],
             "pairs": [["/app#swap", "/app#flow", "/pairs", "/app#stocks"], ["/exit", "/report", "/app#folio", "/api"], ["/app#faq", None, "https://github.com/0xheiy/ZAEXA", "https://www.geckoterminal.com"], ["https://t.me/zaexadex", "https://x.com/zaexadex", "mailto:zaexadex@gmail.com"]],
         }

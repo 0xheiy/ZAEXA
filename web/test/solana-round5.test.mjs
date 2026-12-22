@@ -181,11 +181,11 @@ test('swap-complete summary uses the executed quote with correct decimals; gain 
   const q = { inputMint: USDC, outputMint: SOL, inAmount: '2300000', outAmount: '14500000', swapMode: 'ExactIn' };
   const c = load(['solFmtAmount', 'solFormatUnits', 'solDirectGainPct', 'solSnapshotDone'], {
     solQuote: q, solDirectQuote: { q, j: { outAmount: '14400000' } },
-    solInputDecimals: () => 6, solOutputDecimals: () => 9, solInputSymbol: () => 'USDC', solOutputSymbol: () => 'SOL',
+    solLogoCache: {}, solRefLogo: null, solKnownToken: () => null, solTokenLogoUrl: null, solRefMint: SOL, solMintCur: SOL, solRouteLabel: () => 'r', solInputMint: () => USDC, solOutputMint: () => SOL, solInputDecimals: () => 6, solOutputDecimals: () => 9, solInputSymbol: () => 'USDC', solOutputSymbol: () => 'SOL',
   });
   const s = c.solSnapshotDone();
-  assert.equal(s.paidTxt, '2.3 USDC');
-  assert.equal(s.gotTxt, '≈ 0.0145 SOL');
+  assert.equal(s.paidAmt + ' ' + s.paidSym, '2.3 USDC');
+  assert.equal(s.gotAmt + ' ' + s.gotSym, '0.0145 SOL');
   assert.equal(s.vs, '+0.69% vs best single pool');
   c.solDirectQuote = { q, j: { outAmount: '14600000' } };
   assert.equal(c.solSnapshotDone().vs, null);
@@ -197,7 +197,7 @@ test('swap-complete summary uses the executed quote with correct decimals; gain 
 // ---- 6: BlockhashNotFound ----
 function sendCtx(sendOutcomes) {
   const log = { rpc: [], notices: [], built: 0, signs: 0 };
-  const c = load(['solMapSendError', 'solSendAndHandle', 'solSendSignedWithRetry'], {
+  const c = load(['solMapSendError', 'solSendUnknown', 'solSendAndHandle', 'solSendSignedWithRetry'], {
     solBytesToB64: b => 'B64:' + b[0], solBs58Encode: b => 'SIG' + b[0],
     solRpcCall: async (method, params) => {
       log.rpc.push([method, params]);
@@ -234,6 +234,16 @@ test('other send errors are never retried', async () => {
   const { c, log, signer } = sendCtx(['{"InstructionError":[1,{"Custom":9}]}']);
   await assert.rejects(() => c.solSendSignedWithRetry({}, 'ctx', signer, new Uint8Array([1, 9, 9]), 'x'), e => e.sendMapped);
   assert.equal(log.built, 0); assert.equal(log.signs, 0); assert.equal(log.rpc.length, 1);
+});
+
+// ---- ۲۲ دسامبر: جوابِ نرسیده «رد شد» نیست ----
+test('[send unknown] a timeout, dead RPCs or "already processed" is followed by its signature; a real refusal is not', () => {
+  const c = load(['solSendUnknown'], { TypeError }), u = (m, err) => c.solSendUnknown(Object.assign(new Error(m), err ? { rpcDetail: { err } } : {}));
+  for (const m of ['timeout', 'rpc:sendTransaction:0', 'rpc:502', 'rpc:504']) assert.equal(u(m), true, m);
+  assert.equal(u('rpc:sendTransaction:-32002', '"AlreadyProcessed"'), true);
+  assert.equal(c.solSendUnknown(new TypeError('Failed to fetch')), true);
+  for (const m of ['too many requests', 'origin-not-allowed', 'bad-params', 'rpc:sendTransaction:-32002', 'rpc:429']) assert.equal(u(m), false, m);
+  assert.equal(u('rpc:sendTransaction:-32002', '{"InstructionError":[1,{"Custom":6001}]}'), false);
 });
 
 // ---- ۴ اکتبر: شکستِ شبیه‌سازی با تأییدِ کاربر ----
