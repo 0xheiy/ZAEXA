@@ -6665,7 +6665,7 @@ async def check_stocks_sol(p, errors):
     assert rq["tokensAll"] == 1 and rq["tokens"] == 1 and rq["pools"] == 1 and rq["rpc"] == 9, "[stocks sol requests] exactly one tokens/multi (all 25 mints), one pools/multi, nine single eth_call requests: %s" % {k: rq[k] for k in ("tokensAll", "tokens", "pools", "rpc")}
     assert rq["quote"] == 0, "[stocks sol requests] loading the view must not call /sol/quote (%d calls)" % rq["quote"]
     assert rq["batches"] == 0, "[stocks sol requests] the Solana path must not use ethers/multicall (%d multicall batches)" % rq["batches"]
-    assert rq["tokensUrl"].endswith("/networks/solana/tokens/multi/" + ",".join(m for _, m, _ in ent)), "[stocks sol requests] tokens/multi URL: %s" % rq["tokensUrl"]
+    assert rq["tokensUrl"].endswith("/networks/solana/tokens/multi/" + ",".join(m for _, m, _ in ent) + "?include=top_pools"), "[stocks sol requests] tokens/multi URL: %s" % rq["tokensUrl"]
     # فرستنده‌ی پراکسی بخش‌های بلندتر از ۱۲۰۰ نویسه را رد می‌کند: طولِ مسیر و بخشِ آخر را از روی URLِ واقعی می‌سنجیم
     tpath = urlparse(rq["tokensUrl"]).path
     assert len(tpath) < 1200 and len(tpath.rsplit("/", 1)[1]) < 1200, "[stocks sol requests] tokens/multi path is %d chars (must stay < 1200): %s" % (len(tpath), tpath[:80])
@@ -11362,6 +11362,7 @@ async def main():
         await check_review_1221(p, errors)
         await check_price_moved(p, errors)
         await check_review_1222(p, errors)
+        await check_flow_one_request(p, errors)
         await check_stocks_star(p, errors)
         await check_early_buyers(p, errors)
         await check_flow_large_trades(p, errors)
@@ -25063,6 +25064,70 @@ async def check_review_1222(p, errors):
         await b.close()
 
 
+async def check_flow_one_request(p, errors):
+    """[flow one request] ۲۲ دسامبر — included به‌جای pools/multi، استخرِ اصلی برای توکنی که طرفِ دیگر است، به‌روزرسانیِ درجای جدول و واچ‌لیست."""
+    b = await p.chromium.launch()
+    errs = []
+    try:
+        pg = await b.new_page(viewport={"width": 1440, "height": 1000})
+        pg.on("pageerror", lambda e: errs.append("PAGEERROR %s" % e))
+        await pg.goto(URL)
+        await pg.wait_for_function("() => typeof fbTopPools === 'function' && typeof E !== 'undefined' && E", timeout=20000)
+        r = await pg.evaluate(r"""async () => {
+            const real = gtJson, chain0 = activeChain, out = {}, urls = [];
+            const L = fbEstList('solana'), SOLM = SOL_MINT_ADDR, U = SOL_APP_TOKENS.USDC, JUP = L.find(x => x.symbol === 'JUP').addr, BNK = L.find(x => x.symbol === 'BONK' || x.symbol === 'Bonk').addr;
+            const A = (b, s, by, se, v, ch) => ({transactions: {h1: {buys: b, sells: s, buyers: by, sellers: se}, h6: {buys: b, sells: s, buyers: by, sellers: se}}, volume_usd: {h1: String(v), h6: '9', h24: String(v * 10)}, price_change_percentage: {h1: ch, h24: ch}});
+            const P = (id, base, quote, a) => ({id: 'solana_' + id, type: 'pool', attributes: a, relationships: {base_token: {data: {id: 'solana_' + base}}, quote_token: {data: {id: 'solana_' + quote}}}});
+            const T = (addr, pool) => ({id: 'solana_' + addr, attributes: {address: addr, volume_usd: {h24: '100000'}}, relationships: {top_pools: {data: [{id: 'solana_' + pool}]}}});
+            let shared = false, inc = true;
+            gtJson = async u => { urls.push(u.slice(GT.length));
+                if (u.includes('/tokens/multi/')) return {data: [T(SOLM, 'junk'), T(JUP, 'pj'), T(BNK, shared ? 'pj' : 'pb')], included: inc ? [P('junk', 'MONEROxxxx', SOLM, A(2, 178, 2, 178, 3, '-2')), P('pj', JUP, U, A(9, 4, 7, 3, 50, '1')), P('pb', BNK, SOLM, A(5, 6, 4, 5, 60, '2'))] : undefined};
+                if (u.includes('/tokens/' + SOLM + '/pools')) return {data: [P('junk', 'MONEROxxxx', SOLM, A(2, 178, 2, 178, 3, '-2')), P('p27', 'P27xxxxxxx', SOLM, A(1, 1, 1, 1, 900, '9')), P('su', SOLM, U, A(100, 80, 60, 40, 500, '-1')), P('su2', SOLM, U, A(1, 1, 1, 1, 5, '-1'))]};
+                if (u.includes('/pools/multi/')) { const w = u.split('/pools/multi/')[1].split(','); const all = {pj: P('pj', JUP, U, A(9, 4, 7, 3, 50, '1')), pb: P('pb', BNK, SOLM, A(5, 6, 4, 5, 60, '2')), su: P('su', SOLM, U, A(100, 80, 60, 40, 500, '-1')), junk: P('junk', 'MONEROxxxx', SOLM, A(178, 2, 178, 2, 3, '-2'))}; return {data: w.map(x => all[x]).filter(Boolean)}; }
+                throw new Error('unexpected ' + u); };
+            const run = async () => { urls.length = 0; const d = await fbLoadEst('solana'), g = a => { const t = d.items.find(i => i.addr === a); return t.act ? [t.act.h1.buyers, t.act.h1.sellers, t.act.h1.vol] : null; }; return {sol: g(SOLM), jup: g(JUP), bonk: g(BNK), n: urls.length, urls: urls.map(u => u.replace(/[1-9A-HJ-NP-Za-km-z]{32,}/g, 'X').slice(0, 70))}; };
+            try {
+                localStorage.removeItem('zaexa.estpool.v1');
+                out.first = await run();
+                out.second = await run();
+                shared = true; out.shared = await run(); shared = false;
+                inc = false; localStorage.removeItem('zaexa.estpool.v1'); out.noinc = await run();
+            } finally { gtJson = real; localStorage.removeItem('zaexa.estpool.v1'); }
+            return out; }""")
+        assert r["first"]["sol"] == [60, 40, 500] and r["first"]["jup"] == [7, 3, 50] and r["first"]["bonk"] == [4, 5, 60], "[flow one request] SOL must use its deepest stable pair, never the junk pool or a wash-traded one: %s" % r["first"]
+        assert r["first"]["n"] == 2 and not any("pools/multi" in u for u in r["first"]["urls"]), "[flow one request] first load: tokens/multi + one lookup, no pools/multi: %s" % r["first"]
+        assert r["second"]["sol"] == [60, 40, 500] and r["second"]["n"] == 2 and "pools/multi" in r["second"]["urls"][1], "[flow one request] the chosen pool is remembered: %s" % r["second"]
+        assert r["shared"]["jup"] == [7, 3, 50] and r["shared"]["bonk"] is None and any("pools/multi/pj" in u for u in r["shared"]["urls"]), "[flow one request] a pool shared by two tokens has no known side, so pools/multi decides: %s" % r["shared"]
+        assert r["noinc"]["jup"] == [7, 3, 50] and r["noinc"]["sol"] == [2, 178, 3], "[flow one request] without included the old two-request path still works: %s" % r["noinc"]
+        # درجا: همان <tr>، همان لوگو، همان فوکوس؛ فقط خانه‌ها عوض
+        q = await pg.evaluate(r"""() => { const act = (x, y) => ({h1: {buyers: x, sellers: y, buys: x, sells: y, vol: x * 10}, h6: {buyers: 1, sellers: 1, buys: 1, sells: 1, vol: 1}});
+            const it = (n, x, y) => ({addr: '0x' + String(n).repeat(40), symbol: 'T' + n, v: 'sell', checkedAt: new Date().toISOString(), created: Date.now() - 9e6, img: null, pool: 'p', act: act(x, y)});
+            const mk = items => ({chain: 'base', set: 'new', t: Date.now(), pairsOk: true, gtOk: true, items});
+            view = 'flow'; fbPref.set = 'new'; fbPref.only = false; fbPref.w = 'h1'; flowChrome(true); document.getElementById('view-flow').classList.add('on');
+            const rows = () => [...document.querySelectorAll('#flowBody .fbRow')], id = r => r.querySelector('.fbTkTx b').textContent;
+            fbData = mk([it(1, 9, 1), it(2, 5, 1), it(3, 3, 1)]); fbPaint();
+            const a = rows(), avs = a.map(r => r.querySelector('.fbAv')); avs.forEach(v => { v.firstChild._mark = 1; }); a[1].focus();
+            const first = a.map(id);
+            fbData = mk([it(1, 9, 1), it(2, 50, 1), it(4, 2, 1)]); fbPaint();
+            const c = rows(), o = {first, second: c.map(id), same: c[0] === a[1] && c[1] === a[0], logo: c.slice(0, 2).every(r => r.querySelector('.fbAv').firstChild._mark === 1), gone: !a[2].isConnected, focus: document.activeElement === a[1],
+              net: c.map(r => r.querySelector('.fbNet').textContent), idx: c.map(r => r.dataset.i), avi: c.map(r => r.querySelector('.fbAv').dataset.i), letters: c.map(r => r.querySelector('.fbAv').textContent), notes: document.querySelectorAll('#flowBody .fnote').length, tables: document.querySelectorAll('#flowBody table').length};
+            fbData = Object.assign(mk([it(5, 1, 1)]), {chain: 'robinhood', checked: true}); fbPaint(); o.other = rows().map(id); return o; }""")
+        assert q["first"] == ["T1", "T2", "T3"] and q["second"] == ["T2", "T1", "T4"] and q["same"] and q["logo"] and q["gone"] and q["focus"], "[flow in place] rows must be reused and reordered: %s" % q
+        assert q["net"] == ["+49", "+8", "+1"] and q["idx"] == ["0", "1", "2"] and q["avi"] == q["idx"] and q["letters"] == ["T", "T", "T"] and q["tables"] == 1 and q["notes"] == 1 and q["other"] == ["T5"], "[flow in place] cells, indexes and notes follow: %s" % q
+        w = await pg.evaluate(r"""() => { const R = n => ({chain: 'base', address: '0x' + String(n).repeat(40), symbol: 'W' + n, name: ''}); savedWatchOwner = '0x' + 'a'.repeat(40);
+            savedWatchRows = [R(1), R(2)]; savedWatchPrices.clear(); savedWatchRender(); const p = document.getElementById('watchRail'), rows = () => [...p.querySelectorAll('.wlRow')];
+            const a = rows(), rm = a[1].querySelector('.wlRm');
+            savedWatchPrices.set(savedWatchKey(R(2)), {price: 2.5, at: Date.now(), chg: 4.5}); savedWatchRows = [R(2), R(1), R(3)]; savedWatchRender(); const c = rows();
+            const o = {same: c[0] === a[1] && c[1] === a[0] && c[0].querySelector('.wlRm') === rm, n: c.length, px: c.map(r => r.querySelector('.wlPx').textContent), chg: c[0].querySelector('.wlChg').textContent, count: p.querySelector('.savedCount').textContent};
+            savedWatchRows = [R(3)]; savedWatchRender(); o.after = rows().map(r => r.querySelector('.wlSym').textContent);
+            savedWatchRows = []; savedWatchRender(); o.empty = rows().length + '|' + p.querySelector('.wlEmpty').textContent; return o; }""")
+        assert w["same"] and w["n"] == 3 and w["px"] == ["$2.5", "—", "—"] and w["chg"] == "▲ 4.50%" and w["count"] == "3" and w["after"] == ["W3"] and w["empty"] == "0|Star a token to keep it here.", "[watch in place] %s" % w
+        assert not errs, "[flow one request] page errors: %s" % errs
+        print("[flow one request] one tokens/multi feeds the board (included is oriented to the asked token), SOL uses its deepest stable pair and remembers it, shared pools fall back; board and watchlist rows are patched in place with logo and focus kept")
+    finally:
+        await b.close()
+
+
 async def check_markets_no_clip(p, errors):
     """[markets no clip] Bound the last column and actions by the visible card, with the two-column cards (no table) from 761 to 1120px."""
     srv, origin = we_serve()
@@ -27482,7 +27547,7 @@ async def check_rh_stocks(p, errors):
         assert len(want_p) >= 3 and sum(len(c) for c in want_p) == 66 and all(len(c) <= 25 for c in want_p), "[rh stocks view] fixture sanity: 33 v3 (42-char) + 33 v4 (66-char) ids, chunks of at most 25 keys under 1200 chars: %s" % [len(c) for c in want_p]
         assert len(tq) == 3 and len(pq) == len(want_p), "[rh stocks view] exactly 3 tokens/multi and %d pools/multi calls per refresh: %d / %d" % (len(want_p), len(tq), len(pq))
         for u, c in zip(tq, want_t):
-            assert u.endswith("/networks/robinhood/tokens/multi/" + ",".join(c)), "[rh stocks view] tokens/multi chunk: %s" % u[-120:]
+            assert u.endswith("/networks/robinhood/tokens/multi/" + ",".join(c) + "?include=top_pools"), "[rh stocks view] tokens/multi chunk: %s" % u[-120:]
         assert [u.rsplit("/", 1)[1] for u in pq] == [",".join(c) for c in want_p], "[rh stocks view] pools/multi chunks (computed from the 42/66-char ids): %s" % [u[-90:] for u in pq]
         for u in tq + pq:
             path = urlparse(u).path

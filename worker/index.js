@@ -1462,6 +1462,76 @@ export async function v4EntryComplete(entry, addr, env) {
     return v4CompleteStillHolds(entry.keys, r.data, addr, V4_ALL_COUNTERS);
   } catch (e) { return false; }
 }
+/* ۲۲ دسامبر — پیگیریِ دسته‌ایِ گزارش: rows = [{address, chain, dex}] → Map(address → true خالی | false سرجایش)؛ نامعلوم کلید ندارد.
+   Base v2/v3: دو aggregate3 — (۱) آدرسِ استخر در برابرِ WETH و USDC از خودِ کارخانه، (۲) موجودیِ WETH/USDC همان استخر.
+     «خالی» فقط برای v2 و فقط وقتی همه‌ی استخرهای پیداشده خوانده شدند و هیچ‌کدام به کف نرسید؛ v3ِ کم‌موجودی می‌تواند نقدینگیِ یک‌طرفه باشد → نامعلوم.
+   سولانا: یک tokens/multi؛ همان قاعده‌ی solPoolsEmpty (ذخیره‌ی مثبت → false؛ صفر یا نبودن → نامعلوم، هرگز «خالی»). */
+const FOLLOW_V2_FACTORY = "0x8909Dc15e40173Ff4699343b6eB8132c65e18eC6";
+const FOLLOW_V3_FACTORY = "0x33128a8fC17869897dcE68Ed026d694621f6FDfD";
+const FOLLOW_V3_FEES = [100, 500, 3000, 10000];
+export const FOLLOW_MIN_WETH = 3000000000000000n;   // ۰٫۰۰۳ WETH، هم‌مرتبه با VD_NEAR_EMPTY_USD (۱۰$)
+export const FOLLOW_MIN_USDC = 10000000n;           // ۱۰ USDC
+export async function followPoolsMany(rows, env) {
+  const out = new Map(), w = (x) => String(x).replace(/^0x/, "").toLowerCase().padStart(64, "0");
+  const base = [], sol = [], v4 = [];
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!r || typeof r.address !== "string") continue;
+    if (r.chain === "solana") { if (SOL_MINT.test(r.address)) sol.push(r.address); }
+    else if (/^0x[0-9a-fA-F]{40}$/.test(r.address) && (r.dex === "uniswap-v2-base" || r.dex === "uniswap-v3-base")) base.push(r);
+    /* v4: کلیدهای ایندکس‌شده در KV‌اند (بی GT). نقدینگیِ مثبتِ یکی کافی است → سرجایش؛ صفر اینجا هیچ نمی‌گوید
+       (کامل‌بودنِ فهرست را v4PoolsEmpty می‌سنجد). */
+    else if (/^0x[0-9a-fA-F]{40}$/.test(r.address) && typeof r.dex === "string" && r.dex.startsWith("uniswap-v4")) {
+      try { const e = await readV4Entry(r.address, env);
+        for (const k of (Array.isArray(e.keys) ? e.keys : []).slice(0, 8)) if (k && /^0x[0-9a-fA-F]{64}$/.test(k.poolId)) v4.push([r.address, k.poolId]);
+      } catch (e2) { /* نامعلوم */ }
+    }
+  }
+  const agg = async (calls) => {
+    const res = await rpcCallBase("eth_call", [{ to: MULTICALL3, data: encodeAggregate3(calls) }, "latest"], 4000, undefined, v4BlockRpcsFor(env));
+    return res && res.ok ? decodeAggregate3(res.result, calls.length) : null;
+  };
+  if (base.length || v4.length) try {
+    const quotes = [[WETH_ADDR, FOLLOW_MIN_WETH], [USDC_ADDR, FOLLOW_MIN_USDC]], asks = [];
+    for (const r of base) for (const [q, min] of quotes) {
+      if (r.dex === "uniswap-v2-base") asks.push({ r, q, min, to: FOLLOW_V2_FACTORY, data: "0xe6a43905" + w(r.address) + w(q) });
+      else for (const fee of FOLLOW_V3_FEES) asks.push({ r, q, min, to: FOLLOW_V3_FACTORY, data: "0x1698ee82" + w(r.address) + w(q) + w(fee.toString(16)) });
+    }
+    const v4At = asks.length;
+    for (const [, id] of v4) asks.push({ to: V4_STATE_VIEW, data: V4_GET_LIQUIDITY_SEL + id.slice(2) });
+    const g = await agg(asks), bad = new Set(), pools = [];
+    if (g) {
+      g.forEach((x, i) => {
+        const a = asks[i];
+        if (i >= v4At) { if (x.ok && /^0x[0-9a-fA-F]{64}$/.test(x.data) && BigInt(x.data) > 0n) out.set(v4[i - v4At][0], false); return; }
+        if (!x.ok || !/^0x0{24}[0-9a-fA-F]{40}$/.test(x.data)) { bad.add(a.r.address); return; }
+        if (!/^0x0{64}$/.test(x.data)) pools.push({ ...a, pool: "0x" + x.data.slice(26) });
+      });
+      const b = pools.length ? await agg(pools.map((p) => ({ to: p.q, data: "0x70a08231" + w(p.pool) }))) : null;
+      if (b) for (const r of base) {
+        let seen = 0, there = false, unread = bad.has(r.address);
+        pools.forEach((p, i) => {
+          if (p.r !== r) return;
+          if (!b[i].ok || !/^0x[0-9a-fA-F]{64}$/.test(b[i].data)) { unread = true; return; }
+          seen++; if (BigInt(b[i].data) >= p.min) there = true;
+        });
+        if (there) out.set(r.address, false);
+        else if (seen > 0 && !unread && r.dex === "uniswap-v2-base") out.set(r.address, true);
+      }
+    }
+  } catch (e) { /* نامعلوم */ }
+  if (sol.length) try {
+    const ac = new AbortController(), dl = makeDeadline(ac, OG_TIMEOUT_MS);
+    try {
+      const { res } = await gtUpstream("networks/solana/tokens/multi/" + sol.slice(0, 30).join(","), env, { signal: ac.signal, dl });
+      const j = res && res.ok ? await res.json() : null;
+      for (const d of (j && Array.isArray(j.data) ? j.data : [])) {
+        const a = d && d.attributes, v = a ? a.total_reserve_in_usd : null;
+        if (a && sol.includes(a.address) && v != null && v !== "" && Number(v) > 0) out.set(a.address, false);
+      }
+    } finally { dl.clear(); }
+  } catch (e) { /* نامعلوم */ }
+  return out;
+}
 export async function v4PoolsEmpty(addr, env, deadlineAt) {
   /* ⚠️ بودجه‌ی زمانی: این تابع روی مسیرِ کارتِ OG هم اجرا می‌شود که کلِ
      بودجه‌اش OG_BUDGET_MS است. یک توضیح هرگز نباید خودِ جواب را دیر کند،
@@ -4426,6 +4496,7 @@ async function scheduledReportPassBody(env, ctx, opts, meter) {
       // این حداکثر ۳ eth_call کوتاهِ اضافه در ساعت است، روی مسیری که هیچ
       // کاربری منتظرش نیست.
       poolEmptyOf: (addr) => chainOf(addr)==="solana"?solPoolsEmpty(addr,env):v4PoolsEmpty(addr, env, Date.now() + 1200),
+      followMany: (rows) => followPoolsMany(rows, env),
       fetchPoolsSol,
       // از ۶ به ۲ — همان تنظیمِ سهمِ هر مرحله از رویِ لاگِ گذرِ زنده‌ی
       // ۱۹:۱۷ UTC (کنارِ REPORT_PASS_BASE_CAP در worker/report.js).

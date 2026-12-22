@@ -392,6 +392,10 @@ export function applyRechecks(doc, updates, atIso) {
    پیش از nowMs است (هر دو مرز شاملند). قدیمی‌ترین اول، حداکثر cap تا —
    یک هزینه‌ی محدود در هر گذر، هرگز جاروبِ کلِ روز. */
 export function pickFollowUpTargets(doc, nowMs, cap = 12) {
+  return pickFollowUpRows(doc, nowMs, cap).map((c) => c.address);
+}
+// همان گزینش، با زنجیره و صرافیِ خودِ ردیف (پیگیریِ دسته‌ای لازمش دارد)
+export function pickFollowUpRows(doc, nowMs, cap = 12) {
   try {
     if (!doc || typeof doc !== "object" || !Array.isArray(doc.rows)) return [];
     if (!Number.isFinite(nowMs)) return [];
@@ -408,10 +412,10 @@ export function pickFollowUpTargets(doc, nowMs, cap = 12) {
       if (Number.isNaN(checkedMs)) continue; // checkedAt ناخواندنی → کاندید نیست
       const ageMin = (nowMs - checkedMs) / 60000;
       if (ageMin < 55 || ageMin > 180) continue;
-      candidates.push({ address: row.address, checkedMs });
+      candidates.push({ address: row.address, chain: row.chain, dex: row.dex, checkedMs });
     }
     candidates.sort((a, b) => a.checkedMs - b.checkedMs); // قدیمی‌ترین اول
-    return candidates.slice(0, capNum).map((c) => c.address);
+    return candidates.slice(0, capNum);
   } catch (e) {
     return [];
   }
@@ -734,12 +738,18 @@ function solTokenCap(maxTokens) {
    ۴ تا ۷ به ازای هر هدف، توکنِ سولانا ۴ تا ۱۲، sol-pools ۲ (دو صفحه). */
 export const COST_BASE_TOKEN = 9;
 export const COST_FOLLOW = 2;
+/* ۲۲ دسامبر — پیگیریِ دسته‌ای. زنده (۱۹ تا ۲۱ دسامبر): فقط ۱ تا ۱۰ ردیف در روز پیگیری می‌شد، چون (۱) هر توکن ۳ تا ۴ تماسِ GT پشتِ رله‌ی
+   ۴۲۹خور می‌خواست، (۲) برای توکنِ غیرِ v4ِ Base اصلاً جوابی ممکن نبود ولی همان‌ها سه جای صف را پر می‌کردند، (۳) رزروِ دو توکنِ سولانا
+   مرحله را تقریباً هر ساعت به تعویق می‌انداخت. حالا یک دسته: دو eth_call (همه‌ی استخرهای v2/v3ِ Base) + یک تماسِ GT (همه‌ی سولانا). */
+export const COST_FOLLOW_BATCH = 4;
+export const FOLLOW_BATCH_CAP = 24;
+export const FOLLOW_PREV_DAY_MS = 3 * 3600000;   // ردیف‌های آخرِ شب: تا ۳ ساعتِ اولِ روز سندِ دیروز هم خوانده می‌شود
 export const COST_RECHECK = 7;
 export const COST_SOL_TOKEN = 12;
 export const COST_SOL_POOLS = 2;
 
 export async function runReportPass({
-  kv, fetchPools, metaOf, verdictOf, now, sleep, maxTokens, poolEmptyOf, fetchPoolsSol, solMaxTokens,
+  kv, fetchPools, metaOf, verdictOf, now, sleep, maxTokens, poolEmptyOf, followMany, fetchPoolsSol, solMaxTokens,
   probeFetch, meter, capHit, metaMany, budgetLeft, metaFix,
 }) {
   try {
@@ -970,12 +980,49 @@ export async function runReportPass({
     // نکند (clobber نکند).
     let latestDoc = newDoc;
     let followed = 0;
+    const batchFollow = typeof followMany === "function";
+    if (batchFollow && stoppedAt === null) {
+      try {
+        mStage("follow");
+        const days = [[dateStr, newDoc]];
+        if (nowMs - Date.parse(dateStr + "T00:00:00Z") < FOLLOW_PREV_DAY_MS) {
+          const pd = utcDateOf(nowMs - 86400000), r = await kvReadForUpdate(kv, reportKey(pd));
+          if (r.ok && r.value) days.unshift([pd, r.value]);   // دیروز اول: پنجره‌اش زودتر بسته می‌شود
+        }
+        const rows = days.flatMap(([, d]) => pickFollowUpRows(d, nowMs, FOLLOW_BATCH_CAP)).slice(0, FOLLOW_BATCH_CAP);
+        if (rows.length > 0) {
+          // فقط *یک* توکنِ سولانا رزرو می‌ماند (نه دو تا): این دسته ارزان است و یک بار در ساعت
+          if (!budgetOk(COST_FOLLOW_BATCH + (solReserve > 0 ? COST_SOL_POOLS + COST_SOL_TOKEN : 0))) noteDeferred("follow", rows.length);
+          else {
+            const got = await followMany(rows);
+            const updates = [];
+            if (got instanceof Map) for (const r of rows) {
+              const e = got.get(r.address);
+              if (e === true || e === false) updates.push({ address: r.address, follow: e ? "pool-empty" : "pool-there" });
+            }
+            if (isCapped()) { discarded += updates.length; stoppedAt = "follow"; }
+            else if (updates.length > 0) for (const [d, doc] of days) {
+              const next = applyFollowUps(doc, updates, generatedAt);
+              const n = (next.rows || []).filter((r, i) => r && r.follow && !(doc.rows[i] && doc.rows[i].follow)).length;
+              if (n === 0) continue;
+              mStage("kv-write");
+              await safeKvPutJson(kv, reportKey(d), next);
+              if (d === dateStr) latestDoc = next;
+              followed += n;
+            }
+          }
+        }
+      } catch (e) { /* پیگیری هرگز خودِ گذر را نمی‌شکند */ }
+    }
     // stoppedAt !== null یعنی سقف قبلاً دیده شده (پایِ Base یا سولانا) —
     // این مرحله اصلاً شروع نمی‌شود.
     if (typeof poolEmptyOf === "function" && stoppedAt === null) {
       try {
         mStage("follow");
-        const targets = pickFollowUpTargets(newDoc, nowMs, 3);
+        // با پیگیریِ دسته‌ای، این مسیرِ تک‌تک فقط برای v4 می‌ماند (ایندکسِ کلیدها می‌خواهد)
+        const targets = batchFollow
+          ? pickFollowUpRows(latestDoc, nowMs, 200).filter((r) => r.chain === "base" && typeof r.dex === "string" && r.dex.startsWith("uniswap-v4")).slice(0, 3).map((r) => r.address)
+          : pickFollowUpTargets(newDoc, nowMs, 3);
         const updates = [];
         let followDeferredFrom = -1;
         for (let ti = 0; ti < targets.length; ti++) {
@@ -1007,7 +1054,7 @@ export async function runReportPass({
         }
         if (followDeferredFrom >= 0) noteDeferred("follow", targets.length - followDeferredFrom);
         if (updates.length > 0) {
-          const followedDoc = applyFollowUps(newDoc, updates, generatedAt);
+          const followedDoc = applyFollowUps(latestDoc, updates, generatedAt);
           mStage("kv-write");
           await safeKvPutJson(kv, reportKey(dateStr), followedDoc);
           latestDoc = followedDoc;
@@ -1020,7 +1067,7 @@ export async function runReportPass({
           }
         }
       } catch (e) {
-        followed = 0;
+        if (!batchFollow) followed = 0;
       }
     }
 
@@ -1457,7 +1504,7 @@ export function reportText(doc, opts) {
     const followedRows = rows.filter((r) => r.v === "sell" && typeof r.follow === "string" && r.follow.length > 0);
     const followEmptyCount = followedRows.filter((r) => r.follow === "pool-empty").length;
     if (followedRows.length > 0) {
-      lines.push(followedRows.length + " of the quoted tokens were re-checked 1–3 hours later. " +
+      lines.push(followedRows.length + " of the quoted tokens " + (followedRows.length === 1 ? "was" : "were") + " re-checked 1–3 hours later. " +
         followEmptyCount + " had an empty pool.");
     }
 

@@ -245,7 +245,7 @@ export function reportLede(st, solana = true, rh = null) {
       (st.b + st.s === 1 ? " was checked." : " were checked.")
     : plural(st.b, "new Base token", "new Base tokens") + (st.b === 1 ? " was checked." : " were checked.");
   if (st.bFollowed > 0) {
-    t += " " + st.bFollowed + " of the quoted tokens were re-checked 1–3 hours later. " +
+    t += " " + st.bFollowed + " of the quoted tokens " + (st.bFollowed === 1 ? "was" : "were") + " re-checked 1–3 hours later. " +
       st.bEmpty + " had an empty pool.";
   }
   return t;

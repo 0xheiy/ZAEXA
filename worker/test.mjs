@@ -4802,6 +4802,57 @@ const REPORT_LOCS_EXPECTED = expectedReportLocs();
       ok(X.pnlJoin([t("0x1", null), t("0x2", 5)], [], [], [], 1).unreadable === 1, "[review 1222] an unreadable transfer is counted, not dropped");
       const k = await call("/cmc/kline?chain=base&address=0x7777777777777777777777777777777777777777&tf=1D", { method: "GET", headers: { origin: "https://evil.example" } }, { ASSETS, CMC_KEY: "K" });
       ok(k.status === 403, "[review 1222] /cmc/kline refuses other sites, got " + k.status);
+      // ---- [follow batch] پیگیریِ دسته‌ایِ گزارش ----
+      {
+        const { encodeAggregate3: _e, decodeAggregate3: _d } = await import("./exit.js");
+        const A = (n) => "0x" + n.toString(16).padStart(40, "0"), w = (h) => String(h).replace(/^0x/, "").padStart(64, "0");
+        const V2a = A(0xa1), V2b = A(0xa2), V2c = A(0xa3), V2d = A(0xa4), V3a = A(0xb1), V3b = A(0xb2), V4 = A(0xc1), AE = A(0xd1);
+        const S1 = "So11111111111111111111111111111111111111112", S2 = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+        // رمزگشاییِ aggregate3 → پاسخِ همان شکلِ واقعیِ Multicall3
+        const reply = (res) => { let off = res.length * 32; const t = res.map(([okk, d]) => w(okk ? 1 : 0) + w("40") + w(((d.length) / 2).toString(16)) + d);
+          const o = t.map((x) => { const v = off; off += x.length / 2; return w(v.toString(16)); }); return "0x" + w("20") + w(res.length.toString(16)) + o.join("") + t.join(""); };
+        const calls = [], WETHq = "4200000000000000000000000000000000000006";
+        const poolBal = { [A(0x11)]: 5n * 10n ** 18n, [A(0x12)]: 1n, [A(0x21)]: 9n * 10n ** 18n, [A(0x22)]: 1n };
+        let broken = false;
+        globalThis.fetch = async (u, i) => {
+          const url = String(u);
+          if (url.includes("/tokens/multi/")) { calls.push("gt"); return new Response(JSON.stringify({ data: [{ attributes: { address: S1, total_reserve_in_usd: "12.5" } }, { attributes: { address: S2, total_reserve_in_usd: "0" } }] }), { status: 200 }); }
+          const d = JSON.parse(i.body).params[0].data.slice(10), at = (k) => parseInt(d.slice(k * 64, k * 64 + 64), 16), n = at(1), res = [];
+          calls.push("rpc" + n);
+          for (let k = 0; k < n; k++) {
+            const t = 64 + at(2 + k), to = "0x" + d.slice(t * 2 + 24, t * 2 + 64), len = at(t / 32 + 3), data = d.slice(t * 2 + 256, t * 2 + 256 + len * 2);
+            const sel = data.slice(0, 8), a1 = "0x" + data.slice(32, 72), weth = data.slice(72, 136).endsWith(WETHq);
+            if (sel === "e6a43905") { ok(to === "0x8909dc15e40173ff4699343b6eb8132c65e18ec6", "[follow batch] v2 factory");
+              res.push(a1 === V2d ? [false, ""] : [true, w(weth && a1 === V2a ? A(0x11) : weth && a1 === V2b ? A(0x12) : "0")]); }
+            else if (sel === "1698ee82") res.push([true, w(weth && data.endsWith("2710") ? (a1 === V3a ? A(0x21) : A(0x22)) : "0")]);
+            else if (sel === "70a08231") res.push(broken ? [false, ""] : [true, w(poolBal[a1].toString(16))]);
+            else res.push([true, w("7")]);   // getLiquidity
+          }
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: reply(res) }), { status: 200 });
+        };
+        const rows = [[V2a, "uniswap-v2-base"], [V2b, "uniswap-v2-base"], [V2c, "uniswap-v2-base"], [V2d, "uniswap-v2-base"], [V3a, "uniswap-v3-base"], [V3b, "uniswap-v3-base"], [AE, "aerodrome-base"]]
+          .map(([address, dex]) => ({ address, dex, chain: "base" })).concat([S1, S2].map((address) => ({ address, dex: "pumpswap", chain: "solana" })));
+        const m = await X.followPoolsMany(rows, {});
+        ok(JSON.stringify([...m].sort()) === JSON.stringify([[V2a, false], [V2b, true], [V3a, false], [S1, false]].sort()), "[follow batch] verdicts, got " + JSON.stringify([...m]));
+        ok(calls.length === 3 && calls[2] === "gt", "[follow batch] two RPC calls and one GT call for nine rows, got " + calls);
+        broken = true; const m2 = await X.followPoolsMany(rows.slice(0, 2), {});
+        ok(m2.size === 0, "[follow batch] an unreadable balance is unknown, got " + JSON.stringify([...m2]));
+        // گذر: دیروز هم پیگیری می‌شود، v2 دیگر مسیرِ تک‌تک را نمی‌گیرد، و رزروِ دو توکنِ سولانا جلویش را نمی‌گیرد
+        const NOW = Date.parse("2026-12-22T01:17:00Z"), st = new Map(), row = (address, dex, min) => ({ chain: "base", address, symbol: "T", v: "sell", dex, checkedAt: new Date(NOW - min * 60000).toISOString() });
+        const kv = { get: async (k) => st.get(k) ?? null, put: async (k, v) => { st.set(k, v); } };
+        st.set("report:2026-12-21", JSON.stringify({ date: "2026-12-21", rows: [row(V2a, "uniswap-v2-base", 100)] }));
+        st.set("report:2026-12-22", JSON.stringify({ date: "2026-12-22", rows: [row(V2b, "uniswap-v2-base", 60), row(V4, "uniswap-v4-base", 60)] }));
+        const single = [], seenRows = [];
+        const pass = (left) => runReportPass({ kv, fetchPools: async () => [], metaOf: async () => ({ meta: null }), verdictOf: async () => ({ v: null }), now: () => NOW, sleep: async () => {},
+          poolEmptyOf: async (a) => { single.push(a); return null; }, followMany: async (r) => { seenRows.push(r.map((x) => x.address)); return new Map([[V2a, false], [V2b, true]]); },
+          fetchPoolsSol: async () => [], solMaxTokens: 2, budgetLeft: () => left });
+        const low = await pass(17); ok(low.followed === 0 && low.deferredAt === "follow" && seenRows.length === 0, "[follow batch] below 4+2+12 it is deferred, got " + JSON.stringify(low));
+        const p1 = await pass(18);
+        const f = (d, a) => JSON.parse(st.get("report:" + d)).rows.find((x) => x.address === a).follow;
+        ok(p1.followed === 2 && f("2026-12-21", V2a) === "pool-there" && f("2026-12-22", V2b) === "pool-empty", "[follow batch] both days are written, got " + JSON.stringify(p1));
+        await pass(100); ok(single.length === 1 && single[0] === V4, "[follow batch] only v4 keeps the one-by-one path, got " + single);
+        console.log("[follow batch] v2/v3 pools via two multicalls, Solana via one GT call; empty only for a fully read v2 pool; last-night rows are followed; only v4 stays one-by-one");
+      }
     } finally { globalThis.fetch = savedF; }
     console.log("[review 1222] Robinhood doc unreadable -> 503; sendTransaction refusal after a silent RPC -> unknown; /gt calls carry a timeout; unreadable transfers counted; /cmc/kline own-site only");
   }
@@ -8239,7 +8290,7 @@ console.log("[report cause] causeForRow enforces the closed REPORT_CAUSES vocabu
   const t1 = reportText(doc1);
   const lines1 = t1.split("\n");
   const idx1 = lines1.findIndex((l) => l.endsWith("could not be checked."));
-  ok(idx1 >= 0 && lines1[idx1 + 1] === "1 of the quoted tokens were re-checked 1–3 hours later. 1 had an empty pool.",
+  ok(idx1 >= 0 && lines1[idx1 + 1] === "1 of the quoted tokens was re-checked 1–3 hours later. 1 had an empty pool.",
      "the singular line must sit immediately after the \"could not be checked.\" line, got " +
      JSON.stringify(lines1));
   ok(lines1[idx1 + 2] === "", "a blank line must still follow the new line, got " + JSON.stringify(lines1));
@@ -8268,9 +8319,9 @@ console.log("[report cause] causeForRow enforces the closed REPORT_CAUSES vocabu
   // بدونِ هیچ followی هنوز هیچ خطی نیست و متن بایت‌به‌بایت همان قبلی است.
   ok(!tNoField.includes("re-checked 1–3 hours later") && !tNoField.includes("empty pool"),
      "with no follow value at all, no re-check line may appear, got " + JSON.stringify(tNoField));
-  ok(tNotEmpty.split("\n").includes("1 of the quoted tokens were re-checked 1–3 hours later. 0 had an empty pool."),
+  ok(tNotEmpty.split("\n").includes("1 of the quoted tokens was re-checked 1–3 hours later. 0 had an empty pool."),
      "one re-checked row with pool-there must print F=1 and E=0 on one line, got " + JSON.stringify(tNotEmpty));
-  ok(tNotEmpty.replace("1 of the quoted tokens were re-checked 1–3 hours later. 0 had an empty pool.\n", "") === tNoField,
+  ok(tNotEmpty.replace("1 of the quoted tokens was re-checked 1–3 hours later. 0 had an empty pool.\n", "") === tNoField,
      "apart from that one line the two documents must render byte-for-byte the same");
   ok(!tNoField.includes("an hour later") && !tNotEmpty.includes("an hour later"),
      "the old \"an hour later\" wording must be gone");

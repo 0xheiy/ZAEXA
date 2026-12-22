@@ -9483,10 +9483,8 @@ async function savedWatchRefresh(){
         // تغییر ۲۴ساعته از استخرِ برتر؛ نبودنش null می‌ماند و «—» دیده می‌شود، نه ۰
         const tp=item.relationships&&item.relationships.top_pools&&item.relationships.top_pools.data,pool=tp&&tp[0]?poolOf.get(tp[0].id):null;
         const cv=pool&&pool.attributes&&pool.attributes.price_change_percentage?pool.attributes.price_change_percentage.h24:null;
-        // درصدِ GT مالِ توکنِ پایه‌ی استخر است؛ اگر توکنِ ما طرفِ دیگر است عددِ توکنِ دیگری است → نامعلوم
-        const baseId=pool&&pool.relationships&&pool.relationships.base_token&&pool.relationships.base_token.data&&pool.relationships.base_token.data.id;
-        const otherSide=typeof baseId==='string'&&baseId.startsWith(chain+'_')&&watchNorm(chain,baseId.slice(chain.length+1))!==address;
-        const chg=otherSide?null:(typeof cv==='number'||(typeof cv==='string'&&cv.trim()!==''))&&Number.isFinite(Number(cv))?Number(cv):null;
+        // پاسخِ include=top_pools درصد را از دیدِ همین توکن می‌دهد (سنجشِ زنده ۲۲ دسامبر)، حتی وقتی طرفِ دیگرِ استخر است
+        const chg=(typeof cv==='number'||(typeof cv==='string'&&cv.trim()!==''))&&Number.isFinite(Number(cv))?Number(cv):null;
         if(row&&Number.isFinite(price)&&price>0)prices.push([savedWatchKey(row),{price,at:sampledAt,chg}]);
       }
       return {ok:true,prices};
@@ -9577,8 +9575,12 @@ function watchSurfaceSync(){
 }
 function watchPanelFill(root){
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;};
-  root.replaceChildren();
   const n=savedWatchRows.length,head=el("div","wlHead");
+  /* ۲۲ دسامبر — درجا: ردیفِ موجود همان عنصر می‌ماند (لوگو سوسو نمی‌زند، فوکوس نمی‌پرد)؛ فقط قیمت/تغییر/چیپِ خروج و شمار عوض می‌شود. */
+  const ol=root.querySelector(".wlList"),had=ol&&savedWatchOwner&&n&&root._zxo===savedWatchOwner?new Map([...ol.querySelectorAll(".wlRow")].map(r=>[r.dataset.k,r])):new Map();
+  const focus=root.contains(document.activeElement)?document.activeElement:null;
+  root._zxo=savedWatchOwner;
+  if(!had.size)root.replaceChildren();
   const rf=el("button","iconBtn wlRefresh");rf.type="button";rf.setAttribute("aria-label","Refresh prices");rf.title="Refresh prices";rf.disabled=n===0;
   rf.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/></svg>';
   rf.onclick=()=>{savedWatchRefresh();};
@@ -9617,13 +9619,21 @@ function watchPanelFill(root){
     const tk=row.chain==="solana"?{mint:row.address,symbol:row.symbol}
       :(row.symbol==="ETH"&&row.address===SAVED_WATCH_WETH[row.chain])?{native:true,address:row.address,symbol:"ETH"}
       :{address:row.address,symbol:row.symbol};
-    try{paintWatchAvatar(av,tk,watchLogoGet(row.chain,tk));}catch{}
+    const keep=had.get(key),same=keep&&keep.dataset.s===sym+"|"+a.href&&keep;
+    if(!same)try{paintWatchAvatar(av,tk,watchLogoGet(row.chain,tk));}catch{}
     const id=el("span","wlId");id.append(el("b","wlSym",sym),el("span","wlChain",savedWatchChainName(row.chain)));
     const q=savedWatchPrices.get(key),num=el("span","wlNum"),px=el("span","wlPx mono",q?watchPrice(q.price):"—");
     const cg=q&&q.chg!=null&&Number.isFinite(q.chg)?q.chg:null;
     num.append(px,el("span","wlChg mono"+(cg===null?"":cg>=0?" up":" down"),cg===null?"—":(cg>=0?"▲ ":"▼ ")+Math.abs(cg).toFixed(2)+"%"));
     const xs=savedWatchExit(row);
-    a.append(av,id,num,el("span","savedChip wlExit "+xs.cls,xs.text));
+    const chip=el("span","savedChip wlExit "+xs.cls,xs.text);
+    if(same){
+      for(const [q0,nw] of [[".wlNum",num],[".wlExit",chip]]){const o=same.querySelector(q0);if(o.outerHTML!==nw.outerHTML)o.replaceWith(nw);}
+      same.querySelector(".wlLink").title=a.title;
+      list.append(same.cloneNode(false));list.lastChild._zx=same;continue;
+    }
+    wrap.dataset.k=key;wrap.dataset.s=sym+"|"+a.href;
+    a.append(av,id,num,chip);
     const rm=el("button","wlRm","✕");rm.type="button";rm.setAttribute("aria-label","Remove "+sym);rm.title="Remove "+sym;
     rm.onclick=()=>{
       try{savedWatchRows=savedWatchRead();}catch{}
@@ -9634,7 +9644,13 @@ function watchPanelFill(root){
     wrap.append(a,rm);list.append(wrap);
   }
   const st=el("p","wlStatus",watchStatusText);st.setAttribute("role","status");st.setAttribute("aria-live","polite");
-  root.append(head,list,st);
+  if(!had.size){root.append(head,list,st);return;}
+  const want=[...list.children].map(x=>x._zx||x);
+  want.forEach((r,i)=>{if(ol.children[i]!==r)ol.insertBefore(r,ol.children[i]||null);});
+  while(ol.children.length>want.length)ol.lastElementChild.remove();
+  root.querySelector(".savedCount").textContent=String(n);root.querySelector(".wlRefresh").disabled=n===0;
+  root.querySelector(".wlStatus").textContent=watchStatusText;
+  if(focus&&focus.isConnected&&document.activeElement!==focus)focus.focus({preventScroll:true});
 }
 function watchSurfacesRender(){
   const b=$("watchBadge");if(b){b.textContent=String(savedWatchRows.length);b.hidden=savedWatchRows.length===0;}
@@ -11403,10 +11419,8 @@ async function fbLoadPairs(chain){
       const it=typeof a.address==="string"?byAddr.get(key(a.address)):null;
       if(!it)continue;
       if(typeof a.image_url==="string"&&okLogo(a.image_url)&&a.image_url!=="")it.img=a.image_url;
-      const tp=row.relationships&&row.relationships.top_pools&&row.relationships.top_pools.data;
-      const id=tp&&tp[0]&&tp[0].id;
-      if(typeof id==="string"&&id.startsWith(net+"_")){it.pool=key(id.slice(net.length+1));poolsOf.set(it.pool,true);}
     }
+    fbTopPools(tj,net,key,byAddr,poolsOf);
   }catch{out.gtOk=false;return out;}
   if(poolsOf.size){
     try{
@@ -11418,17 +11432,7 @@ async function fbLoadPairs(chain){
         const id=typeof row.id==="string"&&row.id.startsWith(net+"_")?row.id.slice(net.length+1):a.address;
         if(typeof id==="string")byPool.set(key(id),fbPoolAttrs(row,a,net,key));
       }
-      for(const it of out.items){
-        const a=it.pool?fbForToken(byPool.get(it.pool),key(it.addr)):null;
-        if(!a)continue;
-        it.act={};
-        it.px=a.price_change_percentage&&typeof a.price_change_percentage==='object'?a.price_change_percentage:null;   // از همان پاسخِ pools/multi؛ درخواستِ تازه نیست
-        for(const w of ["h1","h6"]){
-          const tx=a.transactions&&a.transactions[w];
-          it.act[w]={buyers:fbCnt(tx&&tx.buyers),sellers:fbCnt(tx&&tx.sellers),buys:fbCnt(tx&&tx.buys),sells:fbCnt(tx&&tx.sells),
-            vol:fbCnt(a.volume_usd&&a.volume_usd[w])};
-        }
-      }
+      for(const it of out.items)if(!it.act&&it.pool&&!it.odd)fbAct(it,fbForToken(byPool.get(it.pool),key(it.addr)));
     }catch{out.gtOk=false;}
   }
   return out;
@@ -11563,8 +11567,8 @@ function fbPaint(){
   }
   if(h===fbLast&&body.firstChild)return;     // بدون تغییر: بازنقاشی نکن تا لوگوها سوسو نزنند
   fbLast=h;
-  body.innerHTML=h;
-  body.querySelectorAll(".fbStar").forEach(b=>b.addEventListener("click",e=>{
+  const fresh=fbPatch(body,h);
+  fresh.flatMap(x=>[...x.querySelectorAll(".fbStar")]).forEach(b=>b.addEventListener("click",e=>{
     e.stopPropagation();           // ستاره ردیف را باز نمی‌کند
     const r=fbShown[+b.dataset.fbstar];if(!r)return;
     fbErr="";
@@ -11572,7 +11576,44 @@ function fbPaint(){
     fbStarSync();
     if(full){fbErr="Your watchlist is full (30 tokens). Remove a token to add another.";fbLast="";fbPaint();}
   }));
-  body.querySelectorAll(".fbAv").forEach(el=>{const r=fbShown[+el.dataset.i];if(r)fbAvatar(el,r.it.addr,r.it.symbol,r.it.img);});
+  body.querySelectorAll(".fbAv").forEach(el=>{const r=fbShown[+el.dataset.i];if(!r)return;
+    const k=r.it.addr+"|"+r.it.symbol+"|"+(r.it.img||"");if(el._zxk===k)return;   // همان لوگو دوباره ساخته نشود (سوسو)
+    el._zxk=k;el.replaceChildren();fbAvatar(el,r.it.addr,r.it.symbol,r.it.img);});
+}
+/* ۲۲ دسامبر — به‌روزرسانیِ درجا: ردیفِ توکنی که هنوز در جدول است همان عنصر می‌ماند (فوکوس، لوگو، hover) و فقط خانه‌ی عوض‌شده نوشته می‌شود.
+   خروجی: عنصرهای تازه (شنونده می‌خواهند). جدولِ دیگری (شبکه/مجموعه/حالت) → کشیدنِ کامل، مثلِ قبل. */
+function fbPatch(body,h){
+  const T=document.createElement("template");T.innerHTML=h;
+  const nt=T.content.querySelector("table.fbTbl"),ot=body.querySelector("table.fbTbl");
+  if(!nt||!ot||nt.className!==ot.className||ot.dataset.k!==fbData.chain+":"+fbData.set){
+    body.replaceChildren(T.content);
+    const t=body.querySelector("table.fbTbl");if(t)t.dataset.k=fbData.chain+":"+fbData.set;
+    return [body];
+  }
+  const focus=body.contains(document.activeElement)?document.activeElement:null;
+  // یادداشت‌های بالا و پایینِ جدول
+  while(ot.previousSibling)ot.previousSibling.remove();
+  while(ot.nextSibling)ot.nextSibling.remove();
+  while(nt.previousSibling&&nt.parentNode.firstChild!==nt)ot.before(nt.parentNode.firstChild);
+  let tail=ot;while(nt.nextSibling){const x=nt.nextSibling;tail.after(x);tail=x;}
+  if(ot.tHead.innerHTML!==nt.tHead.innerHTML)ot.tHead.replaceWith(nt.tHead);
+  const tb=ot.tBodies[0],old=new Map([...tb.rows].map(r=>[r.dataset.addr,r])),fresh=[];
+  [...nt.tBodies[0].rows].forEach((nr,i)=>{
+    let r=old.get(nr.dataset.addr);
+    if(r&&r.cells.length===nr.cells.length){
+      old.delete(nr.dataset.addr);r.dataset.i=nr.dataset.i;
+      [...nr.cells].forEach((nc,j)=>{
+        const c=r.cells[j],st=c.querySelector(".fbStar"),av=c.querySelector(".fbAv");
+        if(st){const ns=nc.querySelector(".fbStar");if(ns){for(const at of ["aria-pressed","aria-label","title","data-fbstar"])st.setAttribute(at,ns.getAttribute(at)||"");st.disabled=ns.disabled;st.textContent=ns.textContent;}}
+        else if(av){av.dataset.i=nr.dataset.i;const a=c.querySelector(".fbTkTx"),b=nc.querySelector(".fbTkTx");if(a.innerHTML!==b.innerHTML)a.innerHTML=b.innerHTML;}
+        else if(c.innerHTML!==nc.innerHTML)c.innerHTML=nc.innerHTML;
+      });
+    }else{r=nr;fresh.push(nr);}
+    if(tb.rows[i]!==r)tb.insertBefore(r,tb.rows[i]||null);
+  });
+  old.forEach(r=>r.remove());
+  if(focus&&focus.isConnected&&document.activeElement!==focus)focus.focus({preventScroll:true});   // جابه‌جاییِ ردیف فوکوس را می‌اندازد
+  return fresh;
 }
 async function fbRender(refresh){
   const seq=++flowSeq,chain=activeChain,set=fbSet();
@@ -11616,6 +11657,71 @@ function fbForToken(a,addr){
   for(const w of Object.keys(a.transactions||{})){const t=a.transactions[w]||{};tx[w]={buys:t.sells,sells:t.buys,buyers:t.sellers,sellers:t.buyers};}
   return Object.assign({},a,{transactions:tx,price_change_percentage:null});
 }
+// آمارِ یک استخر (از دیدِ همین توکن) → ردیفِ تابلو
+function fbAct(it,a){
+  if(!a)return;
+  it.act={};
+  it.px=a.price_change_percentage&&typeof a.price_change_percentage==="object"?a.price_change_percentage:null;
+  for(const w of ["h1","h6"]){
+    const tx=a.transactions&&a.transactions[w];
+    it.act[w]={buyers:fbCnt(tx&&tx.buyers),sellers:fbCnt(tx&&tx.sellers),buys:fbCnt(tx&&tx.buys),sells:fbCnt(tx&&tx.sells),
+      vol:fbCnt(a.volume_usd&&a.volume_usd[w])};
+  }
+}
+/* ۲۲ دسامبر — یک درخواست به‌جای دو تا. پاسخِ tokens/multi?include=top_pools خودِ استخر را هم دارد، و عددهایش از دیدِ *همان توکن*
+   است (سنجشِ زنده روی ۴۲ توکن: طرفِ پایه عیناً مثلِ pools/multi، طرفِ دیگر خرید/فروش جابه‌جا و درصدِ خودِ توکن) → بی fbForToken.
+   استخری که دو توکنِ همین درخواست مشترک دارند یک بار می‌آید و معلوم نیست از دیدِ کدام است → مثلِ قبل از pools/multi.
+   est: در Established اگر توکن طرفِ دیگرِ بهترین استخرش باشد، آن استخر مالِ توکنِ دیگری است (زنده: SOL روی «MONERO / SOL» با ۳$ حجم) → odd. */
+function fbTopPools(tj,net,key,byAddr,poolsOf,est){
+  const inc=new Map(),uses=new Map(),rows=[];
+  for(const x of Array.isArray(tj.included)?tj.included:[])if(x&&typeof x.id==="string"&&x.attributes&&x.attributes.transactions)inc.set(x.id,x);
+  for(const row of tj.data){
+    const a=row&&row.attributes||{},it=typeof a.address==="string"?byAddr.get(key(a.address)):null;
+    const tp=row&&row.relationships&&row.relationships.top_pools&&row.relationships.top_pools.data,id=tp&&tp[0]&&tp[0].id;
+    if(!it||typeof id!=="string"||!id.startsWith(net+"_"))continue;
+    it.pool=key(id.slice(net.length+1));
+    uses.set(id,(uses.get(id)||0)+1);rows.push([it,id]);
+  }
+  for(const [it,id] of rows){
+    const x=inc.get(id),z=x?fbPoolAttrs(x,x.attributes,net,key).zxBase:null;
+    if(est&&z&&z!==key(it.addr))it.odd=true;
+    else if(x&&uses.get(id)===1)fbAct(it,x.attributes);
+    else poolsOf.set(it.pool,true);
+  }
+}
+/* استخرِ اصلیِ یک توکنِ odd: پرحجم‌ترین استخرش در برابرِ اتر/سولانا یا استیبل (نه پرحجم‌ترینِ مطلق: زنده، «P27 / SOL» با حجمِ ساختگی بالاتر از
+   SOL / USDC بود). انتخاب ۲۴ ساعت می‌ماند، پس فقط بارِ اول حداکثر FB_ODD_MAX درخواستِ اضافه دارد. پیدا نشد → «—»، نه عددِ توکنِ دیگری. */
+const FB_ODD_MAX=2,FB_ODD_LS="zaexa.estpool.v1",FB_ODD_TTL=864e5;
+function fbMajors(net,key){
+  return new Set((net==="solana"?[SOL_MINT_ADDR,SOL_APP_TOKENS.USDC,SOL_APP_TOKENS.USDT]
+    :[WETH_ADDR,...BASE_TOKENS.filter(t=>t.stable).map(t=>t.address)]).filter(a=>typeof a==="string").map(key));
+}
+async function fbEstPools(items,net,key,poolsOf){
+  let mem={},n=0;
+  try{const j=JSON.parse(localStorage.getItem(FB_ODD_LS)||"{}");if(j&&typeof j==="object")mem=j;}catch{}
+  const maj=fbMajors(net,key),now=Date.now(),other=(p,me)=>{
+    const id=k=>{const r=p&&p.relationships&&p.relationships[k]&&p.relationships[k].data&&p.relationships[k].data.id;return typeof r==="string"&&r.startsWith(net+"_")?key(r.slice(net.length+1)):null;};
+    const b=id("base_token"),q=id("quote_token");return b===me?q:q===me?b:null;};
+  for(const it of items){
+    if(!it.odd)continue;
+    const me=key(it.addr),k=net+":"+me,m=mem[k];
+    if(m&&typeof m.p==="string"&&now-m.t>=0&&now-m.t<FB_ODD_TTL){if(m.p){it.pool=m.p;it.odd=false;poolsOf.set(m.p,true);}continue;}
+    if(n>=FB_ODD_MAX)continue;
+    n++;
+    try{
+      const j=await gtJson(`${GT}/networks/${net}/tokens/${it.addr}/pools?page=1`);
+      if(!j||!Array.isArray(j.data))continue;
+      let best=null,bv=0;
+      for(const p of j.data){
+        const o=other(p,me),v=fbNum(p&&p.attributes&&p.attributes.volume_usd&&p.attributes.volume_usd.h24);
+        if(o&&o!==me&&maj.has(o)&&v>bv&&typeof p.id==="string"&&p.id.startsWith(net+"_")){best=p;bv=v;}
+      }
+      mem[k]={p:best?key(best.id.slice(net.length+1)):"",t:now};
+      if(best){it.pool=mem[k].p;it.odd=false;fbAct(it,best.attributes);}   // این مسیر هم از دیدِ همان توکن جواب می‌دهد
+    }catch{}
+  }
+  if(n)try{localStorage.setItem(FB_ODD_LS,JSON.stringify(mem));}catch{}
+}
 async function fbLoadEst(chain){
   const out={chain,t:Date.now(),pairsOk:true,gtOk:true,items:[]};
   const sol=chain==="solana",net=sol?"solana":CHAIN.gtNetwork,key=a=>sol?a:a.toLowerCase();
@@ -11633,12 +11739,11 @@ async function fbLoadEst(chain){
         const it=typeof a.address==="string"?byAddr.get(key(a.address)):null;
         if(!it)continue;
         if(typeof a.image_url==="string"&&okLogo(a.image_url)&&a.image_url!=="")it.img=a.image_url;
-        const tp=row.relationships&&row.relationships.top_pools&&row.relationships.top_pools.data;
-        const id=tp&&tp[0]&&tp[0].id;
-        if(typeof id==="string"&&id.startsWith(net+"_")){it.pool=key(id.slice(net.length+1));poolsOf.set(it.pool,true);}
       }
+      fbTopPools(tj,net,key,byAddr,poolsOf,true);
     }
   }catch{out.gtOk=false;return out;}
+  await fbEstPools(out.items,net,key,poolsOf);
   const byPool=new Map();
   for(const part of chunks([...poolsOf.keys()])){
     try{
@@ -11651,16 +11756,7 @@ async function fbLoadEst(chain){
       }
     }catch{out.gtOk=false;}
   }
-  for(const it of out.items){
-    const a=it.pool?fbForToken(byPool.get(it.pool),key(it.addr)):null;
-    if(!a)continue;
-    it.act={};
-    for(const w of ["h1","h6"]){
-      const tx=a.transactions&&a.transactions[w];
-      it.act[w]={buyers:fbCnt(tx&&tx.buyers),sellers:fbCnt(tx&&tx.sellers),buys:fbCnt(tx&&tx.buys),sells:fbCnt(tx&&tx.sells),
-        vol:fbCnt(a.volume_usd&&a.volume_usd[w])};
-    }
-  }
+  for(const it of out.items)if(!it.act&&it.pool&&!it.odd)fbAct(it,fbForToken(byPool.get(it.pool),key(it.addr)));
   return out;
 }
 // تعویضِ مجموعه: داده‌ی مجموعه‌ی قبلی کنار گذاشته می‌شود (≤۶۰ث) تا برگشت دوباره از GT نخواهد؛ فقط یک fbRender
@@ -12215,10 +12311,8 @@ async function fbLoadRh(){
       if(!it)continue;
       if(typeof a.symbol==="string"&&a.symbol)it.symbol=liveStripName({symbol:a.symbol,address:it.addr},"base");
       if(typeof a.image_url==="string"&&okLogo(a.image_url)&&a.image_url!=="")it.img=a.image_url;
-      const tp=row.relationships&&row.relationships.top_pools&&row.relationships.top_pools.data;
-      const id=tp&&tp[0]&&tp[0].id;
-      if(typeof id==="string"&&id.startsWith(net+"_")){it.pool=key(id.slice(net.length+1));poolsOf.set(it.pool,true);}
     }
+    fbTopPools(tj,net,key,byAddr,poolsOf);
   }catch{out.gtOk=false;return out;}
   if(poolsOf.size){
     try{
@@ -12230,17 +12324,7 @@ async function fbLoadRh(){
         const id=typeof row.id==="string"&&row.id.startsWith(net+"_")?row.id.slice(net.length+1):a.address;
         if(typeof id==="string")byPool.set(key(id),fbPoolAttrs(row,a,net,key));
       }
-      for(const it of out.items){
-        const a=it.pool?fbForToken(byPool.get(it.pool),key(it.addr)):null;
-        if(!a)continue;
-        it.act={};
-        it.px=a.price_change_percentage&&typeof a.price_change_percentage==="object"?a.price_change_percentage:null;   // از همان پاسخِ pools/multi؛ درخواستِ تازه نیست
-        for(const w of ["h1","h6"]){
-          const tx=a.transactions&&a.transactions[w];
-          it.act[w]={buyers:fbCnt(tx&&tx.buyers),sellers:fbCnt(tx&&tx.sellers),buys:fbCnt(tx&&tx.buys),sells:fbCnt(tx&&tx.sells),
-            vol:fbCnt(a.volume_usd&&a.volume_usd[w])};
-        }
-      }
+      for(const it of out.items)if(!it.act&&it.pool&&!it.odd)fbAct(it,fbForToken(byPool.get(it.pool),key(it.addr)));
     }catch{out.gtOk=false;}
   }
   return out;
@@ -16646,12 +16730,15 @@ async function stocksLoadGt(){
   const gtP=(async()=>{
     // هر دسته جدا: دسته‌ی شکست‌خورده فقط ردیف‌های خودش را «—» می‌گذارد (null = نپرسیدیم/نشد، هرگز صفر)
     const tchunks=stkChunks(L.map(stkKey),`/networks/${net}/tokens/multi/`);
-    const tgot=await Promise.all(tchunks.map(c=>stkGtChunk(`${GT}/networks/${net}/tokens/multi/${c.join(",")}`,seq)));
+    const tgot=await Promise.all(tchunks.map(c=>stkGtChunk(`${GT}/networks/${net}/tokens/multi/${c.join(",")}?include=top_pools`,seq)));
     if(seq!==stkSeq)return;
-    const px={...stkData.px},vol={...stkData.vol},logo={...stkData.logo},poolOf={},pools=[];
+    // ۲۲ دسامبر: تغییرِ ۲۴ساعته از همین پاسخ (included، از دیدِ همان توکن)؛ pools/multi فقط برای استخری که نیامد یا مشترک است
+    const px={...stkData.px},vol={...stkData.vol},logo={...stkData.logo},chg0={...stkData.chg},poolOf={},pools=[];
     let rows=0,pxRows=0;
     tgot.forEach((j,ci)=>{
       if(!j||!Array.isArray(j.data))return;
+      const inc=new Map((Array.isArray(j.included)?j.included:[]).filter(x=>x&&typeof x.id==="string"&&x.attributes).map(x=>[x.id,x.attributes])),uses={};
+      for(const row of j.data){const t=row&&row.relationships&&row.relationships.top_pools&&row.relationships.top_pools.data,i=t&&t[0]&&t[0].id;if(typeof i==="string")uses[i]=(uses[i]||0)+1;}
       for(const row of j.data){
         const a=row&&row.attributes||{};
         const s=bySym.get(sol?a.address:String(a.address||"").toLowerCase());
@@ -16669,12 +16756,14 @@ async function stocksLoadGt(){
         if(typeof id==="string"){
           let pa=id.startsWith(net+"_")?id.slice(net.length+1):id;
           if(!sol)pa=pa.toLowerCase();
+          const ia=uses[id]===1?inc.get(id):null,ic=ia?stkNum(ia.price_change_percentage&&ia.price_change_percentage.h24):NaN;
+          if(isFinite(ic)){chg0[s.sym]=ic;continue;}
           if(!(pa in poolOf)){pools.push(pa);poolOf[pa]=s.sym;}
         }
       }
     });
     // نمادی که این بار ردیف نگرفت مقدارِ قبلی را نگه می‌دارد (px/vol از کپیِ stkData شروع شده‌اند)
-    stkData.px=px;stkData.vol=vol;stkData.logo=logo;stkData.gtOk=Object.keys(vol).length>0;
+    stkData.px=px;stkData.vol=vol;stkData.logo=logo;stkData.chg=chg0;stkData.gtOk=Object.keys(vol).length>0;
     if(rows>0&&(!stkPartTries||!stkData.gtAt))stkData.gtAt=Date.now();   // تلاشِ دوباره با دسته‌های نگه‌داشته‌شده سنِ داده را تازه نمی‌کند
     if(pxRows>0&&(!stkPartTries||!stkData.pxAt))stkData.pxAt=Date.now();
     stkPaint();stkPaintLogos();
