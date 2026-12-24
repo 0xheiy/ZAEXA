@@ -260,12 +260,12 @@ export function retForRow(verdict, ret) {
 
 /* ۲۰ نوامبر — برچسبِ اندازه‌گیری‌شده‌ی «استخرِ تقریباً خالی» کنارِ یک sell.
    واژه‌نامه‌ی بسته: فقط "near-empty". فقط Base، فقط verdict==="sell" و فقط وقتی
-   ret عددی و زیرِ همان آستانه‌ی verdict.js است — برچسبِ دست‌ساز یا بی‌ret هرگز
-   در انبار نمی‌نشیند. هرگز verdict را عوض نمی‌کند. */
+   ret زیرِ همان آستانه‌ی verdict.js است یا نیست (۲۳ دسامبر: زیرِ ۵ سنت ret ندارد) —
+   retِ نامعتبر یا برچسبِ دست‌ساز هرگز در انبار نمی‌نشیند. هرگز verdict را عوض نمی‌کند. */
 export const REPORT_POOLS = Object.freeze(["near-empty"]);
 export function poolForRow(chain, verdict, ret, pool) {
   if (chain !== "base" || verdict !== "sell") return undefined;
-  if (typeof ret !== "number" || !Number.isFinite(ret) || ret <= 0 || ret >= VD_NEAR_EMPTY_RET_PCT) return undefined;
+  if (ret != null && (typeof ret !== "number" || !Number.isFinite(ret) || ret <= 0 || ret >= VD_NEAR_EMPTY_RET_PCT)) return undefined;
   return typeof pool === "string" && REPORT_POOLS.includes(pool) ? pool : undefined;
 }
 

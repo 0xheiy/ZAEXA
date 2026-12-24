@@ -30,7 +30,8 @@ export function guardedKind(vd, chainLabel) {
   const chain = chainLabel === "Solana" ? "solana" : "base";
   if (!vd || typeof vd !== "object") return { kind: null };
   const g = publishGuardRow({ v: vd.v, why: vd.why, cause: vd.cause }, chain);
-  if (g.v === "sell") return { kind: "sell" };
+  // ۲۳ دسامبر: استخرِ اندازه‌گیری‌شده‌ی «تقریباً خالی» (زیرِ ۱۰ دلار) دیگر سبز نیست؛ حکمِ /vd همان sell می‌ماند
+  if (g.v === "sell") return chain === "base" && vd.pool === "near-empty" ? { kind: "sell", thin: true } : { kind: "sell" };
   if (g.v === "nosell" && chain !== "solana" && (g.cause === "empty-pool" || g.cause === "sell-reverts" || g.cause === "one-way-pool")) {
     return { kind: "nosell", cause: g.cause };
   }
@@ -42,7 +43,7 @@ export function guardedKind(vd, chainLabel) {
    نمونه: XTO کارتش «you may not be able to exit» می‌گفت و صفحه «Not confirmed». */
 export function ogGuarded(vd, chainLabel) {
   const k = guardedKind(vd, chainLabel);
-  return k.kind === "nosell" ? { verdict: "nosell", cause: k.cause } : { verdict: k.kind, cause: undefined };
+  return k.kind === "nosell" ? { verdict: "nosell", cause: k.cause } : { verdict: k.kind, cause: undefined, pool: k.thin ? "near-empty" : undefined };
 }
 
 /* ۲ دسامبر — «مرده‌ی دارای داده»: شاهدِ مرگ همان شاهدِ قدیمیِ noindex است (ذخیره‌ی شناخته‌شده
@@ -94,11 +95,12 @@ function kindOfGuarded(v, cause, chain) {
   return { kind: null };
 }
 function wordOf(k) {
+  if (k.thin) return "Pool nearly empty";
   if (k.kind === "sell") return "Sell route quoted";
   if (k.kind === "nosell") return "No sell route quoted \u00b7 " + CAUSE_WORDS[k.cause];
   return "Not confirmed";
 }
-const lowerWord = (k) => (k.kind === "sell" ? "sell route quoted" : k.kind === "nosell" ? "no sell route quoted" : "not confirmed");
+const lowerWord = (k) => (k.thin ? "pool nearly empty" : k.kind === "sell" ? "sell route quoted" : k.kind === "nosell" ? "no sell route quoted" : "not confirmed");
 
 function identOf(sym, name) {
   return !sym ? name : (!name || name.toLowerCase() === sym.toLowerCase()) ? sym : name + " (" + sym + ")";
@@ -126,7 +128,7 @@ export function tokenDescription(meta, vd, chainLabel, addr, tf) {
   if (!sym && !name) return null;
   const chain = chainName(chainLabel);
   const k = guardedKind(vd, chain);
-  const emptyPool = k.kind === "nosell" && k.cause === "empty-pool";
+  const emptyPool = k.thin === true || (k.kind === "nosell" && k.cause === "empty-pool");
   const dd = deadInfo(meta, vd, chain, tf);
   if (dd) {
     const fs0 = tf.firstDate ? fmtDay(tf.firstDate) : null;
@@ -172,8 +174,9 @@ function tile(label, firstVal, firstDay, nowStr) {
 }
 
 const DOT = { sell: "g", nosell: "r", none: "n" };
+const dotOf = (k) => (k.thin ? "w" : DOT[k.kind || "none"]);
 function exitItems(vd, chain, tf) {
-  const items = [{ t: Infinity, cls: DOT[guardedKind(vd, chain).kind || "none"], text: wordOf(guardedKind(vd, chain)), time: "Live, this page" }];
+  const items = [{ t: Infinity, cls: dotOf(guardedKind(vd, chain)), text: wordOf(guardedKind(vd, chain)), time: "Live, this page" }];
   const ev = [];
   const lc = chain.toLowerCase();
   for (const { row: r } of tf.rows) {
@@ -235,7 +238,7 @@ export function tokenFactsBox(meta, vd, chainLabel, addr, tf) {
   if (!meta || !tf || typeof tf !== "object") return "";
   const chain = chainName(chainLabel);
   const k = guardedKind(vd, chain);
-  const emptyPool = k.kind === "nosell" && k.cause === "empty-pool";
+  const emptyPool = k.thin === true || (k.kind === "nosell" && k.cause === "empty-pool");
   const rows = Array.isArray(tf.rows) ? tf.rows : [];
   const newest = rows.length ? rows[0].row : null;
   const firstRow = (tf.firstDate && (rows.find((x) => x.date === tf.firstDate) || {}).row) || null;
@@ -302,7 +305,10 @@ export function tokenSeo(meta, vd, chainLabel, addr, tf) {
   const ident = identOf(sym, name);
 
   let chip, cls = "fbChip", pred, tail = "";
-  if (k.kind === "sell") {
+  if (k.thin) {
+    chip = "Pool nearly empty"; cls += " w";
+    pred = "found the pool nearly empty: under $10 on its WETH or USDC side, so a sell would return almost nothing";
+  } else if (k.kind === "sell") {
     chip = "Sell route quoted"; cls += " p"; pred = "quoted a sell route"; tail = " A quote is not a guarantee.";
   } else if (k.kind === "nosell") {
     const why = k.cause === "empty-pool" ? "pool is empty" : k.cause === "one-way-pool" ? "one-way pool" : "the sell reverts";
@@ -318,7 +324,7 @@ export function tokenSeo(meta, vd, chainLabel, addr, tf) {
 
   /* استخرِ خالیِ اثبات‌شده: عددِ ذخیره/حجمِ GT شاهدِ نقدینگی نیست و کنارِ
      «pool is empty» متناقض دیده می‌شود (JFF، ۵ نوامبر) → هیچ مبلغی نمی‌آید. */
-  const emptyPool = k.kind === "nosell" && k.cause === "empty-pool";
+  const emptyPool = k.thin === true || (k.kind === "nosell" && k.cause === "empty-pool");
   const pool = emptyPool ? null : (meta.liquidity || null), vol = emptyPool ? null : (meta.vol24 || null);
   let money = "";
   if (pool && vol) money = " Its pools held about " + pool + " with " + vol + " traded in the last 24 hours.";

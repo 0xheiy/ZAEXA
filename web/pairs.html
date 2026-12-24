@@ -332,6 +332,7 @@ h1{font-size:28px;letter-spacing:-.03em;margin:0 0 10px;line-height:1.1}
 
 .badge{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:700;letter-spacing:.02em;white-space:nowrap}
 .badge-pos{background:color-mix(in srgb,var(--pos),transparent 88%);color:var(--pos);border:1px solid color-mix(in srgb,var(--pos),transparent 55%)}
+.badge-warn{background:color-mix(in srgb,var(--warn),transparent 88%);color:var(--warn);border:1px solid color-mix(in srgb,var(--warn),transparent 55%)}
 .badge-neg{background:color-mix(in srgb,var(--neg),transparent 88%);color:var(--neg);border:1px solid color-mix(in srgb,var(--neg),transparent 55%)}
 /* عمداً بدونِ رنگِ سبز/قرمز و بدونِ هیچ آیکونِ تیک/ضربدر — «نمی‌دانیم» نباید
    شکلِ «رد شد» یا «قبول شد» بگیرد. همان دلیلی که کل این محصول برایش ساخته
@@ -344,6 +345,7 @@ h1{font-size:28px;letter-spacing:-.03em;margin:0 0 10px;line-height:1.1}
 .stats-strip{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:16px}
 .stat-chip{display:inline-flex;align-items:center;padding:6px 14px;border-radius:999px;font-size:12.5px;
   color:var(--tx2);background:var(--card2);border:1px solid transparent;transition:.16s}
+.stat-chip[hidden]{display:none}
 .stat-chip:hover{color:var(--tx)}
 .stat-chip.on{background:var(--card);color:var(--tx);font-weight:620;box-shadow:var(--sh)}
 .updated-at{margin-left:auto;color:var(--tx3);font-size:12px}
@@ -874,6 +876,7 @@ Robinhood</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();w
     <div class="stats-strip" id="statsStrip">
       <button type="button" class="stat-chip on" data-filter="all">All 0</button>
       <button type="button" class="stat-chip" data-filter="sell">Sell quoted 0</button>
+      <button type="button" class="stat-chip" data-filter="gone" hidden>Pool empty 0</button>
       <button type="button" class="stat-chip" data-filter="nosell">No sell quote 0</button>
       <button type="button" class="stat-chip" data-filter="unknown">Unknown 0</button>
       <span class="updated-at" id="updatedAt" aria-live="polite"></span>
@@ -979,6 +982,17 @@ Robinhood</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();w
     nosell:  { cls: 'neg',     label: 'No sell quote', meaning: 'No venue we cover would quote a sell.' },
     unknown: { cls: 'unknown', label: 'Unknown',       meaning: 'We could not check this one. Unknown is not "safe" and not "scam".' }
   };
+  /* ۲۳ دسامبر — فروش کوت شده بود ولی استخر بعداً خالی دیده شد (follow) یا همان لحظه تقریباً خالی بود (pool):
+     دیگر سبز نیست و در شمارشِ «Sell quoted» هم نمی‌آید. نبودِ این دو کلید یعنی «ندیده‌ایم»، نه «سالم». */
+  var GONE = {
+    empty: { cls: 'warn', label: 'Pool empty', meaning: 'A sell was quoted at first. The pool was empty when we looked again.' },
+    thin:  { cls: 'warn', label: 'Pool nearly empty', meaning: 'A sell was quoted, but the pool held under $10 on its WETH or USDC side.' }
+  };
+  function goneFor(row){
+    if (!row || row.v !== 'sell') return null;
+    if (row.follow === 'pool-empty') return GONE.empty;
+    return row.pool === 'near-empty' ? GONE.thin : null;
+  }
   function verdictFor(v){
     if (v === 'sell') return LABELS.sell;
     if (v === 'nosell') return LABELS.nosell;
@@ -1104,6 +1118,7 @@ Robinhood</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();w
   var statsStripEl = document.getElementById('statsStrip');
   var chipAllEl = statsStripEl ? statsStripEl.querySelector('[data-filter="all"]') : null;
   var chipSellEl = statsStripEl ? statsStripEl.querySelector('[data-filter="sell"]') : null;
+  var chipGoneEl = statsStripEl ? statsStripEl.querySelector('[data-filter="gone"]') : null;
   var chipNosellEl = statsStripEl ? statsStripEl.querySelector('[data-filter="nosell"]') : null;
   var chipUnknownEl = statsStripEl ? statsStripEl.querySelector('[data-filter="unknown"]') : null;
   var updatedAtEl = document.getElementById('updatedAt');
@@ -1277,14 +1292,15 @@ Robinhood</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();w
   }
 
   function rowMarkup(row, forCard){
-    var v = verdictFor(row && row.v);
+    var v = goneFor(row) || verdictFor(row && row.v);
     var addr = (row && row.address) || '';
     var age = relTime(row && row.checkedAt);
     var poolAgeIso = (row && row.poolCreatedAt) || '';
     var poolAge = relTime(poolAgeIso);
     var priceStr = fmtMoney(row && row.priceUsd);
     var volStr = fmtMoney(row && row.vol24hUsd);
-    var liqStr = fmtMoney(row && row.reserveUsd);
+    // استخرِ خالی: ذخیره‌ی بالادست مالِ لحظه‌ی چک است و کنارِ «Pool empty» متناقض؛ خط‌تیره یعنی «عددِ امروز را نداریم»
+    var liqStr = goneFor(row) || (row && row.v === 'nosell' && row.cause === 'empty-pool') ? EM_DASH_NUM : fmtMoney(row && row.reserveUsd);
     var symStr = esc((row && row.symbol) || EM_DASH_NUM);
     var rawSymForLogo = (row && row.symbol) || '';
     /* وقتی name و symbol یکی‌اند، نشان‌دادنِ هر دو فقط همان کلمه را دو بار
@@ -1455,7 +1471,7 @@ Robinhood</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();w
     chain = chainOk(chain);
     if (chain === currentChain) return;
     currentChain = chain;
-    if (chain === 'robinhood' && currentFilter === 'nosell') { // این چیپ روی Robinhood نیست → «همه»
+    if (chain === 'robinhood' && (currentFilter === 'nosell' || currentFilter === 'gone')) { // این چیپ روی Robinhood نیست → «همه»
       currentFilter = 'all';
       if (statsStripEl) Array.prototype.forEach.call(statsStripEl.querySelectorAll('button[data-filter]'), function(b){
         b.classList.toggle('on', b.getAttribute('data-filter') === 'all');
@@ -1474,16 +1490,18 @@ Robinhood</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();w
       : { sell: 'Sell quoted', nosell: 'No sell quote', unknown: 'Unknown' };
   }
   function renderStats(){
-    var counts = { all: lastRows.length, sell: 0, nosell: 0, unknown: 0 };
+    var counts = { all: lastRows.length, sell: 0, gone: 0, nosell: 0, unknown: 0 };
     lastRows.forEach(function(row){
       var v = row && row.v;
-      if (v === 'sell') counts.sell++;
+      if (goneFor(row)) counts.gone++;
+      else if (v === 'sell') counts.sell++;
       else if (v === 'nosell') counts.nosell++;
       else counts.unknown++;
     });
     var lbl = chipLabels(currentChain);
     if (chipAllEl) chipAllEl.textContent = 'All ' + counts.all;
     if (chipSellEl) chipSellEl.textContent = lbl.sell + ' ' + counts.sell;
+    if (chipGoneEl) { chipGoneEl.textContent = 'Pool empty ' + counts.gone; chipGoneEl.hidden = !counts.gone && currentFilter !== 'gone'; }
     if (chipNosellEl) chipNosellEl.textContent = lbl.nosell + ' ' + counts.nosell;
     if (chipUnknownEl) chipUnknownEl.textContent = lbl.unknown + ' ' + counts.unknown;
   }
@@ -1643,7 +1661,8 @@ Robinhood</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();w
   function matchesFilter(row){
     if (currentFilter === 'all') return true;
     var v = row && row.v;
-    if (currentFilter === 'sell') return v === 'sell';
+    if (currentFilter === 'gone') return !!goneFor(row);
+    if (currentFilter === 'sell') return v === 'sell' && !goneFor(row);
     if (currentFilter === 'nosell') return v === 'nosell';
     return v !== 'sell' && v !== 'nosell'; // unknown
   }

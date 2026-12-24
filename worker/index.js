@@ -1808,9 +1808,9 @@ async function ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx, metaWhy, m
       ret = retOut.ret;
       if (whyOut.v4Proof === true) cacheOut.v4Proof = true;
       /* ۲۰ نوامبر — برچسبِ «pool: near-empty»: فقط کنارِ یک "sell"ِ تازه‌محاسبه با
-         ret زیرِ آستانه، و فقط با بودجه/مهلتِ کافی. اندازه‌گیری شکست بخورد یا
+         ret زیرِ آستانه یا بی‌ret (۲۳ دسامبر: زیرِ ۵ سنت به null گرد می‌شود)، و فقط با بودجه/مهلتِ کافی. اندازه‌گیری شکست بخورد یا
          نشدنی باشد، هیچ برچسبی نمی‌نشیند؛ خودِ حکم هرگز عوض نمی‌شود. */
-      if (result === "sell" && typeof retOut.ret === "number" && retOut.ret < VD_NEAR_EMPTY_RET_PCT && retOut.src &&
+      if (result === "sell" && (retOut.ret == null || retOut.ret < VD_NEAR_EMPTY_RET_PCT) && retOut.src &&
           (deadlineAt == null || deadlineAt - Date.now() >= 1200) &&
           passBudgetHasRoom(meterHooks, NEAR_EMPTY_PASS_MAX_USED)) {
         try {
@@ -2641,11 +2641,11 @@ function injectOg(res, url, addr, metaPromise, vdPromise, chain, tfPromise) {
       async element(el) {
         const [meta, vd, tf] = await Promise.all([metaPromise, vdPromise, tfP]);
         // حکم از همان گاردِ صفحه (ogGuarded) — کارت و صفحه یک حرف بزنند
-        const { verdict, cause } = ogGuarded(vd, chain);
+        const { verdict, cause, pool } = ogGuarded(vd, chain);
         const seo = seoOf(meta, vd, tf);
         // برچسبِ زنجیره از همان chainOf(addr) که کالر پاس داده — نه حدسی
         // که اینجا دوباره زده شود. عنوان/توضیحِ مخصوصِ توکن از tokenSeo (۲۶ نوامبر).
-        el.append(ogTags(meta, addr, url.origin, verdict, chain, cause, { title: seo.title, desc: seo.desc }), { html: true });
+        el.append(ogTags(meta, addr, url.origin, verdict, chain, cause, { title: seo.title, desc: seo.desc }, pool), { html: true });
         if (seo.noindex) el.append('<meta name="robots" content="noindex,follow">', { html: true });
       },
     })
@@ -2800,10 +2800,10 @@ async function ogTokenRoute(request, url, env, ctx, addr) {
       ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx).catch(() => null),
       ogFetchLogo(meta.imageUrl).catch(() => ({ logo: null, why: "fetch" })),
     ]);
-    const { verdict, cause: gCause } = ogGuarded(vd, chain);   // همان گاردِ صفحه
+    const { verdict, cause: gCause, pool: gPool } = ogGuarded(vd, chain);   // همان گاردِ صفحه
     const png = await tokenCardPng({
-      symbol: meta.symbol, name: meta.name, liquidity: meta.liquidity, vol24: meta.vol24,
-      verdict, chain, logo: lg.logo, cause: gCause,
+      symbol: meta.symbol, name: meta.name, liquidity: gPool ? null : meta.liquidity, vol24: gPool ? null : meta.vol24,   // استخرِ تقریباً خالی: عددِ کهنه‌ی بالادست نمی‌آید
+      verdict, chain, logo: lg.logo, cause: gCause, pool: gPool,
     });
     const res = new Response(request.method === "HEAD" ? null : png, {
       status: 200,

@@ -187,7 +187,7 @@ export function ogTitle(meta, chain) {
    سولانا تا امروز اصلاً وجود نداشت (/t/<mint سولانا> ۴۰۴ می‌گرفت)، پس هر
    کارتی که واقعاً ساخته شده همیشه Base بوده — این پیش‌فرض همان را عوض
    نمی‌کند، فقط اسمش را صریح می‌کند. */
-export function ogDescription(meta, verdict, chain, cause) {
+export function ogDescription(meta, verdict, chain, cause, pool) {
   const bits = [chain || "Base"];
   if (meta && meta.liquidity) bits.push("Liquidity " + meta.liquidity);
   if (meta && meta.vol24) bits.push("Vol 24h " + meta.vol24);
@@ -199,6 +199,8 @@ export function ogDescription(meta, verdict, chain, cause) {
       : cause === "one-way-pool" ? " A $100 buy fills, but selling it back does not." : "";
     return "No sell route quoted — you may not be able to exit." + why + " " + base;
   }
+  // ۲۳ دسامبر: ذخیره‌ی خوانده‌شده زیرِ ۱۰ دلار است؛ عددِ نقدینگیِ بالادست کنارش متناقض است، پس نمی‌آید
+  if (verdict === "sell" && pool === "near-empty" && chain !== "Solana") return "The pool is nearly empty \u2014 a sell would return almost nothing. " + (chain || "Base") + ". " + PITCH;
   if (verdict === "sell") return "A sell route was quoted. " + base;
   // هر چیزِ دیگری — از جمله نبودِ همین آرگومان — یعنی «نمی‌دانم»، و
   // «نمی‌دانم» نباید مثلِ «نه» رفتار کند: بدون جمله‌ی verdict، رشته‌ی قدیمی
@@ -228,10 +230,10 @@ function fnv1aHex(str) {
 
 /* over (اختیاری): { title, desc } — عنوان/توضیحِ مخصوصِ توکن (worker/tokseo.js)؛ بدونِ آن
    یا با مقدارِ خالی همان ogTitle/ogDescription همیشگی می‌آید. */
-export function ogTags(meta, addr, origin, verdict, chain, cause, over) {
+export function ogTags(meta, addr, origin, verdict, chain, cause, over, pool) {
   const rh = chain === "Robinhood Chain";   // ۲۷ نوامبر: آدرس‌های canonical/og:url/og:image پرچمِ زنجیره را نگه می‌دارند
   const title = (over && over.title) || ogTitle(meta, chain);
-  const desc = (over && over.desc) || ogDescription(meta, verdict, chain, cause);
+  const desc = (over && over.desc) || ogDescription(meta, verdict, chain, cause, pool);
   let img = origin + OG_IMAGE_PATH + "?v=" + OG_IMAGE_V;
   let alt = "Zaexa";
   // نمادِ قابل‌رندر → کارتِ مخصوصِ توکن؛ وگرنه دقیقاً همان تگ‌های قدیمیِ عمومی

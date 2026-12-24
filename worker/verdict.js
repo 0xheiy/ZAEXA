@@ -814,7 +814,10 @@ export function retPctFrom(batch, stage) {
    ثابتِ مالک: هیچ آستانه‌ی ret هرگز "sell" را "nosell" نمی‌کند. پس حکم همان
    "sell" می‌ماند و فقط یک برچسبِ *اندازه‌گیری‌شده* کنارش می‌نشیند.
    قواعد:
-   - فقط وقتی v==="sell" و ret عددی و زیرِ VD_NEAR_EMPTY_RET_PCT است.
+   - فقط وقتی v==="sell" و ret یا زیرِ VD_NEAR_EMPTY_RET_PCT است یا اصلاً نیست.
+     ۲۳ دسامبر: برگشتِ زیرِ ۵ سنت در retPctFrom به ۰٫۰ گرد و null می‌شد، پس خالی‌ترین استخرها
+     (HEX، PATOSHI: ۰ تا ۰٫۰۸ دلار) سنجیده نمی‌شدند و سبز می‌ماندند. نبودِ ret دیگر مانعِ خواندن
+     نیست؛ برچسب همچنان فقط از خودِ ذخیره‌ی خوانده‌شده می‌آید، نه از نبودِ عدد.
    - فقط استخرِ همان صرافی که کوتِ برنده را داد (V2 یا SOLIDLY)؛ CL/V4 → هیچ
      برچسبی (نامعلوم نامعلوم می‌ماند).
    - ضدجفتِ استخر (WETH/USDC) از رویِ getReserves()+token0() خوانده می‌شود و
@@ -890,7 +893,7 @@ async function ethCallsOnce(fetchImpl, rpcUrl, calls, timeoutMs) {
    ذخایر)؛ SOLIDLY: ۲ (getPool، ذخایر). */
 export async function measureNearEmpty(tokenAddr, src, ret, opts) {
   try {
-    if (typeof ret !== "number" || !Number.isFinite(ret) || ret <= 0 || ret >= VD_NEAR_EMPTY_RET_PCT) return null;
+    if (ret != null && (typeof ret !== "number" || !Number.isFinite(ret) || ret <= 0 || ret >= VD_NEAR_EMPTY_RET_PCT)) return null;
     if (!src || typeof src.id !== "string" || typeof src.rpc !== "string" || !src.rpc) return null;
     const kind = VENUE_KIND_BY_ID.get(src.id);
     if (kind !== "SOLIDLY" && kind !== "V2") return null; // CL/V4/ناشناخته → هیچ برچسبی

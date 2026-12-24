@@ -9544,7 +9544,7 @@ def fb_fixture(net="base", rows=None, hostile_eps=True):
         shown = "<img src=x onerror=1>" if (hostile_eps and sym == "EPS") else sym
         prow.append({"chain": net, "address": a, "symbol": shown, "name": "N" + sym, "v": v,
                      "checkKind": "roundtrip", "checkedAt": fb_iso(300 + i * 60), "poolCreatedAt": fb_iso(ago),
-                     "dex": "uniswap-v3"})
+                     "dex": "uniswap-v3", "reserveUsd": 5000})
         img = {"ALPHA": "https://assets.geckoterminal.com/alpha.png", "BETA": "http://evil.example/x.png"}.get(sym)
         toks.append(fb_tok(a, sym, pools(i), net, img))
         if h1:
@@ -9684,6 +9684,82 @@ async def check_flow_board(p, errors):
         assert await pg.evaluate("() => { const n=document.querySelector('#view-flow > p'); return !n || getComputedStyle(n).display==='none'; }"), "[flow board] per-token note visible under the board"
         await pg.context.close()
         print("[flow board] Base board: 6 skeleton rows while loading, one tokens/multi (include=top_pools) + one pools/multi, toggle ON shows only sell rows sorted by net buyers (+34, 0, -6, then the row without activity as dashes), toggle OFF adds No sell route / Unknown chips, 6h changes every number, exact header/footer/cells/colours, https-only logos, no NaN/undefined/$0.00, choices survive a reload, zero sell rows -> message + Show all")
+    finally:
+        await b.close()
+        srv.shutdown()
+
+
+async def check_pool_gone(p, errors):
+    """[pool gone] ۲۳ دسامبر — توکنی که فروشش کوت شده بود ولی استخرش خالی دیده شد هیچ‌جا سبز نیست:
+    Flow (و فیلترش)، /pairs (نشان، شمارش، فیلتر)، واچ‌لیست و نوارِ خانه. pool-there سبز می‌ماند."""
+    srv, origin = fb_serve()
+    b = await p.chromium.launch()
+    errs = []
+    try:
+        env = FbEnv(b, origin, errs)
+        prow, toks, pls, mk, pools = fb_fixture()
+        prow[0].update(follow="pool-empty", followAt=fb_iso(120))
+        prow[1].update(follow="pool-there", followAt=fb_iso(120))
+        prow[2].update(pool="near-empty")
+        env.pairs["body"] = {"store": True, "rows": prow}
+        env.gt = fb_gt_for(toks, pls)
+        pg = await env.open()
+        await fb_wait_rows(pg)
+        on = await pg.evaluate(FB_TBL_JS)
+        assert [r["sym"] for r in on] == ["BETA", "ZETA"], "[pool gone] the sell-route filter drops emptied pools: %s" % [r["sym"] for r in on]
+        await pg.click(".fbTog")
+        await fb_wait_rows(pg, 6)
+        by = {r["sym"]: r for r in await pg.evaluate(FB_TBL_JS)}
+        warn = await fb_color(pg, "--warn")
+        got = {k: (by[k]["chip"], by[k]["chipCls"].split()[-1]) for k in ("ALPHA", "BETA", "GAMMA")}
+        assert got == {"ALPHA": ("Pool empty", "w"), "BETA": ("Sell route quoted", "p"), "GAMMA": ("Pool nearly empty", "w")}, "[pool gone] flow chips: %s" % got
+        for vw in (500, 600, 768, 820):
+            await pg.set_viewport_size({"width": vw, "height": 900})
+            fit = await pg.evaluate("() => { const b = document.getElementById('flowBody'), c = document.querySelector('.fbRow td:last-child .fbChip').getBoundingClientRect(); return [b.scrollWidth - b.clientWidth, Math.round(c.right), innerWidth]; }")
+            assert fit[0] <= 1 and fit[1] <= fit[2], "[pool gone] the Exit column stays on screen at %d: %s" % (vw, fit)
+        assert by["ALPHA"]["title"] == "Checked 2m ago", "[pool gone] the time is the re-check's: %r" % by["ALPHA"]["title"]
+        assert await pg.evaluate("() => getComputedStyle(document.querySelector('.fbChip.w')).color") == warn, "[pool gone] amber chip"
+        w = await pg.evaluate("""(rows) => {
+            savedWatchPairs.set('base', {t: Date.now(), task: null, rows: new Map(rows.map(r => [r.address.toLowerCase(), r]))});
+            const one = i => savedWatchExit({chain: 'base', address: rows[i].address.toLowerCase()});
+            const st = liveStripBuild('base', {store: true, rows});
+            return [one(0), one(1), one(2), st.items.slice(0, 4).map(x => x.state)];
+        }""", prow)
+        assert [x["cls"] for x in w[:3]] == ["w", "p", "w"] and w[0]["text"] == "Pool empty \u00b7 2m ago", "[pool gone] watchlist: %s" % w
+        assert w[3] == ["gone", "pass", "gone", "fail"], "[pool gone] home strip: %s" % w[3]
+        ax = await pg.evaluate("""() => { const h = document.createElement('div'), o = document.createElement('div');
+            h.style.cssText = 'width:600px;height:236px'; o.append(h); document.body.append(o);
+            const t0 = Date.now() / 1000 - 36000;
+            drawChart([2.6e-4, 2.5e-4, 1e-13, 1e-13].map((c, i) => ({t: t0 + i * 900, c})), {plotEl: h, tf: '1D'});
+            const r = [...h.querySelectorAll('svg text')].map(e => e.textContent); o.remove(); return r; }""")
+        assert len(ax) >= 4 and not any(re.match(r"^[-\u2212]", x) for x in ax), "[pool gone] a price axis never goes below zero: %s" % ax
+        await pg.context.close()
+
+        ctx = await b.new_context(viewport={"width": 390, "height": 844})
+        pp = await ctx.new_page()
+        async def rt(route):
+            u = route.request.url
+            if "/pairs.json" in u:
+                return await route.fulfill(status=200, content_type="application/json", body=_fbj.dumps({"chain": "base", "store": True, "rows": prow}))
+            if u.startswith(origin) and "/gt/" not in u and "/cg/" not in u:
+                return await route.continue_()
+            return await route.abort()
+        await pp.route("**/*", rt)
+        await pp.goto(origin + "/pairs.html")
+        await pp.wait_for_selector("#rowsCards .card")
+        J = """() => [[...document.querySelectorAll('#rowsCards .card .badge')].map(e => e.textContent + '|' + e.className.split('-').pop()),
+            [...document.querySelectorAll('.stat-chip')].filter(e => e.offsetParent).map(e => e.textContent), document.documentElement.scrollWidth]"""
+        bd, chips, sw = await pp.evaluate(J)
+        assert sorted(bd) == sorted(["Pool empty|warn", "Sell quoted|pos", "Pool nearly empty|warn", "No sell quote|neg", "Unknown|unknown", "Sell quoted|pos"]), "[pool gone] pairs badges: %s" % bd
+        lq = await pp.evaluate("() => [...document.querySelectorAll('#rowsCards .card')].map(c => [c.querySelector('.badge').textContent, /Liq \\u2014/.test(c.querySelector('.card-lv').textContent)])")
+        assert all(d for t, d in lq if t.startswith("Pool")), "[pool gone] no stale liquidity beside an empty pool: %s" % lq
+        assert chips == ["All 6", "Sell quoted 2", "Pool empty 2", "No sell quote 1", "Unknown 1"] and sw <= 390, "[pool gone] pairs counts add up: %s %s" % (chips, sw)
+        await pp.click('[data-filter="gone"]')
+        assert sorted((await pp.evaluate(J))[0]) == ["Pool empty|warn", "Pool nearly empty|warn"], "[pool gone] pairs filter"
+        await pp.click('[data-filter="sell"]')
+        assert (await pp.evaluate(J))[0] == ["Sell quoted|pos"] * 2, "[pool gone] the sell filter excludes emptied pools"
+        await ctx.close()
+        print("[pool gone] PASS - a token whose pool was found empty (follow) or nearly empty (pool) is amber in Flow, /pairs, the watchlist and the home strip, leaves both sell filters and the sell count; pool-there stays green")
     finally:
         await b.close()
         srv.shutdown()
@@ -11298,6 +11374,7 @@ async def main():
         await check_gt_direct_first(p, errors)
         await check_sol_boot_gt(p, errors)
         await check_flow_board(p, errors)
+        await check_pool_gone(p, errors)
         await check_flow_board_gt_down(p, errors)
         await check_flow_board_click(p, errors)
         await check_flow_board_mobile(p, errors)
@@ -18944,7 +19021,7 @@ async def main():
         first_url = requested_urls[-1] if requested_urls else None
         trade_count_solana = await cpg.eval_on_selector_all("#rowsBody .trade-btn", "els => els.length")
         chip_texts_solana = await cpg.eval_on_selector_all(
-            "#statsStrip .stat-chip", "els => els.map(e => e.textContent)")
+            "#statsStrip .stat-chip:not([hidden])", "els => els.map(e => e.textContent)")
         copy_solana = await cpg.evaluate(
             "() => [document.querySelector('.pairs-main .sub').textContent,"
             " document.querySelector('.pairs-main .note').textContent]")
@@ -20351,7 +20428,7 @@ async def main():
 
         async def chip_counts(page):
             return await page.eval_on_selector_all(
-                "#statsStrip .stat-chip", "els => els.map(e => e.textContent)")
+                "#statsStrip .stat-chip:not([hidden])", "els => els.map(e => e.textContent)")
 
         async def click_chip(page, name):
             await page.click('#statsStrip button[data-filter="%s"]' % name)
@@ -29927,7 +30004,7 @@ async def check_stock_stats(p, errors):
 
 
 async def check_exit_near_empty(p, errors):
-    """[exit near-empty] ۲۰ نوامبر — برچسبِ اندازه‌گیری‌شده‌ی سرور روی چیپِ sell: «Sells · pool nearly empty» با همان استایلِ sell؛
+    """[exit near-empty] ۲۰ نوامبر — برچسبِ اندازه‌گیری‌شده‌ی سرور روی چیپِ sell: «Pool nearly empty» به رنگِ هشدار (۲۳ دسامبر)؛
     بدونِ برچسب همان متنِ امروز؛ و fetchVdVerdict فقط "near-empty" را آن هم فقط کنارِ sell می‌پذیرد."""
     errs = []
     srv, b, pg = await stock_stats_open(p, errs)
@@ -29967,14 +30044,13 @@ async def check_exit_near_empty(p, errors):
         await pg.locator("#tk-exitBox").screenshot(path="/tmp/shots/near_empty_chip.png")
         plain = await pg.evaluate(run, {"v": "sell", "ret": 50})
         print("[exit near-empty] chip=%r head=%r badges=%s | plain badges=%s" % (ne["chip"], ne["head"], ne["badges"], plain["badges"]))
-        assert ne["chip"] == "Sells \u00b7 pool nearly empty" and ne["head"] == "Sellable" and ne["badges"] == ["Server check", "Sells \u00b7 pool nearly empty"], \
-            "[exit near-empty] the server-sell card keeps its Sellable head and Server check badge and adds the chip: %s" % ne
-        assert ne["chipColor"] == ne["headColor"], "[exit near-empty] the chip keeps the sell (positive) styling: %s vs %s" % (ne["chipColor"], ne["headColor"])
-        assert ne["title"] and "under $10" in ne["title"], "[exit near-empty] the chip explains what was measured: %r" % ne["title"]
+        assert ne["chip"] == ne["head"] == "Pool nearly empty" and ne["badges"] == ["Server check"] and "Sellable" not in ne["text"] and "under $10" in ne["text"], \
+            "[exit near-empty] a measured empty pool is a warning, never the green Sellable card: %s" % ne
+        assert ne["headColor"] == await fb_color(pg, "--warn"), "[exit near-empty] amber, not green: %s" % ne["headColor"]
         assert plain["chip"] is None and "pool nearly empty" not in plain["text"] and plain["badges"] == ["Server check"] and "A $100 sell, valued at the listed price, was quoted back at 50.0%." in plain["text"], \
             "[exit near-empty] without the label the card is today's card: %s" % plain
         assert not errs, "[exit near-empty] console errors: %s" % errs
-        print("[exit near-empty] PASS - the token page's server-sell card shows 'Sells \u00b7 pool nearly empty' (sell colour, explained in the tooltip) only when /vd says pool near-empty beside a sell; every other body leaves today's card; fetchVdVerdict accepts only that exact word and only beside a sell")
+        print("[exit near-empty] PASS - the token page's server-sell card becomes an amber 'Pool nearly empty' warning only when /vd says pool near-empty beside a sell; every other body leaves today's card; fetchVdVerdict accepts only that exact word and only beside a sell")
     finally:
         await b.close()
         srv.shutdown()

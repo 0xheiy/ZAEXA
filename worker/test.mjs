@@ -20009,11 +20009,36 @@ console.log(fails === 0
        "[vd near-empty] no ETH price -> null without a single read");
     ok(await vd.measureNearEmpty(T, { id: "uniswap-v4", key: "x", stage: "weth", rpc: "https://r.example", ethUsd: 2000 }, 0.1, { fetchImpl: spy }) === null && calls0.length === 0,
        "[vd near-empty] a v4 row is skipped");
-    ok(await vd.measureNearEmpty(T, { id: "baseswap", key: null, stage: "weth", rpc: "https://r.example", ethUsd: 2000 }, undefined, { fetchImpl: spy }) === null && calls0.length === 0,
-       "[vd near-empty] no ret -> no read");
     for (const badRet of [5, 50, 0, -1, NaN, "0.1"]) {
       ok(await vd.measureNearEmpty(T, { id: "baseswap", key: null, stage: "weth", rpc: "https://r.example", ethUsd: 2000 }, badRet, { fetchImpl: spy }) === null && calls0.length === 0,
          "[vd near-empty] ret " + String(badRet) + " is not in (0, 5): no read, no label (the measurer guards on its own, not only its caller)");
+    }
+    // ۲۳ دسامبر: بی‌ret هم خوانده می‌شود، ولی خواندنِ ناموفق هرگز برچسب نمی‌سازد
+    ok(await vd.measureNearEmpty(T, { id: "baseswap", key: null, stage: "weth", rpc: "https://r.example", ethUsd: 2000 }, null, { fetchImpl: spy }) === null && calls0.length === 1,
+       "[vd near-empty] no ret -> the pool is read, and an unreadable pool still gives no label");
+    // HEX/PATOSHI: برگشتِ زیرِ ۵ سنت به ۰٫۰ گرد و null می‌شود — باید سنجیده شود، نه سبز بماند
+    const n1 = await scenario({ venue: "v2", out: 5n * 10n ** 9n, reserves: [2n * 10n ** 12n, 5n * WEI], token0: "weth" });
+    ok(n1.body.v === "sell" && !("ret" in n1.body) && n1.body.pool === "near-empty", "[vd near-empty] a quote that rounds to 0.0% is measured and labelled, got " + JSON.stringify(n1.body));
+    const n2 = await scenario({ venue: "v2", out: 5n * 10n ** 9n, reserves: [10n * WEI, 10n * WEI], token0: "weth" });
+    ok(n2.body.v === "sell" && !("pool" in n2.body) && n2.reads.length === 4, "[vd near-empty] no ret but a healthy reserve -> measured, no label, got " + JSON.stringify(n2.body));
+    {
+      const S = await import("./tokseo.js"), OG = await import("./og.js"), OT = await import("./og-token.js");
+      const m = { symbol: "HEX", name: "HedgerX", liquidity: "$8.6K", liquidityUsd: 8600, vol24: "$879", fdvUsd: 5000 };
+      const tf = { rows: [], dates: [], firstDate: null };
+      const V = { v: "sell", pool: "near-empty" };
+      const s = S.tokenSeo(m, V, "Base", T, tf), h = S.tokenSeo(m, { v: "sell" }, "Base", T, tf), so = S.tokenSeo(m, V, "Solana", T, tf);
+      ok(s.facts.includes('<span class="fbChip w">Exit check: Pool nearly empty</span>') && s.facts.includes('<li class="w"><i></i><span>Pool nearly empty</span>'), "[pool gone] the token page chip and timeline are the amber pool-nearly-empty ones: " + s.facts);
+      ok(!/Sell route quoted|quoted a sell route|\$8\.6K|\$879/.test(s.facts + s.title + s.desc), "[pool gone] no green words and no stale upstream liquidity beside a measured empty pool: " + s.facts + s.desc);
+      ok(s.title === "HEX (Base) \u2014 pool nearly empty \u00b7 Zaexa", "[pool gone] title: " + s.title);
+      ok(h.facts.includes('<span class="fbChip p">Exit check: Sell route quoted</span>') && h.facts.includes("$8.6K"), "[pool gone] a healthy sell is unchanged");
+      ok(so.facts.includes('<span class="fbChip p">'), "[pool gone] the label never applies on Solana");
+      const g = S.ogGuarded(V, "Base");
+      ok(g.verdict === "sell" && g.pool === "near-empty" && S.ogGuarded({ v: "sell" }, "Base").pool === undefined && S.ogGuarded(V, "Solana").pool === undefined, "[pool gone] ogGuarded carries the label");
+      ok(/nearly empty/.test(OG.ogDescription(m, "sell", "Base", undefined, "near-empty")) && !/8\.6K/.test(OG.ogDescription(m, "sell", "Base", undefined, "near-empty")) && /^A sell route was quoted/.test(OG.ogDescription(m, "sell", "Base")), "[pool gone] og description");
+      ok(OT.ogVerdictLabel("sell", undefined, "near-empty") === "Pool is nearly empty" && OT.ogVerdictLabel("sell") === "A sell route was quoted" && OT.renderable("Pool is nearly empty"), "[pool gone] og card label");
+      const P1 = await OT.tokenCardPng({ symbol: "HEX", name: "HedgerX", verdict: "sell", chain: "Base", pool: "near-empty" });
+      ok(P1 && P1.length > 1000, "[pool gone] the card renders");
+      if (process.env.ZX_CARD) (await import("node:fs")).writeFileSync(process.env.ZX_CARD, P1);
     }
     // USDC: 5 USDC -> near-empty، 50 USDC -> هیچ
     for (const [usdcUnits, want] of [[5000000n, "near-empty"], [50000000n, null]]) {
@@ -20038,6 +20063,7 @@ console.log(fails === 0
     const rr = (o) => reportRow({ chain: "base", address: "0x" + "1".repeat(40), symbol: "X", name: "x", verdict: "sell", checkedAt: "2026-11-20T10:00:00.000Z",
       poolCreatedAt: null, priceUsd: 1, reserveUsd: 5000, vol24hUsd: 1, fdvUsd: 1, dex: "baseswap", why: null, ret: 0.1, pool: "near-empty", ...o });
     ok(rr({}).pool === "near-empty", "[vd near-empty] a measured sell row keeps pool");
+    ok(rr({ ret: undefined }).pool === "near-empty" && !("ret" in rr({ ret: undefined })), "[vd near-empty] a measured sell row without ret keeps pool too");
     ok(rr({ ret: 50 }).pool === undefined && !("pool" in rr({ ret: 50 })), "[vd near-empty] ret >= 5 never stores the label");
     ok(!("pool" in rr({ verdict: "nosell", cause: "empty-pool", ret: undefined })), "[vd near-empty] a nosell row never stores the label");
     ok(!("pool" in rr({ verdict: null, why: "rpc-down", ret: undefined })), "[vd near-empty] an unknown row never stores the label");

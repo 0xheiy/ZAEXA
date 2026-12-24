@@ -232,7 +232,7 @@ function drawAvatar(band, atlas, symbol, logo) {
 }
 
 const WHITE = [242, 244, 250], GRAY = [154, 162, 182];
-const POS = [52, 211, 153], NEG = [248, 113, 113];
+const POS = [52, 211, 153], NEG = [248, 113, 113], WARN = [245, 166, 35];
 const ROW1_MAX = 900;
 
 /* ---------- PNG ---------- */
@@ -243,14 +243,15 @@ function put32(buf, o, v) {
 const TYPE = (s) => [s.charCodeAt(0), s.charCodeAt(1), s.charCodeAt(2), s.charCodeAt(3)];
 
 /* ۲۶ اکتبر: علتِ اثبات‌شده‌ی nosell همان واژه‌های ربات تلگرام (worker/tg.js) — فقط دو علتِ بسته؛ هر چیزِ دیگر = متنِ قدیم */
-export function ogVerdictLabel(verdict, cause) {
+export function ogVerdictLabel(verdict, cause, pool) {
+  if (verdict === "sell" && pool === "near-empty") return "Pool is nearly empty";   // ۲۳ دسامبر
   if (verdict === "sell") return "A sell route was quoted";
   if (cause === "empty-pool") return "No sell route quoted: pool is empty";
   if (cause === "sell-reverts") return "No sell route quoted: the sell reverts";
   if (cause === "one-way-pool") return "No sell route quoted: one-way pool";
   return "No sell route quoted";
 }
-export async function tokenCardPng({ symbol, name, liquidity, vol24, verdict, chain, logo, cause }) {
+export async function tokenCardPng({ symbol, name, liquidity, vol24, verdict, chain, logo, cause, pool }) {
   const [bandSrc, atlas] = init();
   const ch = chain === "Solana" ? "Solana" : "Base";
   const band = bandSrc.slice(); // کپیِ تازه برای هر درخواست
@@ -278,8 +279,8 @@ export async function tokenCardPng({ symbol, name, liquidity, vol24, verdict, ch
   // ردیف ۳ — فقط sell / nosell؛ nosellِ سولانا هرگز
   if (verdict === "sell" || (verdict === "nosell" && ch !== "Solana")) {
     const sell = verdict === "sell";
-    const msg = ogVerdictLabel(verdict, ch === "Solana" ? undefined : cause);
-    const col = sell ? POS : NEG;
+    const msg = ogVerdictLabel(verdict, ch === "Solana" ? undefined : cause, ch === "Solana" ? undefined : pool);
+    const col = sell ? (pool === "near-empty" && ch !== "Solana" ? WARN : POS) : NEG;
     const x1 = Math.round(88 + width("B24", msg) + 64);
     drawPill(band, 88, 430, x1, 472, col);
     drawDot(band, 112, 451, 6, col);
