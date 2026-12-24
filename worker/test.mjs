@@ -22050,6 +22050,28 @@ await runBadgesCases(ok, worker);
   console.log("[report page rh] /report from " + FIRST + ": Robinhood tiles, rows and chip data from one extra KV read; only sell / could-not-be-checked; pool size hidden without a sell; few-traders counts; unreadable != empty and is never cached; share data, summary and .txt carry the same counts; earlier days unchanged");
 }
 
+{ // [page verdict] ۲۴ دسامبر — data-vd روی #tk-facts: فقط حکمِ منفیِ زنده‌ی Base
+  const { pageVd } = await import("./tokseo.js"), { injectOg } = await import("./index.js");
+  const V = (vd, c) => pageVd(vd, c);
+  ok(V({ v: "sell", pool: "near-empty" }, "Base") === "near-empty" && V({ v: "nosell", cause: "empty-pool" }, "Base") === "empty-pool" && V({ v: "nosell", cause: "sell-reverts" }, "Base") === "nosell", "[page verdict] measured negatives on Base");
+  ok([[{ v: "sell", ret: 99 }, "Base"], [{ v: "nosell" }, "Base"], [{ v: null, why: "rpc" }, "Base"], [null, "Base"], [{ v: "sell", pool: "near-empty" }, "Solana"], [{ v: "nosell", cause: "empty-pool" }, "Solana"], [{ v: "sell", pool: "near-empty" }, "Robinhood Chain"], [{ v: "nosell", cause: "empty-pool" }, "Robinhood Chain"]].every(([v, c]) => V(v, c) === null), "[page verdict] positive, unproven, unknown, Solana and Robinhood give nothing");
+  const saved = globalThis.HTMLRewriter;
+  const attrs = async (vd, chain, live) => {
+    const hs = {};
+    globalThis.HTMLRewriter = class { on(s, h) { hs[s] = h; return this; } transform(r) { return r; } };
+    const a = {}, addr = "0x" + "a".repeat(40);
+    injectOg(new Response("", { headers: { "content-type": "text/html" } }), new URL("https://zaexa.com/t/" + addr), addr, Promise.resolve({ symbol: "T", name: "Tok" }), Promise.resolve(vd), chain, Promise.resolve({ rows: [] }), live);
+    await hs["#tk-facts"].element({ removeAttribute() {}, setAttribute(k, v) { a[k] = v; }, setInnerContent() {} });
+    return a;
+  };
+  try {
+    const E1 = { v: "sell", pool: "near-empty" };
+    ok((await attrs(E1, "Base", true))["data-vd"] === "near-empty", "[page verdict] live page carries it");
+    ok(!("data-vd" in (await attrs(E1, "Base"))) && !("data-vd" in (await attrs({ v: "sell", ret: 99 }, "Base", true))), "[page verdict] stored rows (crawlers, rate cap) and healthy tokens carry none");
+  } finally { if (saved === undefined) delete globalThis.HTMLRewriter; else globalThis.HTMLRewriter = saved; }
+  console.log("[page verdict] data-vd: live, Base, measured negative only");
+}
+
 { // [report head] ۲۳ دسامبر — عددِ بزرگِ «چند استخر خالی شد»
   const rp = await import("./report_page.js"), D = "2026-12-22";
   const mk = (n, e) => { const rows = []; for (let i = 0; i < 12; i++) { const r = { chain: "base", address: "0x" + (i + 1).toString(16).padStart(40, "0"), symbol: "T" + i, name: "T", v: "sell", ret: 99, checkKind: "sell-quote", checkedAt: D + "T10:00:00.000Z", reserveUsd: 1, dex: "uniswap-v2-base" };

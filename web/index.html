@@ -7282,7 +7282,7 @@ async function scanToken(token){
     //    و چون گزارش کش می‌شود، این اتهام تا آخر جلسه می‌ماند.
     if(quoteSell){
       // ۲۳ دسامبر: کوتِ این صفحه می‌گوید تقریباً هیچ برنمی‌گردد → پیش از «High risk» سرور (با پوششِ وسیع‌تر) هم باید بگوید
-      const near=t.roundTrip!==null&&t.roundTrip>=90?await fetchVdVerdict(token.address):null;
+      const near=t.roundTrip!==null&&t.roundTrip>=90?await vdOrPage(token.address):null;
       if(near&&(near.v==="nosell"||near.pool==="near-empty"||(near.v==="sell"&&near.ret!==null&&near.ret<10))){
         const back=Math.max(0,100-t.roundTrip);
         add("critical","Almost nothing comes back","Selling $100 of this back right now returns about $"+(back<1?back.toFixed(2):back.toFixed(0))+".");
@@ -7306,12 +7306,10 @@ async function scanToken(token){
       // بدون Uniswap v2). نبودِ کوتِ فروش اینجا یعنی «این صفحه نتوانست»، نه
       // «این توکن هانی‌پات است» — پس داور نهایی همان چیزی است که سرور با
       // پوشش وسیع‌تر (از جمله v4) واقعاً سنجیده: /vd/<address>.
-      const sv=await fetchVdVerdict(token.address);
+      const sv=await vdOrPage(token.address);
       const fallbackBuy=(t&&!t.unknown)?t.buy:null;
       if(sv.v==="sell"&&sv.pool==="near-empty"){
-        add("critical","Pool nearly empty",
-          "Our server measured under $10 on the WETH or USDC side of the pool, so a sell would return almost nothing.");
-        rep.dead=true;rep.canSell=true;rep.canBuy=fallbackBuy;
+        rep.findings.push(serverExitFinding(rep,sv));rep.canBuy=fallbackBuy;
       }else if(sv.v==="sell"){
         add("info","No sell quote from the pools we quote",
           "This page's quotes found no sell, but the server check priced a sell through a pool this page does not quote (for example Uniswap v4).");
@@ -7319,11 +7317,7 @@ async function scanToken(token){
       }else if(sv.v==="nosell"){
         // cause فقط از سرور می‌آید، فقط "empty-pool" معتبر است (fetchVdVerdict
         // خودش این را ضمانت می‌کند) — بدونش همان جمله‌ی همیشگی می‌ماند.
-        add("critical","Cannot get a sell quote",
-          sv.cause==="empty-pool"
-            ?"No pool we quote would sell this back, and the server check found none either: there is no liquidity left in the pool — it was pulled. That is about the pool, not a claim about the token's contract."
-            :"No pool we quote would sell this back, and the server check found no way to sell it either. That can be a token that blocks selling or a pool whose liquidity was pulled — either way there is no exit right now.");
-        rep.canSell=false;rep.canBuy=fallbackBuy;
+        rep.findings.push(serverExitFinding(rep,sv));rep.canBuy=fallbackBuy;
       }else{
         rep.unknown++;
         add("info","Tradability unknown",
@@ -7337,6 +7331,17 @@ async function scanToken(token){
 
   rep.score=riskScore(rep);rep.verdict=verdictOf(rep);
   return rep;
+}
+/* یافته‌ی فروش از روی حکمِ منفیِ سرور — یک متن برای اسکنِ کامل و گزارشِ موقت؛ canSell و dead را هم می‌نشاند */
+function serverExitFinding(rep,sv){
+  if(sv.v==="sell"){
+    rep.dead=true;rep.canSell=true;
+    return {level:"critical",title:"Pool nearly empty",detail:"Our server measured under $10 on the WETH or USDC side of the pool, so a sell would return almost nothing."};
+  }
+  rep.canSell=false;
+  return {level:"critical",title:"Cannot get a sell quote",detail:sv.cause==="empty-pool"
+    ?"No pool we quote would sell this back, and the server check found none either: there is no liquidity left in the pool — it was pulled. That is about the pool, not a claim about the token's contract."
+    :"No pool we quote would sell this back, and the server check found no way to sell it either. That can be a token that blocks selling or a pool whose liquidity was pulled — either way there is no exit right now."};
 }
 function riskScore(rep){
   const ownerActive=rep.owner&&![ZERO.toLowerCase(),DEAD.toLowerCase()].includes(rep.owner.toLowerCase());
@@ -12641,15 +12646,19 @@ async function runScan(token){
 
   const key=token.address.toLowerCase();
   if(safetyCache[key]){renderSafety(safetyCache[key]);return;}
-  panel("safetyBody").innerHTML='<div class="empty"><span class="spin"></span>Scanning bytecode, ownership and liquidity…</div>';
-  mtabSet("base:"+key,"safe",null);
+  const early=tokenPage?pageVdReport(token):null;   // حکمِ آماده‌ی صفحه‌ی توکن؛ اسپینر جایش را نمی‌گیرد
+  if(early){ringFrom();renderSafety(early);}
+  else{
+    panel("safetyBody").innerHTML='<div class="empty"><span class="spin"></span>Scanning bytecode, ownership and liquidity…</div>';
+    mtabSet("base:"+key,"safe",null);
+  }
   try{
     const rep=await scanToken(token);
     if(seq!==scanSeq)return;
-    safetyCache[key]=rep;renderSafety(rep);
+    safetyCache[key]=rep;ringFrom();renderSafety(rep);
     if(tradeUnknown(rep))rescanSoon(token,key,seq,0);
   }catch{
-    if(seq!==scanSeq)return;
+    if(seq!==scanSeq||early)return;
     panel("safetyBody").innerHTML='<div class="empty">Scan could not complete — the network did not answer.</div>';
   }
 }
@@ -12663,7 +12672,7 @@ function rescanSoon(token,key,seq,n){
     let rep=null;
     try{rep=await scanToken(token);}catch{}
     if(seq!==scanSeq)return;
-    if(rep&&!tradeUnknown(rep)){safetyCache[key]=rep;renderSafety(rep);return;}
+    if(rep&&!tradeUnknown(rep)){safetyCache[key]=rep;ringFrom();renderSafety(rep);return;}
     rescanSoon(token,key,seq,n+1);
   },RESCAN_MS[n]);
 }
@@ -12697,7 +12706,10 @@ function renderSafety(rep){
    و «۳ ایراد» با «۱ ایراد» دو حرف کاملاً متفاوت‌اند. */
 /* شمارش نرم تا عدد نهایی. اگر کاربر حرکت کمتر خواسته، مستقیم روی نتیجه
    می‌نشیند — انیمیشن نباید شرطِ دیدنِ جواب باشد. */
+let scoreFrom=0;   // عددی که همین حالا روی حلقه است؛ حلقه از آن ادامه می‌دهد، نه از صفر
+function ringFrom(){const n=tokenPage&&$("tk-score");scoreFrom=n?Number(n.textContent)||0:0;}
 function animateScore(score,C,arcId,numId){
+  const from=scoreFrom;scoreFrom=0;
   const arc=$(arcId||"tk-arc"),num=$(numId||"tk-score");
   if(!arc||!num)return;
   const target=Math.max(4,score)/100;
@@ -12707,8 +12719,9 @@ function animateScore(score,C,arcId,numId){
   const ease=t=>1-Math.pow(1-t,3);
   const step=now=>{
     const k=Math.min(1,(now-t0)/dur),e=ease(k);
-    arc.setAttribute("stroke-dashoffset",C*(1-target*e));
-    num.textContent=Math.round(score*e);
+    const f0=from?Math.max(4,from)/100:0;
+    arc.setAttribute("stroke-dashoffset",C*(1-(f0+(target-f0)*e)));
+    num.textContent=Math.round(from+(score-from)*e);
     if(k<1)requestAnimationFrame(step);else num.textContent=score;
   };
   requestAnimationFrame(step);
@@ -14291,8 +14304,30 @@ function tkFactsSync(addr){
   const a=f.dataset.addr||"",x=String(addr);
   if(/^0x/i.test(x)?a.toLowerCase()!==x.toLowerCase():a!==x){f.hidden=true;f.textContent="";}
 }
+/* ۲۴ دسامبر — حکمِ منفیِ سرور برای همین آدرس که همراهِ خودِ صفحه آمده (worker/tokseo.js، pageVd). شکلش همان خروجیِ fetchVdVerdict.
+   فقط ۵ دقیقه‌ی اول (عمرِ کشِ /vd)؛ آدرسِ دیگر، Robinhood و سولانا → null. */
+const PAGE_VD_MS=300000;
+function pageVdOf(addr){
+  const f=$("tk-facts"),x=f&&f.dataset.vd;
+  if(!x||BOOT_RH||performance.now()>PAGE_VD_MS||String(f.dataset.addr||"").toLowerCase()!==String(addr).toLowerCase())return null;
+  const o={why:null,cause:null,ret:null,basis:null};
+  if(x==="near-empty")return Object.assign(o,{v:"sell",pool:"near-empty"});
+  if(x==="empty-pool")return Object.assign(o,{v:"nosell",cause:"empty-pool"});
+  return x==="nosell"?Object.assign(o,{v:"nosell"}):null;
+}
+// تماسِ تازه برنده است؛ فقط وقتی بی‌جواب ماند حکمِ خودِ صفحه می‌نشیند
+async function vdOrPage(addr){const r=await fetchVdVerdict(addr);return r.v===null?(pageVdOf(addr)||r):r;}
+// گزارشِ موقت: همان یافته‌ی scanToken، پیش از تمام‌شدنِ بقیه‌ی بررسی‌ها. هرگز کش نمی‌شود.
+function pageVdReport(token){
+  const p=pageVdOf(token.address);if(!p)return null;
+  const rep={address:token.address,symbol:token.symbol||"",findings:[],owner:null,native:false,isProxy:false,liqUsd:null,canBuy:null,canSell:null,unknown:0};
+  rep.findings.push(serverExitFinding(rep,p),{level:"info",title:"Still checking the contract",detail:"Owner, proxy and liquidity checks are running."});
+  rep.score=riskScore(rep);rep.verdict=verdictOf(rep);
+  return rep;
+}
 async function openTokenPage(addr){
   tkFactsSync(addr);
+  const early=pageVdReport({address:addr});if(early)renderSafety(early);
   paintReportNetwork("base");
   activeChain="base";paintSrc();paintSrc2();paintWallet();
   const t=await resolveTokenRef(addr);
@@ -14303,7 +14338,7 @@ async function openTokenPage(addr){
     $("tk-addr").textContent=shortAddr(addr);
     $("tk-addr").href=`${CHAIN.explorer}/token/${addr}`;
     renderRoundTrip($("tk-exitBox"),{state:"unknown",reason:"We could not read this address."});
-    $("tk-safetyBody").innerHTML='<div class="empty">This address is not a standard ERC-20 on '+
+    if(!early)$("tk-safetyBody").innerHTML='<div class="empty">This address is not a standard ERC-20 on '+
       'Base, or the network did not answer. We are not saying it is unsafe — we are saying '+
       'we could not read it.</div>';
     return;

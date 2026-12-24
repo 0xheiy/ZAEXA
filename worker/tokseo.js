@@ -38,6 +38,15 @@ export function guardedKind(vd, chainLabel) {
   return { kind: null };
 }
 
+/* ۲۴ دسامبر — حکمِ منفیِ *اندازه‌گیری‌شده*‌ی همین لحظه برای پنلِ ایمنیِ کلاینت (data-vd روی #tk-facts)، تا منتظرِ تماسِ دوم نماند.
+   فقط Base؛ مثبت و «نامعلوم» → null (کلاینت خودش می‌سنجد). */
+export function pageVd(vd, chainLabel) {
+  if (chainName(chainLabel) !== "Base") return null;
+  const k = guardedKind(vd, "Base");
+  if (k.thin) return "near-empty";
+  return k.kind === "nosell" ? (k.cause === "empty-pool" ? "empty-pool" : "nosell") : null;
+}
+
 /* ۵ نوامبر — همان گارد برای کارتِ OG (meta description و تصویر): nosellِ بی‌علتِ
    اثبات‌شده و هر nosellِ سولانا «نامعلوم» (null) می‌شود، نه «No sell route».
    نمونه: XTO کارتش «you may not be able to exit» می‌گفت و صفحه «Not confirmed». */

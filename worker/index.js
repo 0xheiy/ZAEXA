@@ -213,7 +213,7 @@ async function gtUpstream(rest, env, opts) {
 }
 
 import { ogTags, ogTitle, pickTokenMeta, pickDsMeta, pickCmcMeta, ogBig } from "./og.js";
-import { tokenSeo, ogGuarded } from "./tokseo.js";
+import { pageVd, tokenSeo, ogGuarded } from "./tokseo.js";
 import { tokFacts, readTokenShardEntries, sitemapKeep, SITEMAP_MIN_DAYS, SITEMAP_FRESH_DAYS, SITEMAP_SHARD_KEEP, IDX_SHARDS as TIDX_SHARDS, idxPassStep, SOL_CHIP_INNER, RH_CHIP_INNER } from "./tokfacts.js";
 import { ogImageResponse } from "./og-image.js";
 import { fcManifestRoute, denyFraming } from "./farcaster.js";
@@ -2611,7 +2611,7 @@ function selfCanonical(res, url, drop) {
    ترتیب مهم است: اول تگ‌های ثابتِ صفحه‌ی اصلی (که با data-og علامت خورده‌اند)
    برداشته می‌شوند، بعد تگ‌های این توکن اضافه می‌شود — وگرنه ربات دو og:title
    می‌دید و کدام را برمی‌دارد به خودش بستگی داشت. */
-function injectOg(res, url, addr, metaPromise, vdPromise, chain, tfPromise) {
+function injectOg(res, url, addr, metaPromise, vdPromise, chain, tfPromise, live = false) {
   if (typeof HTMLRewriter === "undefined") return res;   // بیرون از Workers (تست node)
   if (!res || res.status !== 200) return res;
   const ct = res.headers.get("content-type") || "";
@@ -2697,6 +2697,8 @@ function injectOg(res, url, addr, metaPromise, vdPromise, chain, tfPromise) {
         if (!s.facts) return;
         el.removeAttribute("hidden");
         el.setAttribute("data-addr", addr);
+        const pv = live ? pageVd(vd, chain) : null;   // فقط حکمِ زنده؛ ردیفِ ذخیره‌شده (kvOnly) نه
+        if (pv) el.setAttribute("data-vd", pv);
         el.setInnerContent(s.facts, { html: true });
       },
     })
@@ -6256,7 +6258,7 @@ export default {
       // همان chainOf(addr) که ogFetchVerdict بالاتر برای انتخابِ verdictِ
       // درست به کار می‌برد — یک منبعِ حقیقت، نه تشخیصِ دومی داخلِ og.js.
       const chain = pageChain === "solana" ? "Solana" : pageChain === "robinhood" ? "Robinhood Chain" : "Base";
-      return withinLimit ? injectOg(res, url, addr, metaPromise, vdPromise, chain, tfPromise) : res;
+      return withinLimit ? injectOg(res, url, addr, metaPromise, vdPromise, chain, tfPromise, true) : res;
     }
     // بقیه‌ی سایت دست‌نخورده از فایل‌های ثابت می‌آید.
     if (env && env.ASSETS) return env.ASSETS.fetch(request);

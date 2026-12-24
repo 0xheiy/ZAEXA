@@ -9826,6 +9826,86 @@ async def check_ux_dec(p, errors):
         srv.shutdown()
 
 
+async def check_page_vd(p, errors):
+    """[page vd] ۲۴ دسامبر — حکمِ منفیِ همراهِ صفحه (data-vd) پنلِ ایمنی را فوری قرمز می‌کند؛ اسکنِ کامل جایش را می‌گیرد؛
+    آدرسِ دیگر، حکمِ کهنه، مقدارِ ناشناس و نبودِ ویژگی → رفتارِ قبلی."""
+    src0 = open(os.path.join(HERE, "..", "index.html"), encoding="utf-8").read()
+    tag = '<div class="tkFacts" id="tk-facts" hidden></div>'
+    assert src0.count(tag) == 1
+    A, OTH = "0x" + "ab" * 20, "0x" + "cd" * 20
+    b = await p.chromium.launch()
+    srv, origin = fb_serve()
+    errs = []
+    try:
+        async def run(vd, addr=A, api='{"v":null,"why":"rpc"}', hold=False, scan=None, wait=0):
+            html = src0.replace(tag, '<div class="tkFacts" id="tk-facts" data-addr="%s"%s><p>facts</p></div>' % (addr, (' data-vd="%s"' % vd) if vd else ""), 1)
+            html = re.sub(r'const ETHERS_SRC="[^"]*";', 'const ETHERS_SRC="/stub-ethers.js";', html, count=1)
+            html = re.sub(r'const ETHERS_SRI="[^"]*";', 'const ETHERS_SRI="";', html, count=1)
+            pg = await b.new_page(viewport={"width": 390, "height": 844})
+            pg.on("pageerror", lambda e: errs.append(str(e)))
+            async def rt(route):
+                u = route.request.url
+                if route.request.resource_type == "document":
+                    return await route.fulfill(status=200, content_type="text/html", body=html)
+                if u.endswith("/stub-ethers.js"):
+                    return await route.fulfill(status=200, content_type="application/javascript", body=open(os.path.join(HERE, "stub-ethers.js"), encoding="utf-8").read())
+                if "/vd/" in u:
+                    return await route.fulfill(status=200, content_type="application/json", body=api)
+                if u.startswith(origin) and "/gt/" not in u and "/ev" not in u and "/cg/" not in u:
+                    return await route.continue_()
+                return await route.abort()
+            await pg.route("**/*", rt)
+            # اسکن از بیرون کنترل می‌شود: تا __go صدا نشود تمام نمی‌شود
+            await pg.add_init_script("""addEventListener('DOMContentLoaded', () => { window.__first = null; const box = document.getElementById('tk-safetyBody');
+                new MutationObserver(() => { const v = box.querySelector('.rv'); if (v && !window.__first) window.__first = v.textContent; if (/Scanning/.test(box.textContent)) window.__spin = true; }).observe(box, {childList: true, subtree: true}); });""")
+            await pg.goto(origin + "/t/" + A)
+            await pg.wait_for_function("() => typeof scanToken === 'function' && typeof tokenPage !== 'undefined' && tokenPage", timeout=25000)
+            return pg
+        S = """() => { const b = document.getElementById('tk-safetyBody'), v = b.querySelector('.rv'); return {v: v && v.textContent, t: b.innerText.replace(/\\s+/g, ' '), first: window.__first, spin: !!window.__spin}; }"""
+        pg = await run("near-empty")
+        await pg.wait_for_function("() => window.__first", timeout=20000)
+        s = await pg.evaluate(S)
+        assert s["first"] == "High risk" and "Pool nearly empty" in s["t"], "[page vd] red from the page's own verdict: %s" % s
+        r = await pg.evaluate("""async A => { const o = [scanToken, checkTradability]; const T = {address: A, symbol: 'HX', name: 'HX', decimals: 18}; const out = {}; const box = document.getElementById('tk-safetyBody'), v = () => box.querySelector('.rv') && box.querySelector('.rv').textContent;
+            delete safetyCache[A]; let go; scanToken = () => new Promise(r => go = r); const p = runScan(T); out.during = [v(), /Still checking the contract/.test(box.innerText), /Scanning/.test(box.innerText), A in safetyCache];
+            go({address: A, symbol: 'HX', findings: [], unknown: 0, canSell: true, liqUsd: null, owner: null, score: 0, verdict: {txt: 'No obvious red flags', tone: 'pos'}}); await p; out.after = [v(), A in safetyCache];
+            delete safetyCache[A]; scanToken = async () => { throw new Error('x'); }; await runScan(T); out.failed = v();
+            scanToken = o[0]; checkTradability = async () => ({unknown: true, buy: false, sell: false, roundTrip: null});
+            const R = await scanToken(T); out.full = [R.verdict.txt, R.score >= 90, R.canSell];
+            checkTradability = async () => ({unknown: false, buy: true, sell: true, roundTrip: 99.9}); const Q = await scanToken(T); out.near = [Q.verdict.txt, Q.findings.some(f => f.title === 'Almost nothing comes back')];
+            const f = document.getElementById('tk-facts'), was = f.dataset.vd; f.dataset.vd = 'zzz'; out.junk = pageVdOf(A); f.dataset.vd = 'empty-pool'; const n = pageVdReport(T); out.empty = [n.verdict.txt, n.findings[0].title, /pulled/.test(n.findings[0].detail)];
+            f.dataset.vd = was; const pn = performance.now; performance.now = () => 300001; out.old = pageVdOf(A); performance.now = pn; out.otherAddr = pageVdOf('0x' + '1'.repeat(40)); out.upper = !!pageVdOf('0x' + A.slice(2).toUpperCase());
+            [scanToken, checkTradability] = o;
+            const rr = resolveTokenRef; resolveTokenRef = () => new Promise(() => {}); box.innerHTML = ''; openTokenPage(A); out.boot = v(); resolveTokenRef = async () => null; await openTokenPage(A); out.unread = v(); resolveTokenRef = rr;
+            return out; }""", A)
+        assert r["boot"] == "High risk" and r["unread"] == "High risk", "[page vd] red before the token is even read, and kept if it cannot be read: %s" % r
+        if os.environ.get("ZX_SHOT"):
+            await pg.evaluate("() => { const r = pageVdReport({address: '%s'}); renderSafety(r); document.getElementById('tk-safetyBody').scrollIntoView({block: 'center'}); }" % A)
+            await pg.wait_for_timeout(1300)
+            await pg.screenshot(path=os.environ["ZX_SHOT"])
+        assert r["during"] == ["High risk", True, False, False], "[page vd] while the full scan runs: verdict, note, no spinner, not cached: %s" % r
+        assert r["after"] == ["No obvious red flags", True], "[page vd] a fresh full scan always wins: %s" % r
+        assert r["failed"] == "High risk", "[page vd] a failed scan keeps the page verdict: %s" % r
+        assert r["full"] == ["High risk", True, True] and r["near"] == ["High risk", True], "[page vd] /vd unanswered -> the page verdict fills in: %s" % r
+        assert r["empty"] == ["High risk", "Cannot get a sell quote", True] and r["junk"] is None and r["old"] is None and r["otherAddr"] is None and r["upper"], "[page vd] value, age and address guards: %s" % r
+        await pg.close()
+        for vd, addr in ((None, A), ("near-empty", OTH)):
+            pg = await run(vd, addr)
+            await pg.wait_for_function("() => window.__spin || window.__first || /not a standard/.test(document.getElementById('tk-safetyBody').innerText)", timeout=20000)
+            s = await pg.evaluate(S)
+            assert s["first"] != "High risk", "[page vd] no attribute / another token's facts must not colour this page: %s" % s
+            await pg.close()
+        pg = await run("near-empty", api='{"v":"sell","ret":98}')
+        fresh = await pg.evaluate("A => vdOrPage(A)", A)
+        assert fresh["v"] == "sell" and fresh["ret"] == 98 and "pool" not in fresh, "[page vd] a fresh /vd answer beats the page's copy: %s" % fresh
+        await pg.close()
+        assert not errs, "[page vd] page errors: %s" % errs
+        print("[page vd] an emptied token's page is red from the verdict that came with it (no spinner, not cached); the full scan replaces it, a fresh /vd answer beats it, a failed scan keeps it; other address, older than 5 min, unknown value, or no attribute -> old behaviour")
+    finally:
+        await b.close()
+        srv.shutdown()
+
+
 async def check_pool_gone(p, errors):
     """[pool gone] ۲۳ دسامبر — توکنی که فروشش کوت شده بود ولی استخرش خالی دیده شد هیچ‌جا سبز نیست:
     Flow (و فیلترش)، /pairs (نشان، شمارش، فیلتر)، واچ‌لیست و نوارِ خانه. pool-there سبز می‌ماند."""
@@ -11513,6 +11593,7 @@ async def main():
         await check_flow_board(p, errors)
         await check_pool_gone(p, errors)
         await check_ux_dec(p, errors)
+        await check_page_vd(p, errors)
         await check_flow_board_gt_down(p, errors)
         await check_flow_board_click(p, errors)
         await check_flow_board_mobile(p, errors)
