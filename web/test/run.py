@@ -9725,15 +9725,23 @@ async def check_ux_dec(p, errors):
                 # امتیازِ استخرِ خالی: فقط با اندازه‌گیری؛ «نامعلوم» و کوتِ سالمِ سرور هرگز High risk نمی‌سازند
                 rk = await pg.evaluate("""async () => { const T = {address: '0x' + 'c'.repeat(40), symbol: 'HEX', decimals: 18}; const out = {};
                     const o = [checkTradability, fetchVdVerdict];
-                    const run = async (rt, vd) => { checkTradability = async () => ({unknown: false, buy: true, sell: true, roundTrip: rt}); fetchVdVerdict = async () => vd;
+                    const run = async (rt, vd) => { checkTradability = async () => (rt === null ? {unknown: true, buy: false, sell: false, roundTrip: null} : {unknown: false, buy: true, sell: true, roundTrip: rt}); fetchVdVerdict = async () => vd;
                         const r = await scanToken(T); return {v: r.verdict.txt, s: r.score, t: r.findings.map(f => f.level + ':' + f.title + '|' + f.detail)}; };
-                    for (const [k, rt, vd] of [['dead', 99.98, {v: 'sell', ret: null, pool: 'near-empty'}], ['nosell', 97, {v: 'nosell', ret: null}], ['unk', 99.98, {v: null, ret: null}], ['deep', 99.98, {v: 'sell', ret: 98}], ['tax', 40, {v: 'sell', ret: 1}]]) {
+                    for (const [k, rt, vd] of [['dead', 99.98, {v: 'sell', ret: null, pool: 'near-empty'}], ['nosell', 97, {v: 'nosell', ret: null}], ['unk', 99.98, {v: null, ret: null}], ['deep', 99.98, {v: 'sell', ret: 98}], ['tax', 40, {v: 'sell', ret: 1}], ['unk0', null, {v: null, ret: null}]]) {
                         for (const c of ['scanCache', 'safetyCache']) { try { const m = eval(c); if (m.clear) m.clear(); else for (const x in m) delete m[x]; } catch {} }
                         T.address = '0x' + Math.random().toString(16).slice(2).padEnd(40, 'a').slice(0, 40); out[k] = await run(rt, vd); }
                     [checkTradability, fetchVdVerdict] = o; return out; }""")
                 has = lambda k, t: any(t in x for x in rk[k]["t"])
                 assert rk["dead"]["v"] == "High risk" and rk["dead"]["s"] >= 90 and has("dead", "critical:Almost nothing comes back|Selling $100 of this back right now returns about $0.02."), "[ux dec] a dead pool: %s" % rk["dead"]
                 assert rk["nosell"]["v"] == "High risk" and has("nosell", "returns about $3."), "[ux dec] nosell agrees: %s" % rk["nosell"]
+                assert rk["unk0"]["v"] != "No obvious red flags" and has("unk0", "Tradability unknown"), "[ux dec] an unmeasured sell is never a green verdict: %s" % rk["unk0"]
+                # بارِ اول بی‌جواب، تلاشِ دوم جواب → پنل خودش درست می‌شود
+                rs = await pg.evaluate("""async () => { const o = scanToken, T = {address: '0x' + 'e'.repeat(40), symbol: 'RT', decimals: 18}; let n = 0; const rep = u => { const r = {address: T.address, findings: u ? [{level: 'info', title: 'Tradability unknown', detail: ''}] : [{level: 'critical', title: 'Pool nearly empty', detail: ''}], unknown: u ? 1 : 0, canSell: u ? null : true, liqUsd: null, owner: null, dead: !u}; r.score = riskScore(r); r.verdict = verdictOf(r); return r; };
+                    scanToken = async () => rep(n++ < 2); const ms = RESCAN_MS.slice(); RESCAN_MS[0] = 80; RESCAN_MS[1] = 160; const t = () => document.querySelector('#safetyBody .rv, #m-safe .rv, .rv').textContent;
+                    await runScan(T); const a = safetyCache[T.address].verdict.txt; await new Promise(r => setTimeout(r, 130)); const m = n; await new Promise(r => setTimeout(r, 300)); const b = safetyCache[T.address].verdict.txt, shown = t(); await new Promise(r => setTimeout(r, 300));
+                    T.address = '0x' + 'd'.repeat(40); let k = 0; scanToken = async () => { k++; const r = rep(true); r.address = T.address; return r; }; RESCAN_MS[0] = 40; RESCAN_MS[1] = 40; await runScan(T); await new Promise(r => setTimeout(r, 500));
+                    scanToken = o; RESCAN_MS[0] = ms[0]; RESCAN_MS[1] = ms[1]; return [a, m, b, shown, n, k]; }""")
+                assert rs == ["Checks incomplete", 2, "High risk", "High risk", 3, 3], "[ux dec] an unanswered scan retries itself and then stops: %s" % rs
                 assert not has("unk", "critical:Almost") and has("unk", "Heavy round-trip loss") and rk["unk"]["s"] < 90, "[ux dec] server unknown is not a proof: %s" % rk["unk"]
                 assert not has("deep", "Almost") and not has("deep", "Heavy") and has("deep", "info:Thin in the pools this page quotes"), "[ux dec] a deeper pool clears it: %s" % rk["deep"]
                 assert has("tax", "Heavy round-trip loss") and rk["tax"]["s"] < 90, "[ux dec] a 40%% tax keeps the old finding: %s" % rk["tax"]
@@ -9760,6 +9768,9 @@ async def check_ux_dec(p, errors):
         await pg.wait_for_timeout(300)
         o2 = await pg.evaluate("() => { stkData.gtOk = true; stkData.vol = {TSLAc: 99, AAPLc: 9, NVDAc: 0}; stkData.chg = {TSLAc: -3, AAPLc: 1, NVDAc: 7}; stkPaint(); return [...document.querySelectorAll('#stkTable tbody tr')].slice(0, 3).map(r => r.dataset.sym); }")
         assert o2 == ["TSLAc", "AAPLc", "NVDAc"], "[ux dec] leaving Stocks and coming back keeps the sort: %s" % o2
+        lv = await pg.evaluate("""() => { const L = stkList(), v = {}; L.forEach((s, i) => v[s.sym] = i); stkData.vol = v; stkPaint(); const kept = !!stkVolSeen(); stkResetData(); stkChainPaint(); stkPaint();
+            const r = [...document.querySelectorAll('#stkTable tbody tr')]; const out = [kept, r[0].dataset.sym === L[L.length - 1].sym, r[0].innerText.includes('—')]; localStorage.removeItem(LS_STKVOL); stkData.gtOk = true; stkData.vol = {TSLAc: 99, AAPLc: 9, NVDAc: 0}; stkData.chg = {TSLAc: -3, AAPLc: 1, NVDAc: 7}; stkPaint(); return out; }""")
+        assert lv == [True, True, True], "[ux dec] until volumes arrive the last known order is used, without its numbers: %s" % lv
         await pg.select_option("#stkSort", "chg")
         assert (await pg.evaluate(S))[:3] == ["NVDAc", "AAPLc", "TSLAc"], "[ux dec] 24h change order"
         await pg.select_option("#stkSort", "az")

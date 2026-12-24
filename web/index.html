@@ -7356,11 +7356,14 @@ function riskScore(rep){
   rep._c=c;rep._h=h;
   return Math.min(100,s);
 }
+const tradeUnknown=rep=>!!rep&&!rep.native&&rep.canSell==null&&rep.unknown>0&&!rep.solana;
 function verdictOf(rep){
   const c=rep._c||0,h=rep._h||0,s=rep.score||0;
   if(c>=2||s>=60)return{txt:"High risk",tone:"neg"};
   if(c>=1||h>=2||s>=30)return{txt:"Caution",tone:"warn"};
   if(h>=1||s>=15)return{txt:"Acceptable with care",tone:"warn"};
+  // ۲۴ دسامبر: وقتی فروش سنجیده نشد («Tradability unknown») سبز نمی‌گوییم — همان عبارتِ سولانا
+  if(tradeUnknown(rep))return{txt:"Checks incomplete",tone:"warn"};
   return{txt:"No obvious red flags",tone:"pos"};
 }
 /* ۲۱ اکتبر — توکن‌های سهامِ فهرست‌شده (STK روی Base، STK_SOL روی سولانا) را صادرکننده می‌تواند فریز کند و پس بگیرد؛
@@ -12644,10 +12647,25 @@ async function runScan(token){
     const rep=await scanToken(token);
     if(seq!==scanSeq)return;
     safetyCache[key]=rep;renderSafety(rep);
+    if(tradeUnknown(rep))rescanSoon(token,key,seq,0);
   }catch{
     if(seq!==scanSeq)return;
     panel("safetyBody").innerHTML='<div class="empty">Scan could not complete — the network did not answer.</div>';
   }
+}
+/* ۲۴ دسامبر — زنده دیده شد: RPC در لحظه‌ی بازشدنِ صفحه جواب نداد، «نامعلوم» کش شد و کنارِ کارتِ «۹۹٫۹۸٪ از دست می‌رود» ماند.
+   حالا گزارشی که فروش را نسنجیده دو بار دیگر (۶ و ۲۰ ثانیه بعد) بی‌صدا تکرار می‌شود؛ فقط جوابِ بهتر جایش می‌نشیند. */
+const RESCAN_MS=[6000,20000];
+function rescanSoon(token,key,seq,n){
+  if(n>=RESCAN_MS.length)return;
+  setTimeout(async()=>{
+    if(seq!==scanSeq)return;
+    let rep=null;
+    try{rep=await scanToken(token);}catch{}
+    if(seq!==scanSeq)return;
+    if(rep&&!tradeUnknown(rep)){safetyCache[key]=rep;renderSafety(rep);return;}
+    rescanSoon(token,key,seq,n+1);
+  },RESCAN_MS[n]);
 }
 let safetyShownExit="";
 function renderSafety(rep){
@@ -16666,17 +16684,26 @@ const stkKey=s=>activeChain==="solana"?s.mint:s.address.toLowerCase();
    ردیف‌های بیشتری برسد. ردیفِ بی‌داده همیشه آخر و به ترتیبِ فهرست — «نداریم» صفر نیست. */
 const LS_STKSORT="zaexa.stksort.v1";
 let stkSort=(()=>{try{const v=localStorage.getItem(LS_STKSORT);return ["vol","az","chg"].includes(v)?v:"vol";}catch{return "vol";}})(),stkSortKey="";
+const LS_STKVOL="zaexa.stkvol.v1";
+function stkVolSeen(){try{const o=JSON.parse(localStorage.getItem(LS_STKVOL)||"null"),v=o&&o[activeChain];return v&&typeof v==="object"?v:null;}catch{return null;}}
+function stkVolKeep(src){
+  try{const o=JSON.parse(localStorage.getItem(LS_STKVOL)||"null")||{},v={};
+    for(const s of stkList())v[s.sym]=Math.round(src[s.sym]);
+    o[activeChain]=v;localStorage.setItem(LS_STKVOL,JSON.stringify(o));}catch{}
+}
 function stkArrange(force){
   const tb=document.querySelector("#stkTable tbody");if(!tb)return;
   const L=stkList(),src=stkSort==="chg"?stkData.chg:stkData.vol,known=stkSort==="az"?0:L.filter(s=>stkData.gtOk&&Number.isFinite(src[s.sym])).length;
   const key=activeChain+"|"+stkSort+"|"+known;
   if(force||key!==stkSortKey){
     stkSortKey=key;
-    const val=s=>known&&Number.isFinite(src[s.sym])?src[s.sym]:-Infinity;
+    const last=stkSort==="vol"&&!known?stkVolSeen():null;   // تا حجمِ تازه برسد (گاهی ~۱۰۰ ثانیه): فقط ترتیبِ بارِ قبل، نه عددش
+    const val=s=>known&&Number.isFinite(src[s.sym])?src[s.sym]:last&&Number.isFinite(last[s.sym])?last[s.sym]:-Infinity;
     const order=stkSort==="az"?L.slice().sort((a,b)=>a.sym.localeCompare(b.sym,"en",{sensitivity:"base"})):L.map((s,i)=>[s,i]).sort((a,b)=>{const x=val(a[0]),y=val(b[0]);return x===y?a[1]-b[1]:y>x?1:-1;}).map(x=>x[0]);
     const rows=new Map([...tb.rows].map(r=>[r.dataset.sym,r]));
     order.forEach((s,i)=>{const r=rows.get(s.sym);if(r&&tb.rows[i]!==r)tb.insertBefore(r,tb.rows[i]||null);});
   }
+  if(stkSort==="vol"&&known===L.length)stkVolKeep(src);
   const q=$("stkFind").value.trim().toLowerCase();let n=0;
   for(const s of L){
     const r=tb.querySelector('tr[data-sym="'+s.sym+'"]');if(!r)continue;
