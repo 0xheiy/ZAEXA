@@ -447,7 +447,7 @@ if(/^\/t\/[^/]+\/?$/.test(location.pathname)||/^\/exit\/[^/]+\/?$/.test(location
      سرِ برند در ۱۸۲° و ۲۷۹°) — کسی این را «تعمیر» نکند بدون آگاهی از این. */
   --g1:#22EFF6; --g2:#C56CF5;
   --acc:#5b53e8; --acc-b:#8b5cf6; --on-acc:#fff;
-  --pos:#0d9d6e; --neg:#dc4c4c; --warn:#b5780c;
+  --pos:#0d9d6e; --neg:#dc4c4c; --warn:#8f5c00;
   --sh:0 1px 2px rgba(20,22,26,.05), 0 14px 34px rgba(20,22,26,.06);
   --shs:0 1px 2px rgba(20,22,26,.05);
   --glow:rgba(91,83,232,.12); --pglow:rgba(13,157,110,.13);
@@ -615,6 +615,7 @@ header>.navPad{grid-column:1;grid-row:1;width:0;min-width:0}
    می‌زد و روی «New pairs» می‌افتاد. از ۹۶۱ به بالا ستون نمی‌تواند از محتوایش کوچک‌تر شود —
    ناوبری کمی از وسط کنار می‌رود ولی هیچ‌وقت زیرِ چیپ‌ها نمی‌رود ([header no overlap]). */
 @media(min-width:961px){.hdrRight{min-width:max-content}}
+@media(max-width:350px){.hdrRight{gap:5px}#connectBtn.solid{padding-inline:10px}}
 .nav button,.nav .navLink{display:flex;align-items:center;gap:7px;padding:7px 14px;border-radius:999px;
   font-size:13.5px;color:var(--tx2);transition:.16s;white-space:nowrap;text-decoration:none}
 .nav button svg,.nav .navLink svg{width:16px;height:16px;flex-shrink:0}
@@ -1593,8 +1594,13 @@ footer .fine{max-width:78ch;margin:46px 0 0;font-size:11.5px;color:var(--tx3);li
   .fMore>summary::after{content:"";width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);transition:transform .16s}
   .fMore[open]>summary::after{transform:rotate(-135deg)}
   .fMore>summary:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-  .fMore::details-content{display:flex;flex-direction:column;gap:26px}
-  .fMore[open]::details-content{padding-top:22px}
+  /* ۲۳ دسامبر — دو ستون، هر لینک ۴۰px (هدفِ لمسِ راحت) */
+  .fMore::details-content{display:grid;grid-template-columns:1fr 1fr;gap:18px 14px}
+  .fMore[open]::details-content{padding-top:18px}
+  .fMore .footCol{gap:0}
+  .fMore .footCol h4{margin-bottom:4px}
+  .fMore .footCol>a{display:flex;align-items:center;min-height:40px;padding:0}
+  .fMore .footCol .footRow a{display:flex;align-items:center;min-height:32px}
   footer{padding-top:20px;padding-bottom:20px}
   .footGrid{gap:16px}
   .footBrand .footTag{margin:8px 0 10px}
@@ -1858,6 +1864,16 @@ footer .fine{max-width:78ch;margin:46px 0 0;font-size:11.5px;color:var(--tx3);li
 }
 
 /* Shared trading workspace with real market context. */
+.pasteBar{position:relative;margin-bottom:-18px;display:flex;align-items:center;gap:8px;padding:7px 7px 7px 16px;background:var(--card);border:1px solid var(--line);border-radius:999px;box-shadow:var(--sh)}
+.pasteBar:focus-within{border-color:var(--acc)}
+.pasteBar svg{flex:none;color:var(--tx3)}
+.pasteBar input{flex:1;min-width:0;height:38px;padding:0;border:0;outline:0;background:none;font-size:14.5px}
+.pasteBar input::placeholder{color:var(--tx3);opacity:1}
+.pasteBar button{flex:none;height:38px;padding:0 20px;border-radius:999px;background:var(--grad);color:var(--on-acc);font-size:14px;font-weight:650}
+.pasteBar button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.pasteErr{position:absolute;left:14px;top:calc(100% + 6px);z-index:5;margin:0;padding:6px 12px;border-radius:10px;background:var(--card);border:1px solid var(--line2);box-shadow:var(--sh);color:var(--neg);font-size:12.5px}
+.pasteErr[hidden]{display:none}
+@media(max-width:720px){.pasteBar{gap:7px;padding-left:14px}.pasteBar input{font-size:16px}.pasteBar input::placeholder{font-size:14px}.pasteBar button{padding:0 16px}}
 .marketWatch{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:10px 12px;
   border:1px solid var(--line);border-radius:20px;background:var(--card);min-width:0;box-shadow:var(--shs)}
 .watchHeading{flex:none;font-size:12px;color:var(--tx3);padding:0 8px}
@@ -2177,6 +2193,14 @@ html:not([data-rh]) .marketWatch[data-chain="robinhood"]{display:none!important}
 /* ۲۵ اکتبر: ستونِ ستاره اولین ستون است (۲۰px از لبه‌ی چپ)؛ ستونِ سهم بعد از آن */
 #view-stocks .stkStarTd,#view-stocks .stkStarTh{width:28px;padding-right:0}
 #view-stocks th:nth-child(2),#view-stocks td:nth-child(2){text-align:left;padding-left:8px}
+.stkCtl{display:flex;gap:8px;margin:4px 20px 8px}
+.stkCtl input,.stkCtl select{height:40px;border-radius:12px;border:1px solid var(--line2);background:var(--card2);color:var(--tx);font:inherit;font-size:14px}
+.stkCtl input{flex:1;min-width:0;max-width:340px;padding:0 14px}
+.stkCtl select{flex:none;margin-left:auto;padding:0 10px;font-size:13px}
+.stkCtl input:focus-visible,.stkCtl select:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.stkNone{margin:0;padding:22px 20px;color:var(--tx3);font-size:13.5px;text-align:center}
+.stkNone[hidden],#stkTable tr[hidden]{display:none}
+@media(max-width:720px){.stkCtl{margin:4px 14px 8px}.stkCtl input{font-size:16px}}
 #view-stocks .stkStar{width:28px;height:28px;font-size:15px}
 #view-stocks #stkMsg{margin:0 20px 10px;color:var(--warn)}
 #view-stocks .tk{display:flex;align-items:center;gap:11px}
@@ -2324,6 +2348,7 @@ html:not(.ctaReady) #actBtn:disabled,html:not(.ctaReady) #solSwapBtn:disabled{ba
 .savedRemove{width:36px;height:36px;border-radius:9px;color:var(--tx2);background:var(--raise);border:1px solid var(--line);flex-shrink:0;cursor:pointer;font-size:18px}
 .savedToggle[aria-pressed=true]{color:var(--acc)}.savedToggle:disabled{opacity:.5;cursor:default}
 .savedWatch summary:focus-visible,.savedWatch a:focus-visible,.savedWatch button:focus-visible,.savedToggle:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
+@media(max-width:720px){.fbStar,#view-stocks .stkStar,#fbHead .tfs button{position:relative}.fbStar::after,#view-stocks .stkStar::after{content:"";position:absolute;inset:-6px}#fbHead .tfs button::before{content:"";position:absolute;inset:-6px 0}}
 @media(max-width:600px){.savedInside{padding-inline:14px}.savedWatch>summary{padding-inline:14px}.savedToolbar{align-items:flex-start}.savedToolbar p{max-width:25ch}.savedIdentity b{max-width:16ch}.savedRow{gap:8px}.savedLink{gap:7px}.savedBadge{font-size:9px}.savedPrice{font-size:12px}.savedToggle{white-space:nowrap}#baseSubRow section>header,#appSolSafetyCard>header{flex-wrap:wrap;row-gap:10px}}
 
 /* ۲۵ اکتبر — دیده‌بانی: ریل ثابت در حاشیه‌ی راست (≥۱۷۸۰px)، پاپ‌اوور زیرِ ستاره‌ی هدر (۹۴۱ تا ۱۷۷۹)، پنلِ قدیمی تا ۹۴۰. بدون glow. */
@@ -2470,6 +2495,8 @@ html:not(.ctaReady) #actBtn:disabled,html:not(.ctaReady) #solSwapBtn:disabled{ba
   <div class="rel watchWrap" id="watchWrap" hidden>
     <button class="chip round" id="watchBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="watchPop" aria-label="Watchlist" title="Watchlist"><span class="watchStar" aria-hidden="true">★</span><b class="watchBadge" id="watchBadge" hidden>0</b></button>
     <div class="card watchPop" id="watchPop" role="dialog" aria-label="Watchlist" hidden></div>
+    <!-- ★ از فریمِ اول سرِ جایش (بعداً ظاهر نشود)؛ فقط سواپِ دسکتاپِ خیلی پهن ریل دارد و ★ نمی‌خواهد. همان شرطِ watchSurfaceSync -->
+    <script>(function(){var v=document.documentElement.getAttribute("data-boot-view");if((v&&v!=="token")||!matchMedia("(min-width:1780px)").matches)document.getElementById("watchWrap").hidden=false})()</script>
   </div>
   <div class="rel">
     <button class="chip round" id="setBtn" aria-label="Settings" title="Settings"><svg class="gearIcon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
@@ -2603,6 +2630,13 @@ try{(function(){
   </div>
 </details>
 <div class="view on" id="view-swap">
+  <!-- ۲۳ دسامبر (تأییدِ حسام): آدرسِ توکن را بچسبان ← صفحه‌ی بررسیِ همان توکن. قبلاً فقط داخلِ انتخابگرِ توکن ممکن بود. -->
+  <form class="pasteBar" id="pasteBar" novalidate>
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+    <input id="pasteAddr" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste a token address" aria-label="Token address" aria-describedby="pasteErr">
+    <button type="submit" id="pasteGo">Check exit</button>
+    <p class="pasteErr" id="pasteErr" role="alert" hidden></p>
+  </form>
   <div class="row hero" id="baseHeroRow">
     <!-- chart -->
     <section class="card">
@@ -2966,6 +3000,9 @@ window.__fbSk=function(n){
     <p class="lede" id="stkLede">Tokenized stocks issued by Coinbase Onchain SPV Ltd (ADGM) as certificates representing a beneficial interest in the underlying share. The listed companies do not issue these tokens. Trade them on-chain any time against USDC; where shown, “ref” is the price gap to the Chainlink reference, which moves only while the US market is open. Gold row: Paxos Gold (PAXG), issued by Paxos Trust Company and backed by allocated gold bars.</p>
     <!-- ۱۸ دسامبر: در گوشی متن دو خط است و این دکمه بقیه را باز می‌کند؛ بالای ۷۲۰px دکمه نیست و متن کامل است. -->
     <button type="button" class="ledeMore" id="stkLedeMore" aria-controls="stkLede" aria-expanded="false">Read more</button>
+    <div class="stkCtl"><input type="search" id="stkFind" placeholder="Search stocks" aria-label="Search stocks" autocomplete="off" spellcheck="false">
+      <select id="stkSort" aria-label="Sort stocks by"><option value="vol">Volume</option><option value="az">A to Z</option><option value="chg">24h change</option></select></div>
+    <p class="stkNone" id="stkNone" role="status" hidden>No stock matches that search.</p>
     <table id="stkTable">
       <thead><tr><th class="stkStarTh"></th><th>Stock</th><th>Price</th><th class="colVol">Volume 24h</th><th></th></tr></thead>
       <tbody></tbody>
@@ -7244,7 +7281,15 @@ async function scanToken(token){
     //    قطعی RPC نمی‌گرفت، توکن سالم «قوی‌ترین نشانه‌ی هانی‌پات» اعلام می‌شد
     //    و چون گزارش کش می‌شود، این اتهام تا آخر جلسه می‌ماند.
     if(quoteSell){
-      if(t.roundTrip!==null&&t.roundTrip>15)
+      // ۲۳ دسامبر: کوتِ این صفحه می‌گوید تقریباً هیچ برنمی‌گردد → پیش از «High risk» سرور (با پوششِ وسیع‌تر) هم باید بگوید
+      const near=t.roundTrip!==null&&t.roundTrip>=90?await fetchVdVerdict(token.address):null;
+      if(near&&(near.v==="nosell"||near.pool==="near-empty"||(near.v==="sell"&&near.ret!==null&&near.ret<10))){
+        const back=Math.max(0,100-t.roundTrip);
+        add("critical","Almost nothing comes back","Selling $100 of this back right now returns about $"+(back<1?back.toFixed(2):back.toFixed(0))+".");
+        rep.dead=true;
+      }else if(near&&near.v==="sell"&&near.ret!==null&&near.ret>=50){
+        add("info","Thin in the pools this page quotes","This page's pools return very little, but the server check priced a $100 sell at "+near.ret.toFixed(0)+"% back through a deeper pool.");
+      }else if(t.roundTrip!==null&&t.roundTrip>15)
         add("high","Heavy round-trip loss","Buy then sell immediately loses about "+t.roundTrip.toFixed(1)+"% — likely a transfer tax.");
       else if(t.roundTrip!==null){
         const tc=tripCost(t.roundTrip);
@@ -7266,7 +7311,7 @@ async function scanToken(token){
       if(sv.v==="sell"&&sv.pool==="near-empty"){
         add("critical","Pool nearly empty",
           "Our server measured under $10 on the WETH or USDC side of the pool, so a sell would return almost nothing.");
-        rep.canSell=true;rep.canBuy=fallbackBuy;
+        rep.dead=true;rep.canSell=true;rep.canBuy=fallbackBuy;
       }else if(sv.v==="sell"){
         add("info","No sell quote from the pools we quote",
           "This page's quotes found no sell, but the server check priced a sell through a pool this page does not quote (for example Uniswap v4).");
@@ -7307,6 +7352,7 @@ function riskScore(rep){
   if(rep.liqUsd!==null&&rep.liqUsd<10000)s+=20;else if(rep.liqUsd!==null&&rep.liqUsd<50000)s+=10;
   if(ownerActive)s+=10;
   if(rep.isProxy)s+=10;
+  if(rep.dead)s=Math.max(s,90);   // استخرِ خالی: امتیاز نباید کنارِ یک توکنِ معتبر بنشیند
   rep._c=c;rep._h=h;
   return Math.min(100,s);
 }
@@ -7342,7 +7388,7 @@ const stockHead=(unknown,cls)=>`<div class="${cls}"><div><span class="issChip">$
 //    می‌کند روی زنجیره‌ی زنده. یک شبیه‌سازی که واقعاً اجرا شده بر یک کوت برتری
 //    دارد — این تابع همان اصل را پیاده می‌کند: هیچ پنلی نباید چیزی بگوید که
 //    پنل دیگر نقضش کند.
-const QUOTE_SELL_TITLES=["Sellable","Heavy round-trip loss","Cannot get a sell quote","Tradability unknown","Round trip did not price cleanly","No sell quote from the pools we quote"];
+const QUOTE_SELL_TITLES=["Sellable","Heavy round-trip loss","Cannot get a sell quote","Tradability unknown","Round trip did not price cleanly","No sell quote from the pools we quote","Pool nearly empty","Almost nothing comes back","Thin in the pools this page quotes"];
 function reconcileExit(rep){
   if(!rep)return rep;
   if(rep.native)return rep;
@@ -7363,7 +7409,7 @@ function reconcileExit(rep){
   }else{
     return rep;
   }
-  const out=Object.assign({},rep);
+  const out=Object.assign({},rep);out.dead=false;
   out.findings=rep.findings.filter(f=>!QUOTE_SELL_TITLES.includes(f.title));
   out.findings.push(override);
   out.canSell=(c.state==="verified");
@@ -9554,7 +9600,7 @@ function watchRailPlace(){
   const m=document.querySelector("main"),h=document.querySelector("header");if(!m||!h)return;
   const mr=m.getBoundingClientRect(),cs=getComputedStyle(m),pr=parseFloat(cs.paddingRight)||0,pl=parseFloat(cs.paddingLeft)||0;
   // بالای ریل = بالای اولین کارتِ محتوا (نوار Market watch)؛ اگر کارتی دیده نشد، زیرِ هدر
-  const tops=[...document.querySelectorAll("main .card,main .marketWatch")].filter(e=>e.getClientRects().length>0&&!e.closest("#watchRail,#watchPop,#savedWatch")).map(e=>e.getBoundingClientRect().top+scrollY);
+  const tops=[...document.querySelectorAll("main .card,main .marketWatch,main .pasteBar")].filter(e=>e.getClientRects().length>0&&!e.closest("#watchRail,#watchPop,#savedWatch")).map(e=>e.getBoundingClientRect().top+scrollY);
   const top=Math.max(0,Math.round(tops.length?Math.min(...tops):h.offsetHeight+16));
   r.style.left=Math.round(watchRailSide==="left"?Math.max(8,mr.left+pl-24-r.offsetWidth):mr.right-pr+24)+"px";r.style.top=top+"px";
   watchRailFit();
@@ -9602,12 +9648,18 @@ function watchPopClose(focusBack){
   const p=$("watchPop"),b=$("watchBtn");if(!p||p.hidden)return;
   p.hidden=true;b.setAttribute("aria-expanded","false");if(focusBack)b.focus();
 }
+let watchDeepDone=false;
 function watchSurfaceSync(){
   const rail=$("watchRail"),wrap=$("watchWrap");if(!rail||!wrap)return;
-  const desk=watchDeskView(),railOn=desk&&WATCH_RAIL_MQ.matches,btnOn=desk&&!WATCH_RAIL_MQ.matches,was=!rail.hidden;
+  const railOn=watchDeskView()&&WATCH_RAIL_MQ.matches,btnOn=!railOn,was=!rail.hidden;   // ۲۳ دسامبر (تأییدِ حسام): ★ در همه‌ی نماها؛ ریل فقط سواپ و توکن
   rail.hidden=!railOn;wrap.hidden=!btnOn;
   if(!btnOn)watchPopClose(false);
   if(railOn){watchRailPlace();if(!was)savedWatchRefresh();}
+  // ★ در /pairs و /report به /app#swap?watch=1 می‌آید: پنل یک بار باز می‌شود (ریل خودش باز است)
+  if(!watchDeepDone&&parseHash().params.get("watch")==="1"){
+    watchDeepDone=true;
+    if(btnOn)setTimeout(()=>{watchPopOpen();savedWatchRefresh();},0);
+  }
 }
 function watchPanelFill(root){
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;};
@@ -9693,6 +9745,25 @@ function watchSurfacesRender(){
   const bt=$("watchBtn");if(bt){const l="Watchlist"+(savedWatchRows.length?" ("+savedWatchRows.length+")":"");bt.setAttribute("aria-label",l);bt.title=l;}
   for(const id of ["watchRail","watchPop"]){const r=$(id);if(r)watchPanelFill(r);}
   watchRailPlace();
+}
+/* ۲۳ دسامبر — کادرِ «Paste a token address»: از متنِ چسبانده (آدرس، لینکِ اکسپلورر یا دکس) آدرس را برمی‌دارد.
+   EVM شبکه‌ی فعال را نگه می‌دارد (رابین‌هود)؛ mintِ سولانا عیناً، بی‌تغییرِ حروف. هیچ چیز ذخیره یا گزارش نمی‌شود. */
+function pasteTokenPath(raw){
+  const s=String(raw||"").trim(),evm=/(?:^|[^0-9a-zA-Z])(0x[0-9a-fA-F]{40})(?![0-9a-zA-Z])/.exec(s);
+  if(evm)return "/t/"+evm[1]+(activeChain==="robinhood"?"?chain=robinhood":"");
+  const sol=s.split(/[^0-9A-Za-z]+/).find(w=>SOL_MINT_RE.test(w));
+  return sol?"/t/"+sol:null;
+}
+function initPasteBar(){
+  const f=$("pasteBar"),i=$("pasteAddr"),er=$("pasteErr");if(!f)return;
+  const err=t=>{er.textContent=t;er.hidden=!t;if(t)i.setAttribute("aria-invalid","true");else i.removeAttribute("aria-invalid");};
+  f.addEventListener("submit",e=>{
+    e.preventDefault();
+    const p=pasteTokenPath(i.value);
+    if(!p){err(i.value.trim()?"That does not look like a token address.":"Paste a token address first.");i.focus();return;}
+    err("");location.assign(p);
+  });
+  i.addEventListener("input",()=>err(""));
 }
 function initWatchSurfaces(){
   $("watchBtn").onclick=()=>{
@@ -16590,6 +16661,30 @@ const stkList=()=>activeChain==="solana"?STK_SOL:activeChain==="robinhood"?STK_R
 const stkGt=()=>activeChain==="solana"||activeChain==="robinhood";
 // کلیدِ ردیف در پاسخ GT: mintِ سولانا عیناً (حساس به حروف)، آدرسِ Robinhood با حروفِ کوچک.
 const stkKey=s=>activeChain==="solana"?s.mint:s.address.toLowerCase();
+/* ۲۳ دسامبر (تأییدِ حسام) — ترتیب و جست‌وجوی سهام. پیش‌فرض حجم؛ انتخابِ کاربر در zaexa.stksort.v1.
+   ترتیب با هر رفرشِ ۶۰ثانیه‌ای عوض نمی‌شود (ردیف زیرِ انگشت نپرد)؛ فقط وقتی کاربر عوض کند، شبکه عوض شود، یا دادهٔ
+   ردیف‌های بیشتری برسد. ردیفِ بی‌داده همیشه آخر و به ترتیبِ فهرست — «نداریم» صفر نیست. */
+const LS_STKSORT="zaexa.stksort.v1";
+let stkSort=(()=>{try{const v=localStorage.getItem(LS_STKSORT);return ["vol","az","chg"].includes(v)?v:"vol";}catch{return "vol";}})(),stkSortKey="";
+function stkArrange(force){
+  const tb=document.querySelector("#stkTable tbody");if(!tb)return;
+  const L=stkList(),src=stkSort==="chg"?stkData.chg:stkData.vol,known=stkSort==="az"?0:L.filter(s=>stkData.gtOk&&Number.isFinite(src[s.sym])).length;
+  const key=activeChain+"|"+stkSort+"|"+known;
+  if(force||key!==stkSortKey){
+    stkSortKey=key;
+    const val=s=>known&&Number.isFinite(src[s.sym])?src[s.sym]:-Infinity;
+    const order=stkSort==="az"?L.slice().sort((a,b)=>a.sym.localeCompare(b.sym,"en",{sensitivity:"base"})):L.map((s,i)=>[s,i]).sort((a,b)=>{const x=val(a[0]),y=val(b[0]);return x===y?a[1]-b[1]:y>x?1:-1;}).map(x=>x[0]);
+    const rows=new Map([...tb.rows].map(r=>[r.dataset.sym,r]));
+    order.forEach((s,i)=>{const r=rows.get(s.sym);if(r&&tb.rows[i]!==r)tb.insertBefore(r,tb.rows[i]||null);});
+  }
+  const q=$("stkFind").value.trim().toLowerCase();let n=0;
+  for(const s of L){
+    const r=tb.querySelector('tr[data-sym="'+s.sym+'"]');if(!r)continue;
+    const hit=!q||s.sym.toLowerCase().includes(q)||s.name.toLowerCase().includes(q);
+    r.hidden=!hit;if(hit)n++;
+  }
+  $("stkNone").hidden=n>0;$("stkTable").hidden=n===0;
+}
 function stkPaint(){
   const d=stkData;
   const L=stkList(),anyPx=L.some(s=>d.px[s.sym]>0),anyRef=L.some(s=>d.ref[s.sym]>0);
@@ -16624,6 +16719,7 @@ function stkPaint(){
       tv.dataset.thin="1";tv.title="Under $1,000 traded in the last 24h — small trades can move the price";
     }else{delete tv.dataset.thin;tv.removeAttribute("title");}
   });
+  stkArrange(false);
 }
 // دسته‌ی multicall؛ اگر کلِ دسته revert کند نصف می‌کنیم (همان درسِ quoteBatch)، و نیمه‌ی شکست‌خورده null می‌دهد نه استثنا.
 async function stkMulticall(calls){
@@ -16893,7 +16989,7 @@ function stkChainPaint(){
   $("stkNote").textContent=rh?STK_NOTE_RH:sol?STK_NOTE_SOL:STK_NOTE_BASE;
   ++stkLogoGen;stkLogosDone=false;
   const tb=document.querySelector("#stkTable tbody");
-  tb.textContent="";
+  tb.textContent="";stkSortKey="";   // ردیف‌ها از نو و به ترتیبِ فهرست ساخته می‌شوند → stkArrange باید دوباره بچیند
   const mk=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e;};
   for(const s of stkList()){
     const tr=mk("tr");tr.dataset.sym=s.sym;
@@ -16975,6 +17071,9 @@ function stkStarSync(){
     const lab=(on?"Stop watching ":"Watch ")+b.dataset.stkstar;b.setAttribute("aria-label",savedWatchOwner?lab:SAVED_WATCH_LOCKED);b.title=savedWatchOwner?(row?lab:"Select a token first"):SAVED_WATCH_LOCKED;
   });
 }
+$("stkSort").value=stkSort;
+$("stkSort").addEventListener("change",()=>{stkSort=$("stkSort").value;try{localStorage.setItem(LS_STKSORT,stkSort);}catch{}stkArrange(true);});
+$("stkFind").addEventListener("input",()=>stkArrange(false));
 $("stkTable").addEventListener("click",e=>{
   const sb=e.target.closest&&e.target.closest(".stkStar");
   if(sb){
@@ -17094,6 +17193,7 @@ function footContractPaint(){
   a.textContent=shortAddr(CHAIN.executor);
 }
 function wire(){
+  initPasteBar();
   exitWire();
   initSavedWatch();
   /* وردمارک دیگر یک اسپنِ متنی نیست، آرت‌ورکِ SVG است — با

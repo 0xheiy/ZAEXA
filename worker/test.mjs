@@ -22050,4 +22050,20 @@ await runBadgesCases(ok, worker);
   console.log("[report page rh] /report from " + FIRST + ": Robinhood tiles, rows and chip data from one extra KV read; only sell / could-not-be-checked; pool size hidden without a sell; few-traders counts; unreadable != empty and is never cached; share data, summary and .txt carry the same counts; earlier days unchanged");
 }
 
+{ // [report head] ۲۳ دسامبر — عددِ بزرگِ «چند استخر خالی شد»
+  const rp = await import("./report_page.js"), D = "2026-12-22";
+  const mk = (n, e) => { const rows = []; for (let i = 0; i < 12; i++) { const r = { chain: "base", address: "0x" + (i + 1).toString(16).padStart(40, "0"), symbol: "T" + i, name: "T", v: "sell", ret: 99, checkKind: "sell-quote", checkedAt: D + "T10:00:00.000Z", reserveUsd: 1, dex: "uniswap-v2-base" };
+    if (i < n) { r.follow = i < e ? "pool-empty" : "pool-there"; r.followAt = D + "T12:00:00.000Z"; } rows.push(r); }
+    return rp.renderReportPage({ date: D, today: D, firstDate: "2026-09-08", rows, history: [rp.dayCounts(D, rows)] }); };
+  const head = (h) => (h.match(/<div class="headN" id="headN">.*?<\/div><\/div>/) || [""])[0], lede = (h) => (h.match(/id="lede"[^>]*>([^<]*)</) || [])[1];
+  const a = mk(8, 7), z = mk(6, 0), one = mk(5, 1), few = mk(4, 4), none = mk(0, 0);
+  ok(head(a).includes('<b class="bad">7<small>of 8</small></b>') && head(a).includes("<p>pools were empty 1\u20133 hours later</p>") && !/re-checked/.test(lede(a)), "[report head] 7 of 8, sentence not repeated: " + head(a) + lede(a));
+  ok(head(z).includes("<b>0<small>of 6</small></b>"), "[report head] a good day shows too, not in red: " + head(z));
+  ok(head(one).includes("<p>pool was empty"), "[report head] singular: " + head(one));
+  ok(head(few) === "" && lede(few).includes("4 of the quoted tokens were re-checked"), "[report head] under 5 follow-ups the old sentence stays: " + lede(few));
+  ok(head(none) === "" && !/re-checked/.test(lede(none)), "[report head] no follow-up, no number");
+  ok(a.includes('id="watchLink" href="/app#swap?watch=1"'), "[report head] the star link is in the header");
+  console.log("[report head] the big number needs 5+ follow-ups, also shows on a good day (0, not red), and replaces the sentence in the lede");
+}
+
 process.exit(fails === 0 ? 0 : 1);

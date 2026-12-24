@@ -4405,7 +4405,7 @@ async def check_mobile_compact(p, errors):
         assert s["plotH"] == 200, "%s: the chart plot must be 200px on a phone, got %s" % (name, s["plotH"])
         assert not s["mwVisible"], "%s: Market watch must be hidden at 390px" % name
         assert not s["overflowX"], "%s: horizontal overflow at 390px" % name
-        assert s["pageH"] <= 1600, "%s: page is %spx tall, target <= 1600" % (name, s["pageH"])
+        assert s["pageH"] <= 1660, "%s: page is %spx tall, target <= 1660 (paste bar added)" % (name, s["pageH"])
         before = None
         if base_ok:
             og = await open_app(origin_old, path, scheme=scheme)
@@ -5206,7 +5206,7 @@ async def check_report_page(p, errors):
             await pg.close()
             tag = "[header identical] %dx%d %s" % (vw, vh, name)
             assert m["connectTxt"] == "Connect wallet", "%s: the probe needs the 'Connect wallet' state, got %r" % (tag, m["connectTxt"])
-            if name in ("pairs", "report"):
+            if name == "report":   # ۲۳ دسامبر: /pairs دیگر Manrope ندارد
                 assert m["manrope"], "%s: the embedded Manrope did not load, so this probe could not see a font difference" % tag
             if name == "app#swap":
                 ref = m
@@ -6339,7 +6339,8 @@ def stk_expect(sym):
             "chg": "%s %.2f%%" % ("▼" if c < 0 else "▲", abs(c)), "dn": c < 0}
 
 
-STK_ROWS_JS = """() => [...document.querySelectorAll('#view-stocks tr[data-sym]')].map(tr => ({
+# ۲۳ دسامبر: ترتیبِ نمایش با حجم عوض می‌شود و کاوشگرِ خودش را دارد ([ux dec])؛ اینجا محتوا به ترتیبِ فهرست خوانده می‌شود
+STK_ROWS_JS = """() => { const L = stkList().map(s => s.sym); return [...document.querySelectorAll('#view-stocks tr[data-sym]')].sort((a, b) => L.indexOf(a.dataset.sym) - L.indexOf(b.dataset.sym)).map(tr => ({
     sym: tr.dataset.sym, name: tr.querySelector('.nm small').textContent, b: tr.querySelector('.nm b').textContent,
     av: tr.querySelector('.av').textContent,
     px: tr.querySelector('.cPx .v').textContent, chg: tr.querySelector('.cPx small').textContent,
@@ -6347,7 +6348,7 @@ STK_ROWS_JS = """() => [...document.querySelectorAll('#view-stocks tr[data-sym]'
     ref: (t => t ? t.replace('Chainlink reference ', '') : '—')(tr.querySelector('.cPx .refGap').title), gap: tr.querySelector('.cPx .refGap').textContent,
     vol: tr.querySelector('.colVol').textContent,
     refDisp: getComputedStyle(tr.querySelector('.cPx .refGap')).display, noColRef: document.querySelector('#stkTable th.colRef') === null && tr.querySelector('.colRef') === null, volDisp: getComputedStyle(tr.querySelector('.colVol')).display,
-    trade: tr.querySelector('.trade').textContent }))"""
+    trade: tr.querySelector('.trade').textContent })); }"""
 
 
 async def stk_open(b, vw, vh, scheme, errs, cfg=None, hash_="#stocks", clock_ms=None, init_extra=None, routes=None):
@@ -6850,7 +6851,7 @@ async def check_stocks_sol(p, errors):
         names = STK_SOL_NAMES if sol else STK_NAMES
         n = 25 if sol else 39
         assert st["bodyRows"] == n and st["total"] == n, "%s: exactly %d rows, got %s" % (tag, n, st["bodyRows"])
-        assert [r[0] for r in st["rows"]] == [e[0] for e in exp], "%s: row order %s" % (tag, [r[0] for r in st["rows"]])
+        assert sorted(r[0] for r in st["rows"]) == sorted(e[0] for e in exp), "%s: rows %s" % (tag, [r[0] for r in st["rows"]])   # ترتیب: [ux dec]
         for r in st["rows"]:
             assert r[0] == r[1] == r[4] and r[2] == names[r[0]] and r[3] == stk_av(r[0]), "%s: row %s" % (tag, r)
         other = set(STK_ORDER) if sol else set(STK_SOL_ORDER)
@@ -9689,6 +9690,131 @@ async def check_flow_board(p, errors):
         srv.shutdown()
 
 
+async def check_ux_dec(p, errors):
+    """[ux dec] ۲۳ دسامبر — طرح‌های تأییدشده‌ی حسام: کادرِ چسباندنِ آدرس، امتیازِ توکنی که پولش برنمی‌گردد، ترتیب/جست‌وجوی سهام،
+    دکمه‌ی See check و ★ در /pairs، ★ → پنل، فوترِ دو ستونه."""
+    srv, origin = fb_serve()
+    b = await p.chromium.launch()
+    errs = []
+    try:
+        env = FbEnv(b, origin, errs)
+        prow, toks, pls, mk, pools = fb_fixture()
+        env.pairs["body"] = {"store": True, "rows": prow}
+        env.gt = fb_gt_for(toks, pls)
+        EV = "0xAbCdefABCDEFabcdefabcdefabcdefabcdefabCD"
+        SO = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+        for vw in (336, 390, 1280):   # ۳۳۶ − نوارِ اسکرول ≈ گوشیِ ۳۲۰
+            pg = await env.open("#swap", vw=vw, vh=844, scheme="light", board=False)
+            await pg.wait_for_timeout(900)
+            g = await pg.evaluate("""() => { const r = e => e.getBoundingClientRect(), f = r(pasteBar), c = [...document.querySelectorAll('#baseHeroRow .card, #baseHeroRow .marketWatch')].map(r).filter(x => x.height > 0);
+                const h = ['.logo', '#watchBtn', '#setBtn', '#themeBtn', '#connectBtn'].map(s => r(document.querySelector(s)));
+                return {gap: Math.min(...c.map(x => x.top)) - f.bottom, in: f.left >= 0 && f.right <= document.documentElement.clientWidth, btn: r(pasteGo).height, over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                        hd: h.slice(1).every((x, i) => x.left >= h[i].right - .5), fs: parseFloat(getComputedStyle(pasteAddr).fontSize)}; }""")
+            assert 10 <= g["gap"] <= 34 and g["in"] and g["btn"] >= 38 and g["over"] <= 0 and g["hd"] and (vw > 720 or g["fs"] >= 16), "[ux dec] paste bar/header at %d: %s" % (vw, g)
+            if vw == 390:
+                paths = await pg.evaluate("""([e, s]) => { const f = pasteTokenPath, o = [f(e), f('  ' + e + ' '), f('https://dexscreener.com/base/' + e), f(s), f('https://solscan.io/token/' + s + '?x=1'), f('hello'), f(''), f(e + 'ff'), f(e.slice(0, 41)), f('0x' + 'a'.repeat(64))];
+                    const was = activeChain; activeChain = 'robinhood'; o.push(f(e), f(s)); activeChain = was; return o; }""", [EV, SO])
+                assert paths == ["/t/" + EV] * 3 + ["/t/" + SO] * 2 + [None] * 5 + ["/t/" + EV + "?chain=robinhood", "/t/" + SO], "[ux dec] pasted address -> path: %s" % paths
+                await pg.click("#pasteGo")
+                e1 = await pg.inner_text("#pasteErr")
+                await pg.fill("#pasteAddr", "hello")
+                assert not await pg.is_visible("#pasteErr"), "[ux dec] typing clears the error"
+                await pg.press("#pasteAddr", "Enter")
+                e2 = await pg.inner_text("#pasteErr")
+                assert (e1, e2) == ("Paste a token address first.", "That does not look like a token address.") and pg.url.endswith("/app#swap") , "[ux dec] a bad address stays here: %s" % [e1, e2, pg.url]
+                # امتیازِ استخرِ خالی: فقط با اندازه‌گیری؛ «نامعلوم» و کوتِ سالمِ سرور هرگز High risk نمی‌سازند
+                rk = await pg.evaluate("""async () => { const T = {address: '0x' + 'c'.repeat(40), symbol: 'HEX', decimals: 18}; const out = {};
+                    const o = [checkTradability, fetchVdVerdict];
+                    const run = async (rt, vd) => { checkTradability = async () => ({unknown: false, buy: true, sell: true, roundTrip: rt}); fetchVdVerdict = async () => vd;
+                        const r = await scanToken(T); return {v: r.verdict.txt, s: r.score, t: r.findings.map(f => f.level + ':' + f.title + '|' + f.detail)}; };
+                    for (const [k, rt, vd] of [['dead', 99.98, {v: 'sell', ret: null, pool: 'near-empty'}], ['nosell', 97, {v: 'nosell', ret: null}], ['unk', 99.98, {v: null, ret: null}], ['deep', 99.98, {v: 'sell', ret: 98}], ['tax', 40, {v: 'sell', ret: 1}]]) {
+                        for (const c of ['scanCache', 'safetyCache']) { try { const m = eval(c); if (m.clear) m.clear(); else for (const x in m) delete m[x]; } catch {} }
+                        T.address = '0x' + Math.random().toString(16).slice(2).padEnd(40, 'a').slice(0, 40); out[k] = await run(rt, vd); }
+                    [checkTradability, fetchVdVerdict] = o; return out; }""")
+                has = lambda k, t: any(t in x for x in rk[k]["t"])
+                assert rk["dead"]["v"] == "High risk" and rk["dead"]["s"] >= 90 and has("dead", "critical:Almost nothing comes back|Selling $100 of this back right now returns about $0.02."), "[ux dec] a dead pool: %s" % rk["dead"]
+                assert rk["nosell"]["v"] == "High risk" and has("nosell", "returns about $3."), "[ux dec] nosell agrees: %s" % rk["nosell"]
+                assert not has("unk", "critical:Almost") and has("unk", "Heavy round-trip loss") and rk["unk"]["s"] < 90, "[ux dec] server unknown is not a proof: %s" % rk["unk"]
+                assert not has("deep", "Almost") and not has("deep", "Heavy") and has("deep", "info:Thin in the pools this page quotes"), "[ux dec] a deeper pool clears it: %s" % rk["deep"]
+                assert has("tax", "Heavy round-trip loss") and rk["tax"]["s"] < 90, "[ux dec] a 40%% tax keeps the old finding: %s" % rk["tax"]
+                await pg.fill("#pasteAddr", EV)
+                async with pg.expect_navigation():
+                    await pg.click("#pasteGo")
+                assert pg.url.endswith("/t/" + EV), "[ux dec] a good address opens its check: %s" % pg.url
+            await pg.context.close()
+        # ---- سهام
+        pg = await env.open("#stocks", vw=390, vh=844, scheme="light", board=False)
+        await pg.wait_for_timeout(900)
+        S = """() => [...document.querySelectorAll('#stkTable tbody tr')].filter(r => !r.hidden).map(r => r.dataset.sym)"""
+        lst = await pg.evaluate("() => stkList().map(s => s.sym)")
+        assert await pg.evaluate(S) == lst, "[ux dec] with no volume data the listed order stays"
+        await pg.evaluate("() => { stkData.gtOk = true; stkData.vol = {TSLAc: 5, AAPLc: 9, NVDAc: 0}; stkData.chg = {TSLAc: -3, AAPLc: 1, NVDAc: 7}; stkPaint(); }")
+        o = await pg.evaluate(S)
+        rest = [x for x in lst if x not in ("TSLAc", "AAPLc", "NVDAc")]
+        assert o == ["AAPLc", "TSLAc", "NVDAc"] + rest, "[ux dec] volume order, unknown volume last (a real 0 is known): %s" % o
+        await pg.evaluate("() => { stkData.vol.TSLAc = 99; stkPaint(); }")
+        assert await pg.evaluate(S) == o, "[ux dec] a refresh does not move rows under the finger"
+        await pg.evaluate("() => { location.hash = '#swap'; }")
+        await pg.wait_for_timeout(300)
+        await pg.evaluate("() => { location.hash = '#stocks'; }")
+        await pg.wait_for_timeout(300)
+        o2 = await pg.evaluate("() => { stkData.gtOk = true; stkData.vol = {TSLAc: 99, AAPLc: 9, NVDAc: 0}; stkData.chg = {TSLAc: -3, AAPLc: 1, NVDAc: 7}; stkPaint(); return [...document.querySelectorAll('#stkTable tbody tr')].slice(0, 3).map(r => r.dataset.sym); }")
+        assert o2 == ["TSLAc", "AAPLc", "NVDAc"], "[ux dec] leaving Stocks and coming back keeps the sort: %s" % o2
+        await pg.select_option("#stkSort", "chg")
+        assert (await pg.evaluate(S))[:3] == ["NVDAc", "AAPLc", "TSLAc"], "[ux dec] 24h change order"
+        await pg.select_option("#stkSort", "az")
+        assert await pg.evaluate(S) == sorted(lst, key=str.lower), "[ux dec] A to Z"
+        assert await pg.evaluate("() => localStorage.getItem('zaexa.stksort.v1')") == "az", "[ux dec] the choice is remembered"
+        await pg.fill("#stkFind", "apple")
+        assert await pg.evaluate(S) == ["AAPLc"], "[ux dec] search by company name"
+        await pg.evaluate("() => stkPaint()")
+        assert await pg.evaluate(S) == ["AAPLc"], "[ux dec] a refresh keeps the search"
+        await pg.fill("#stkFind", "zzz")
+        assert await pg.is_visible("#stkNone") and not await pg.is_visible("#stkTable"), "[ux dec] no match text"
+        await pg.fill("#stkFind", "")
+        assert len(await pg.evaluate(S)) == len(lst) and not await pg.is_visible("#stkNone"), "[ux dec] cleared search shows all"
+        ft = await pg.evaluate("""() => { const f = document.querySelector('.fMore'); f.open = true; const c = [...f.querySelectorAll('.footCol')].map(e => e.getBoundingClientRect());
+            return [c.length, Math.abs(c[0].top - c[1].top) < 1, Math.min(...[...f.querySelectorAll('.footCol>a')].map(a => a.getBoundingClientRect().height)), document.documentElement.scrollWidth - document.documentElement.clientWidth]; }""")
+        assert ft[0] >= 4 and ft[1] and ft[2] >= 40 and ft[3] <= 0, "[ux dec] phone footer: two columns, 40px links: %s" % ft
+        await pg.context.close()
+        # ---- /pairs
+        prow[0].update(follow="pool-empty", followAt=fb_iso(120))
+        ctx = await b.new_context(viewport={"width": 390, "height": 844})
+        pp = await ctx.new_page()
+        async def rt(route):
+            u = route.request.url
+            if "/pairs.json" in u:
+                c = "robinhood" if "chain=robinhood" in u else "base"
+                return await route.fulfill(status=200, content_type="application/json", body=_fbj.dumps({"chain": c, "store": True, "rows": [dict(r, chain=c) for r in prow]}))
+            if u.startswith(origin) and "/gt/" not in u and "/cg/" not in u:
+                return await route.continue_()
+            return await route.abort()
+        await pp.route("**/*", rt)
+        for q in ("", "?chain=robinhood"):
+            await pp.goto(origin + "/pairs.html" + q)
+            await pp.wait_for_selector("#rowsCards .card")
+            bt = await pp.evaluate("""() => Object.fromEntries([...document.querySelectorAll('#rowsCards .card')].map(c => { const a = c.querySelector('.trade-btn'); return [c.querySelector('.badge').textContent, [a.textContent, a.getAttribute('href')]]; }))""")
+            assert bt["Pool empty"] == ["See check", "/t/" + prow[0]["address"] + q], "[ux dec] an emptied pool offers the check, not a trade %s: %s" % (q, bt)
+            assert bt["Sell quoted"][0] == "Trade" and "#swap" in bt["Sell quoted"][1], "[ux dec] a quoted token still trades: %s" % bt
+            if not q:
+                assert bt["No sell quote"][0] == "See check", "[ux dec] no-sell rows too: %s" % bt
+        sz = await pp.evaluate("() => [watchLink, setBtn].map(e => { const r = e.getBoundingClientRect(); return [r.width, r.height, r.top]; })")
+        assert sz[0] == sz[1], "[ux dec] star link on /pairs has the size and row of its neighbour: %s" % sz
+        await ctx.close()
+        pg = await env.open("#swap?watch=1", vw=390, vh=844, scheme="light", board=False)
+        await pg.wait_for_timeout(900)
+        assert await pg.is_visible("#watchPop"), "[ux dec] the star link opens the watchlist"
+        await pg.evaluate("() => { watchPopClose(); watchSurfaceSync(); }")
+        await pg.wait_for_timeout(100)
+        assert not await pg.is_visible("#watchPop"), "[ux dec] ...only once"
+        await pg.context.close()
+        assert not errs, "[ux dec] console errors: %s" % errs
+        print("[ux dec] paste bar opens /t/<address> (EVM, Solana, explorer links, Robinhood) and rejects junk; a token whose $100 sale returns cents is High risk >=90 only when the server check agrees; stocks sort by volume with unknown last and search by name; dead rows on /pairs say See check; the star opens the watchlist from every page; phone footer has two columns with 40px links; no header overlap at 320")
+    finally:
+        await b.close()
+        srv.shutdown()
+
+
 async def check_pool_gone(p, errors):
     """[pool gone] ۲۳ دسامبر — توکنی که فروشش کوت شده بود ولی استخرش خالی دیده شد هیچ‌جا سبز نیست:
     Flow (و فیلترش)، /pairs (نشان، شمارش، فیلتر)، واچ‌لیست و نوارِ خانه. pool-there سبز می‌ماند."""
@@ -11375,6 +11501,7 @@ async def main():
         await check_sol_boot_gt(p, errors)
         await check_flow_board(p, errors)
         await check_pool_gone(p, errors)
+        await check_ux_dec(p, errors)
         await check_flow_board_gt_down(p, errors)
         await check_flow_board_click(p, errors)
         await check_flow_board_mobile(p, errors)
@@ -14289,11 +14416,12 @@ async def main():
             sessionStorage.setItem(GT_ROUTE_KEY, JSON.stringify({r: "proxy", t: Date.now()}));
             gtProxy = "https://zaexa.com/gt";
             gtCache.clear(); gtInflight.clear(); gtFails = 0; gtCoolUntil = 0;
-            window.fetch = async (u) => { seen.push(String(u)); return reply(200, true); };
+            // دیده‌بانِ بازارِ خودِ صفحه هم وسطِ کاوشگر درخواست می‌زند → فقط آدرسِ خودمان ثبت می‌شود
+            window.fetch = async (u) => { if (String(u).includes('0xabc')) seen.push(String(u)); return reply(200, true); };
             const u = GT + "/networks/base/tokens/0xabc";
             await gtJson(u);
             out.wire = seen[0];
-            out.cachedUnder = [...gtCache.keys()][0];
+            out.cachedUnder = [...gtCache.keys()].find(k => k.includes('0xabc'));
 
             // ۲) ۴۰۴ *با* نشان = خود GeckoTerminal گفته نیست. پراکسی سالم است.
             seen.length = 0; gtCache.clear(); gtInflight.clear();
@@ -18324,13 +18452,15 @@ async def main():
                 viewport={"width": vw, "height": 900})
             rep = await lpg.evaluate("""() => {
                 const r = s => { const e = document.querySelector(s); return e ? e.getBoundingClientRect() : null; };
+                const dt = document.getElementById('pairsHelp'), closed0 = !dt.open && !document.getElementById('verdictLegend').checkVisibility({contentVisibilityAuto: true}),
+                    toggleH = dt.querySelector('summary').getBoundingClientRect().height; dt.open = true;
                 const lg = document.getElementById('verdictLegend'), note = r('main .note'), tabs = r('#chainTabs'), L = lg.getBoundingClientRect();
                 const items = [...lg.querySelectorAll('.legend-item')].map(li => ({chip: li.querySelector('.badge').className, label: li.querySelector('.badge').textContent,
                     text: li.querySelector('.legend-text').textContent}));
                 const upd = r('#updatedAt'), others = [...document.querySelectorAll('#statsStrip .stat-chip, #pairSearch, #pairSort')].map(e => e.getBoundingClientRect());
                 const hit = upd && upd.width > 0 ? others.some(o => upd.left < o.right - 0.5 && upd.right > o.left + 0.5 && upd.top < o.bottom - 0.5 && upd.bottom > o.top + 0.5) : false;
                 return {visible: L.width > 0 && L.height > 0, below: L.top >= note.bottom - 0.5, above: L.bottom <= tabs.top + 0.5,
-                        details: document.querySelectorAll('details.legend-wrap, .legend-wrap, .controls-row details').length,
+                        closed0: closed0, toggle: toggleH, details: document.querySelectorAll('details.legend-wrap, .legend-wrap, .controls-row details').length,
                         items, overflow: document.documentElement.scrollWidth > innerWidth, updText: document.getElementById('updatedAt').textContent, updOverlap: hit,
                         h: Math.round(L.height)};
             }""")
@@ -18377,14 +18507,16 @@ async def main():
             hs = {c["h"] for c in rows if not c["note"]}
             assert max(hs) - min(hs) <= 2, "[pairs card fit] cards without a note must share one height at %d: %s" % (vw, rows)
         print("[pairs card fit] mobile cards are three fixed lines (star·symbol…price / badge…Liq·Vol / pool age·checked…Trade·Copy), nothing clipped, equal heights, nothing under Trade (360/390/768/1024/1120; two columns, no table above 760): %s" % [(w, [(c["sym"], c["lvClip"] or c["priceClip"], c["h"]) for c in rows]) for w, rows in fit_reports])
-        print("[pairs legend] always-visible legend under the subtitle: %s" % [(w, r["h"], r["visible"], r["overflow"], r["updOverlap"]) for w, r in legend_reports])
+        print("[pairs legend] the legend sits in a closed-by-default help block under the subtitle: %s" % [(w, r["h"], r["visible"], r["overflow"], r["updOverlap"]) for w, r in legend_reports])
         for vw, rep in legend_reports:
             assert rep["visible"] and rep["below"] and rep["above"], "legend must sit between the subtitle note and the chain tabs at %d: %s" % (vw, rep)
-            assert rep["details"] == 0, "the details/summary toggle must be gone: %s" % rep
-            assert [i["label"] for i in rep["items"]] == ["Sell quoted", "No sell quote", "Unknown"] and \
-                [i["chip"] for i in rep["items"]] == ["badge badge-pos", "badge badge-neg", "badge badge-unknown"], "legend chips: %s" % rep["items"]
+            assert rep["closed0"] and rep["toggle"] >= 40, "[pairs legend] ۲۳ دسامبر: closed by default behind one 40px line: %s" % rep
+            assert rep["details"] == 0, "no second toggle: %s" % rep
+            assert [i["label"] for i in rep["items"]] == ["Sell quoted", "No sell quote", "Unknown", "Pool empty"] and \
+                [i["chip"] for i in rep["items"]] == ["badge badge-pos", "badge badge-neg", "badge badge-unknown", "badge badge-warn"], "legend chips: %s" % rep["items"]
             assert [i["text"] for i in rep["items"]] == ["A venue quoted a sell for this token.", "No venue we cover would quote a sell.",
-                "We could not check this one. Unknown is not \"safe\" and not \"scam\"."], "legend meanings changed: %s" % rep["items"]
+                "We could not check this one. Unknown is not \"safe\" and not \"scam\".",
+                "A sell was quoted at first, but the pool was empty when we looked again."], "legend meanings changed: %s" % rep["items"]
             assert not rep["overflow"] and not rep["updOverlap"], "legend/filter row overflow or overlap at %d: %s" % (vw, rep)
 
         # [settings button] رنگِ #setBtn همان نوارِ تب است در هر دو تم (اپ و /pairs)
@@ -21173,9 +21305,9 @@ async def main():
         base_load_links = await cpg.evaluate(LINKS)
         await cpg.close()
         print("[sol carry pairs] nav links solana=%s base=%s back=%s plainLoad=%s" % (sol_links, base_links, back_links, base_load_links))
-        want_sol = ["/app#swap?chain=solana", "/app#folio?chain=solana", "/app#flow?chain=solana"]
+        want_sol = ["/app#swap?watch=1&chain=solana", "/app#swap?chain=solana", "/app#folio?chain=solana", "/app#flow?chain=solana"]
         assert sol_links and all(h in want_sol for h in sol_links) and set(sol_links) == set(want_sol), "[sol carry] Solana tab: /app links must carry ?chain=solana: %s" % sol_links
-        assert base_links and all(h in ("/app#swap", "/app#folio", "/app#flow") for h in base_links), "[sol carry] Base tab: /app links must be plain: %s" % base_links
+        assert base_links and all(h in ("/app#swap?watch=1", "/app#swap", "/app#folio", "/app#flow") for h in base_links), "[sol carry] Base tab: /app links must be plain: %s" % base_links
         assert back_links == sol_links and base_load_links == base_links, "[sol carry] links must follow the chain switch both ways"
         assert not carry_errs, "[sol carry] console errors: %s" % carry_errs
         print("[sol carry] session-scoped carry-over verified on /app and /pairs: record only in sessionStorage, silent:true once, "
@@ -22849,7 +22981,8 @@ async def check_watch_panel_views(p, errors):
         await pg.evaluate("() => { location.hash = '#flow'; }")
         await pg.wait_for_timeout(900)
         flow_top = await pg.evaluate("() => Math.round(document.querySelector('.mktSwitch').getBoundingClientRect().top * 10) / 10")
-        assert not any(res.values()), "[watch panel views] the watchlist button must be hidden outside the swap view: %s" % res
+        assert all(res.values()), "[watch panel views] ۲۳ دسامبر: the watchlist button shows in every view: %s" % res
+        assert await pg.evaluate("() => document.getElementById('watchRail').getClientRects().length") == 0, "[watch panel views] the rail stays a swap/token thing"
         await pg.evaluate("() => { location.hash = '#swap'; }")
         await pg.wait_for_timeout(600)
         assert await vis(), "[watch panel views] back in swap the button returns"
@@ -22887,10 +23020,10 @@ async def check_watch_panel_views(p, errors):
         assert d == "none" and await vis(), "[watch panel views] on phones the in-page panel is hidden and the star button shows: %s" % d
         await pg.evaluate("() => { location.hash = '#flow'; }")
         await pg.wait_for_timeout(600)
-        assert not await vis(), "[watch panel views] on phones the star button is hidden outside the swap view"
+        assert await vis(), "[watch panel views] on phones the star button shows in Flow too"
         await pg.context.close()
         assert not errs, "[watch panel views] console errors: %s" % errs
-        print("[watch panel views] at 1440 the watchlist button is visible in the swap view and on the token page only (hidden in flow, folio, stocks), #savedWatch is display:none at every width; the Flow/New pairs switch has the same top on /app#flow (%s) and /pairs (%s); at 390 the panel is hidden and the star button shows in swap only" % (flow_top, pairs_top))
+        print("[watch panel views] at 1440 the watchlist button is visible in every view (swap, token page, flow, folio, stocks) while the rail is swap/token only, #savedWatch is display:none at every width; the Flow/New pairs switch has the same top on /app#flow (%s) and /pairs (%s); at 390 the panel is hidden and the star button shows in swap only" % (flow_top, pairs_top))
     finally:
         await b.close()
         srv.shutdown()
@@ -22990,7 +23123,7 @@ async def check_watch_rail(p, errors):
         info = await pg.evaluate("""() => { const r = document.getElementById('watchRail'), cs = getComputedStyle(r), rr = r.getBoundingClientRect();
             const hero = document.getElementById('baseHeroRow').getBoundingClientRect(), hd = document.querySelector('header').getBoundingClientRect();
             const row = r.querySelector('.wlRow');
-            return {pos: cs.position, w: rr.width, left: rr.left, top: rr.top, heroRight: hero.right, stripTop: document.querySelector('#baseHeroRow > .marketWatch').getBoundingClientRect().top, hdBottom: hd.bottom, maxH: cs.maxHeight, bg: cs.backgroundColor, rad: cs.borderRadius,
+            return {pos: cs.position, w: rr.width, left: rr.left, top: rr.top, heroRight: hero.right, stripTop: document.getElementById('pasteBar').getBoundingClientRect().top, hdBottom: hd.bottom, maxH: cs.maxHeight, bg: cs.backgroundColor, rad: cs.borderRadius,
                     title: r.querySelector('.wlTtl').textContent, count: r.querySelector('.savedCount').textContent, rf: r.querySelector('.wlRefresh').getAttribute('aria-label'),
                     n: r.querySelectorAll('.wlRow').length, sym: row.querySelector('.wlSym').textContent, chain: row.querySelector('.wlChain').textContent,
                     px: row.querySelector('.wlPx').textContent, chg: row.querySelector('.wlChg').textContent, exit: row.querySelector('.savedChip').textContent,
@@ -22998,7 +23131,7 @@ async def check_watch_rail(p, errors):
                     btnShown: document.getElementById('watchWrap').getClientRects().length, panelShown: document.getElementById('savedWatch').getClientRects().length}; }""")
         assert info["pos"] == "fixed" and abs(info["w"] - 300) <= 0.5, "[watch rail] fixed, 300px wide: %s" % info
         assert abs(info["left"] - (info["heroRight"] + 24)) <= 1, "[watch rail] left edge = main content right edge + 24: %s" % info
-        assert abs(info["top"] - info["stripTop"]) <= 1, "[watch rail] top = top of the first content card (Market watch strip): %s" % info
+        assert abs(info["top"] - info["stripTop"]) <= 1, "[watch rail] top = top of the first content row (paste bar): %s" % info
         assert info["title"] == "Your watchlist" and info["count"] == "4" and info["rf"] == "Refresh prices" and info["n"] == 4, "[watch rail] header and rows: %s" % info
         assert info["sym"] == "WA" and info["chain"] == "Base" and info["px"] == "$1.5" and info["chg"] == "▲ 4.50%" and "Not checked yet" in info["exit"], "[watch rail] row content (symbol, chain chip, price, 24h change, exit chip): %s" % info
         assert info["href"] == "/t/" + rows[0]["address"] and info["rm"] == "Remove WA" and info["av"], "[watch rail] row link, remove label, logo helper avatar: %s" % info
@@ -23022,13 +23155,13 @@ async def check_watch_rail(p, errors):
         GEO = """() => { const r = document.getElementById('watchRail').getBoundingClientRect(), h = document.getElementById('baseHeroRow').getBoundingClientRect(), m = document.getElementById('watchRail').querySelector('.wlMove');
             const mb = m.getBoundingClientRect(), cs = getComputedStyle(m);
             const mx = [...document.querySelectorAll('main *')].filter(e => e.getClientRects().length && !e.closest('#watchRail')).map(e => e.getBoundingClientRect());
-            return {l: r.left, t: r.top, stripTop: document.querySelector('#baseHeroRow > .marketWatch').getBoundingClientRect().top, r: r.right, w: r.width, heroL: h.left, heroR: h.right, minL: Math.min(...mx.map(x => x.left)), maxR: Math.max(...mx.map(x => x.right)), sw: document.documentElement.scrollWidth, iw: innerWidth,
+            return {l: r.left, t: r.top, stripTop: document.getElementById('pasteBar').getBoundingClientRect().top, r: r.right, w: r.width, heroL: h.left, heroR: h.right, minL: Math.min(...mx.map(x => x.left)), maxR: Math.max(...mx.map(x => x.right)), sw: document.documentElement.scrollWidth, iw: innerWidth,
                     aria: m.getAttribute('aria-label'), txt: m.textContent, bw: mb.width, bh: mb.height, rad: cs.borderRadius, inHead: !!m.closest('.wlHead'), pop: document.querySelectorAll('#watchPop .wlMove').length,
                     st: localStorage.getItem('zaexa.layout.v1')}; }"""
         gR = await pg.evaluate(GEO)
         assert gR["aria"] == "Move watchlist to the left" and gR["txt"] == "⇄" and gR["inHead"] and abs(gR["bw"] - 28) <= 0.5 and abs(gR["bh"] - 28) <= 0.5 and gR["rad"] in ("50%", "14px") and gR["pop"] == 0, "[watch rail] the 28px round ⇄ button in the rail header (not in the popover): %s" % gR
         assert gR["st"] is None, "[watch rail] nothing is stored before the first click: %s" % gR["st"]
-        assert abs(gR["t"] - gR["stripTop"]) <= 1, "[watch rail] right side: top = top of the Market watch strip: %s" % gR
+        assert abs(gR["t"] - gR["stripTop"]) <= 1, "[watch rail] right side: top = top of the paste bar: %s" % gR
         rectsR = await pg.evaluate("() => { const grab = %s; return grab(); }" % WL_MAIN_RECTS_JS)
         await pg.click("#watchRail .wlMove")
         await pg.wait_for_timeout(400)
@@ -23036,7 +23169,7 @@ async def check_watch_rail(p, errors):
         assert gL["aria"] == "Move watchlist to the right" and gL["st"] == '{"rail":"left"}', "[watch rail] the label flips and the choice is stored: %s" % gL
         assert abs(gL["r"] - (gL["heroL"] - 24)) <= 1 and abs(gL["w"] - 300) <= 0.5, "[watch rail] left side: the rail's right edge = main content left edge - 24: %s" % gL
         assert gL["r"] <= gL["minL"] + 0.5 and gL["l"] >= 0 and gL["sw"] <= gL["iw"], "[watch rail] left side: the rail overlaps the main content or leaves the screen: %s" % gL
-        assert abs(gL["t"] - gL["stripTop"]) <= 1, "[watch rail] left side: top = top of the Market watch strip: %s" % gL
+        assert abs(gL["t"] - gL["stripTop"]) <= 1, "[watch rail] left side: top = top of the paste bar: %s" % gL
         rectsL = await pg.evaluate("() => { const grab = %s; return grab(); }" % WL_MAIN_RECTS_JS)
         assert rectsL == rectsR and len(rectsL["main"]) > 100, "[watch rail] main content and header rects must be identical with the rail on the left, on the right and hidden"
         await pg.evaluate("() => { document.getElementById('watchRail').hidden = true; }")
@@ -23196,7 +23329,7 @@ async def check_watch_popover(p, errors):
         # فقط swap و صفحه‌ی توکن؛ ۹۴۰ و پایین‌تر: دکمه هست (شیت) ولی ریل نیست
         pg = await env.open("#flow", vw=1440, vh=900, scheme="light", board=False, init=[we_seed(rows, "we.seedf")])
         await pg.wait_for_timeout(900)
-        assert await pg.evaluate("() => document.getElementById('watchWrap').getClientRects().length") == 0, "[watch popover] no button in the Flow view"
+        assert await pg.evaluate("() => document.getElementById('watchWrap').getClientRects().length") == 1, "[watch popover] the button shows in the Flow view too"
         await pg.context.close()
         pg = await env.open("#swap", vw=940, vh=800, scheme="light", board=False, init=[we_seed(rows, "we.seedp")])
         await pg.wait_for_timeout(900)
@@ -23697,7 +23830,7 @@ async def check_pairs_rh(p, errors):
         assert any("networks/robinhood/tokens/multi/" in u for u in seen) and not any("networks/base/" in u or "chain=base" in u for u in seen), "[pairs rh page] only this chain is asked"
         # Base → فیلترِ No sell quote → Robinhood: فیلتر «همه» می‌شود؛ برگشت به Base همه‌چیز را پس می‌دهد
         ctx, pg = await open_(1280, "")
-        assert (await pg.evaluate(ST))["legend"] == 3 and (await pg.evaluate(ST))["badges"] == ["No sell quote"], "[pairs rh page] Base is unchanged"
+        assert (await pg.evaluate(ST))["legend"] == 4 and (await pg.evaluate(ST))["badges"] == ["No sell quote"], "[pairs rh page] Base is unchanged"
         await pg.click('.stat-chip[data-filter=nosell]')
         await pg.click('#chainTabs [data-chain=robinhood]')
         await pg.wait_for_function("() => document.querySelectorAll('#rowsBody tr').length === 4", timeout=5000)
@@ -23712,7 +23845,7 @@ async def check_pairs_rh(p, errors):
         await pg.click('#chainTabs [data-chain=base]')
         await pg.wait_for_function("() => document.querySelectorAll('#rowsBody tr').length === 1", timeout=5000)
         s = await pg.evaluate(ST)
-        assert s["legend"] == 3 and s["flow"] == "/app#flow" and s["title"] == "New pairs on Base — Zaexa" and s["href"].endswith(BASE[0]["address"]), "[pairs rh page] back to Base: %s" % s
+        assert s["legend"] == 4 and s["flow"] == "/app#flow" and s["title"] == "New pairs on Base — Zaexa" and s["href"].endswith(BASE[0]["address"]), "[pairs rh page] back to Base: %s" % s
         await ctx.close()
         assert not errs, "[pairs rh page] console errors: %s" % errs
         print("[pairs rh page] third tab: Sell quoted or Unknown only, few-traders note, links/stars/logos stay on Robinhood Chain, 1280/390/360 light+dark without overflow; late answers for another chain are ignored; Base unchanged")
@@ -25888,13 +26021,13 @@ async def check_mcap_scope(p, errors):
         await cg_wait("ethereum")
         e1 = await pg.evaluate("() => window.__rows('base')")
         assert e1["Market cap"] == "—" and e1["FDV"] == "—" and e1["Volume 24h"] == "$1.00M" and not e1["hidden"], "[eth mcap] before CoinGecko answers: %s" % e1
-        await answer("ethereum", 502, {"id": "ethereum", "mc": None, "fdv": None})
+        # رندرِ خودِ صفحه هم ممکن است همین لحظه دوباره بپرسد (درخواستِ مشترک) → به‌جای شمارِ تماس، «پاسخِ معلقِ تازه» را منتظر می‌مانیم
+        await pg.evaluate("() => { const f = window.__cgPend.ethereum; delete window.__cgPend.ethereum; f(502, {id: 'ethereum', mc: null, fdv: null}); }")
         await settle("base", None)
         e2 = await pg.evaluate("() => window.__rows('base')")
         assert e2["Market cap"] == "—" and e2["FDV"] == "—", "[eth mcap] a failed lookup stays a dash, never bridged WETH: %s" % e2
-        await pg.evaluate("() => { window.__cgCalls.length = 0; }")
         await pg.evaluate(DRAW, [True, EW])
-        await cg_wait("ethereum")
+        await pg.wait_for_function("() => window.__cgPend.ethereum", timeout=5000)
         await answer("ethereum", 200, {"id": "ethereum", "mc": 187000000000, "fdv": 187000000000})
         await settle("base", None)
         e3 = await pg.evaluate("() => window.__rows('base')")
@@ -27610,7 +27743,7 @@ async def check_rh_stocks(p, errors):
         assert st["th"] and st["gaps"] and st["thVol"] != "none", "[rh stocks view] no Reference column header and every .refGap is empty: %s" % st
         assert st["lede"] == RH_STK_LEDE and st["note"] == RH_STK_NOTE, "[rh stocks view] exact lede/note: %r / %r" % (st["lede"], st["note"])
         assert st["notice"] == 0 and st["card"] != "none" and st["slot"] and st["chip"] == "Robinhood Chain", "[rh stocks view] the normal stocks card with the picker in #stocksNetworkSlot, no notice: %s" % st
-        assert all(src == rh_stk_logo(RH_STK_EXPECT[i][0]) for i, src in enumerate(st["imgs"])) and len(st["imgs"]) == 66, "[rh stocks view] logos are the image_url of tokens/multi: %s" % st["imgs"][:3]
+        assert sorted(st["imgs"]) == sorted(rh_stk_logo(e[0]) for e in RH_STK_EXPECT) and len(st["imgs"]) == 66, "[rh stocks view] logos are the image_url of tokens/multi: %s" % st["imgs"][:3]
         assert re.match(r"^US market (open|closed)$", st["pill"]), "[rh stocks view] no reference age on Robinhood: %r" % st["pill"]
         assert "NaN" not in st["txt"] and "undefined" not in st["txt"] and "$0.00" not in st["txt"], "[rh stocks view] junk text"
         # درخواست‌ها: دقیقاً ۳ tokens/multi (۲۵ + ۲۵ + ۱۶)، pools/multi به تعدادِ محاسبه‌شده، همه زیر ۱۲۰۰ نویسه، بدونِ RPC و multicall
@@ -31886,7 +32019,7 @@ async def check_flow_boot(p, errors):
     b = await p.chromium.launch()
     WATCH = """(() => { window.__fbBoot = []; const seen = (k) => window.__fbBoot.push(k + '@' + Math.round(performance.now()));
       const test = () => { const r = document.getElementById('watchRail'), w = document.getElementById('watchWrap'), i = document.querySelector('#flowBody > .intro');
-        if (r && !r.hidden) seen('rail'); if (w && !w.hidden) seen('star');
+        if (r && !r.hidden) seen('rail'); if (w && w.hidden && document.readyState !== 'loading' && innerWidth < 1780) seen('noStar');
         if (i && i.getClientRects().length && getComputedStyle(i).display !== 'none') seen('pickToken'); };
       new MutationObserver(test).observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class']});
       document.addEventListener('DOMContentLoaded', test); })();"""
@@ -31903,14 +32036,14 @@ async def check_flow_boot(p, errors):
             got.append((vw, log))
             await pg.context.close()
         bad = [(vw, log) for vw, log in got if log]
-        assert not bad, "[flow boot] refreshing /app#flow flashed the watchlist rail/star or the old 'Pick a token' card: %s" % bad
+        assert not bad, "[flow boot] refreshing /app#flow flashed the watchlist rail, showed the star late, or the old 'Pick a token' card: %s" % bad
         # کنترلِ مثبت: روی #swap در ۱۶۰۰px ریلِ واچ‌لیست باید واقعاً دیده شود (ناظر کار می‌کند)
         env.gt = fb_gt_for(toks, pls)
-        pg = await env.open(vw=1600, vh=900, hash_="#swap", board=False, init=[WATCH])
+        pg = await env.open(vw=1800, vh=900, hash_="#swap", board=False, init=[WATCH])
         await pg.wait_for_timeout(1500)
         ctl = await pg.evaluate("() => window.__fbBoot")
         await pg.context.close()
-        assert any(x.startswith(("rail@", "star@")) for x in ctl), "[flow boot] positive control: on #swap the watchlist surface must be seen: %s" % ctl[:5]
+        assert any(x.startswith("rail@") for x in ctl), "[flow boot] positive control: on #swap the watchlist surface must be seen: %s" % ctl[:5]
         assert not env.errs, env.errs
         # ۲۰ دسامبر (ویدیوی حسام): عوض‌کردنِ شبکه reload است. «فریمِ اول» = همان سند، بریده پیش از اسکریپتِ اصلی؛ باید با اسکلتی
         # که اپ بعداً می‌کشد هم‌متن و هم‌جا باشد (چیپِ شبکه، زیرعنوان، تب‌های روشن، کلید، اسکلت، پاصفحه).
