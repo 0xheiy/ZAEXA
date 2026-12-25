@@ -2635,5 +2635,22 @@ Robinhood</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();w
 </script>
 
 <script src="/pairs-solana.9ab7ff67.js"></script>
+<!-- ZX-XMAS:BEGIN -->
+<script>
+/* ZX-XMAS — لایه‌ی سبکِ کریسمسِ ۲۰۲۶ برای این صفحه: آویزهای کنارِ لوگو، یتی بعد از سواپِ موفق و کنارِ چند پیامِ خالی.
+   به کدِ سواپ، کیف‌پول، حکم و جدول دست نمی‌زند. اولِ ۲ ژانویه‌ی ۲۰۲۷ (UTC) خودش خاموش می‌شود؛ ?xmas=off = بدونِ لایه.
+   روی /app فقط بعد از رسیدنِ اپ و ethers خوانده می‌شود تا هیچ‌وقت جلوی آن‌ها را نگیرد. برداشتن: git revert همان کامیت. */
+(function(){
+  var END=Date.UTC(2027,0,2),net=navigator.connection||{},d=document,n=0;
+  if(window.__zxXmas===0||Date.now()>=END||/[?&]xmas=off\b/.test(location.search)||net.saveData||/2g/.test(net.effectiveType||""))return;
+  function add(src,then){var j=d.createElement("script");j.src=src;j.async=true;if(then)j.onload=then;d.body.appendChild(j)}
+  var iv=setInterval(function(){
+    var up=d.readyState==="complete"&&(!window.__zxParts||(window.__zxApp&&window.ethers));
+    if(!up){if(++n>240)clearInterval(iv);return}
+    clearInterval(iv);add("/xmas-mini.fb189d70.js",function(){add("/xmas-app.f94e32eb.js")});
+  },500);
+})();
+</script>
+<!-- ZX-XMAS:END -->
 </body>
 </html>

@@ -1515,6 +1515,25 @@ a.walletAction{text-decoration:none}
 /* ۱۱ اکتبر — بسته‌ی ولتِ سولانا فقط وقتی بارگذاری می‌شود که اسکریپتِ هدر زنجیره را solana تشخیص داده باشد
    (window.__zxForceSol). نام فایل هشِ محتوایش را دارد (web/pairs-solana.<hash>.js؛ نسخه‌ی قبلی برای کلاینت‌های کش‌شده می‌ماند). */
 const SOL_BUNDLE_SRC = "/pairs-solana.9ab7ff67.js";
+/* ZX-XMAS — همان بلوکِ web/index.html، بایت‌به‌بایت (کاوشگرِ [xmas app])؛ با git revert همان کامیت می‌رود. */
+const XMAS_BLOCK = String.raw`<!-- ZX-XMAS:BEGIN -->
+<script>
+/* ZX-XMAS — لایه‌ی سبکِ کریسمسِ ۲۰۲۶ برای این صفحه: آویزهای کنارِ لوگو، یتی بعد از سواپِ موفق و کنارِ چند پیامِ خالی.
+   به کدِ سواپ، کیف‌پول، حکم و جدول دست نمی‌زند. اولِ ۲ ژانویه‌ی ۲۰۲۷ (UTC) خودش خاموش می‌شود؛ ?xmas=off = بدونِ لایه.
+   روی /app فقط بعد از رسیدنِ اپ و ethers خوانده می‌شود تا هیچ‌وقت جلوی آن‌ها را نگیرد. برداشتن: git revert همان کامیت. */
+(function(){
+  var END=Date.UTC(2027,0,2),net=navigator.connection||{},d=document,n=0;
+  if(window.__zxXmas===0||Date.now()>=END||/[?&]xmas=off\b/.test(location.search)||net.saveData||/2g/.test(net.effectiveType||""))return;
+  function add(src,then){var j=d.createElement("script");j.src=src;j.async=true;if(then)j.onload=then;d.body.appendChild(j)}
+  var iv=setInterval(function(){
+    var up=d.readyState==="complete"&&(!window.__zxParts||(window.__zxApp&&window.ethers));
+    if(!up){if(++n>240)clearInterval(iv);return}
+    clearInterval(iv);add("/xmas-mini.fb189d70.js",function(){add("/xmas-app.f94e32eb.js")});
+  },500);
+})();
+</script>
+<!-- ZX-XMAS:END -->
+`;
 const SOL_BUNDLE_LOADER = '<script>if(window.__zxForceSol===true){var zs=document.createElement("script");zs.src="' + SOL_BUNDLE_SRC + '";document.body.appendChild(zs);}</script>\n';
 
 export function pageShell({ title, description, canonical, noindex, main, island, extraCss, noActiveTab }) {
@@ -1540,7 +1559,7 @@ export function pageShell({ title, description, canonical, noindex, main, island
     "</head>\n<body>\n" + LANDING_SVG_DEFS + "\n" + (noActiveTab ? HEADER_HTML.replace('class="navLink on" href="/report" title="Exit Report" aria-current="page"', 'class="navLink" href="/report" title="Exit Report"') : HEADER_HTML) + "\n" + WALLET_PICKER_HTML + "\n" + main + "\n" + LANDING_FOOTER_HTML + "\n" +
     (island || "") + "<script>" + SHELL_JS + "</script>\n" +
     (island ? "<script>" + CLIENT_JS + "</script>\n<script>" + REPORT_SHARE_JS + "</script>\n" : "") +
-    SOL_BUNDLE_LOADER + "</body>\n</html>\n";
+    SOL_BUNDLE_LOADER + XMAS_BLOCK + "</body>\n</html>\n";
 }
 
 /* صفحه‌ی ۴۰۴ — همان قالب، با لینک به /report. */
