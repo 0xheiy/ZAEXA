@@ -1,6 +1,6 @@
 /* لایه‌ی کریسمسِ ۲۰۲۶، صفحه‌ی معرفی. بی‌کتابخانه، بی‌درخواستِ بیرونی. بلوکِ ZX-XMAS در web/landing.html آن را بعد از بارشدنِ صفحه و فقط تا ۲ ژانویه می‌خواند.
    نامِ فایل هشِ محتواست (کشِ یک‌ساله)؛ بعد از هر ویرایش نام و بلوکِ ZX-XMAS با هم عوض می‌شوند. */
-/* Zaexa winter layer: aurora, a price chart you can ski, and the mark as a tiny resort. No library, no request. */
+/* Zaexa winter layer: shared helpers. No library, no request. */
 (function (root) {
   'use strict';
   var RAMP = [
@@ -80,58 +80,6 @@
     return x * x * (3 - 2 * x);
   }
 
-  /* ---------- aurora: thin vertical rays standing on slow curtains ---------- */
-  function auroraStrip() {
-    var s = document.createElement('canvas');
-    s.width = 2;
-    s.height = 128;
-    var c = s.getContext('2d'),
-      g = c.createLinearGradient(0, 0, 0, 128);
-    [
-      [0, '#C56CF5', 0],
-      [0.22, '#C56CF5', 0.1],
-      [0.48, '#9C82F9', 0.3],
-      [0.7, '#5fa3f8', 0.55],
-      [0.86, '#22D2F5', 0.92],
-      [0.935, '#5ff7f2', 1],
-      [1, '#22EFF6', 0]
-    ].forEach(function (k) {
-      g.addColorStop(k[0], hexA(k[1], k[2]));
-    });
-    c.fillStyle = g;
-    c.fillRect(0, 0, 2, 128);
-    return s;
-  }
-  var RIB = [
-    { y: 0.4, h: 0.62, a: 0.62, f: 3.1, g: 7.3, s: 0.1, q: 0.16, p: 0.4, A: 0.085, B: 0.03, seed: 3, l: 0.3, r: 1.18 },
-    { y: 0.27, h: 0.46, a: 0.42, f: 2.2, g: 5.6, s: -0.07, q: 0.12, p: 2.1, A: 0.07, B: 0.024, seed: 9, l: -0.12, r: 0.74 },
-    { y: 0.56, h: 0.4, a: 0.3, f: 2.7, g: 8.2, s: 0.06, q: -0.11, p: 4.4, A: 0.06, B: 0.022, seed: 17, l: 0.46, r: 1.3 }
-  ];
-  function drawAurora(c, w, h, t, strip, gain, n) {
-    c.clearRect(0, 0, w, h);
-    c.globalCompositeOperation = 'lighter';
-    n = Math.round(w);
-    RIB.forEach(function (r) {
-      for (var i = 0; i < n; i++) {
-        var u = i / n,
-          e = ss(r.l, r.l + 0.3, u) * (1 - ss(r.r - 0.34, r.r, u));
-        if (e <= 0.01) continue;
-        var y = (r.y + r.A * Math.sin(u * r.f * 2 + t * r.s * 2 + r.p) + r.B * Math.sin(u * r.g * 2 - t * r.q * 2 + r.p * 2)) * h,
-          uw = u + 0.02 * noise(u * 11, r.seed + 6),
-          k = 0.42 + 0.58 * noise(u * 9 + t * 0.1 + r.seed, r.seed),
-          f1 = noise(uw * 33 + t * 0.26, r.seed + 5),
-          f2 = noise(uw * 83 - t * 0.34, r.seed + 8),
-          f3 = noise(uw * 151 + t * 0.2, r.seed + 11),
-          fine = 0.46 + 0.54 * (f1 * 0.56 + f2 * 0.3 + f3 * 0.14),
-          H = r.h * h * k * (0.66 + 0.34 * f1);
-        c.globalAlpha = Math.min(1, r.a * gain * e * (0.34 + 0.66 * noise(u * 6 - t * 0.13, r.seed + 2)) * fine * 1.22);
-        c.drawImage(strip, 0, 0, 2, 128, i, y - H, 1, H * 1.07);
-      }
-    });
-    c.globalAlpha = 1;
-    c.globalCompositeOperation = 'source-over';
-  }
-
   var GL = {};
   function glow(c, x, y, r, col, a) {
     var g = GL[col];
@@ -161,59 +109,6 @@
     c.arcTo(x, y, x + w, y, r);
     c.closePath();
   }
-  /* a sleigh with nobody in it. origin: the sleigh, facing right; about 190 units long */
-  var DEER =
-      'M2 0C1 -7 5 -11 11 -11C18 -11 24 -12 28 -15L33 -23C34 -26 37 -28 40 -27L47 -24.5C48 -23.5 47.5 -22 46 -21.8L40.5 -21C39 -17 38 -12 35 -9C36 -6 40 -3.6 45 -4.4L46 -2.6C40 0 34 -1.6 31.4 -5C28 -4 22 -4 17 -5C14 -3 10 0 9 6L3.6 10.6L2 9.2L5.4 4.6C5 1 6 -2 6.6 -4C4.6 -3 3 -2 2 0Z',
-    ANT = 'M37 -27C35 -33 30 -35 28 -40M35.4 -32C38 -34 38 -37 37 -40M31.6 -35.6C28.6 -36 26 -35 24 -36.6',
-    dP,
-    aP;
-  function sleigh(c, t, col, tail) {
-    dP = dP || new Path2D(DEER);
-    aP = aP || new Path2D(ANT);
-    c.fillStyle = col;
-    c.strokeStyle = col;
-    c.lineCap = 'round';
-    c.lineJoin = 'round';
-    c.lineWidth = 2.2;
-    c.beginPath();
-    c.moveTo(-26, 11);
-    c.lineTo(20, 11);
-    c.quadraticCurveTo(31, 11, 32, 1);
-    c.moveTo(-14, 11);
-    c.lineTo(-11, 5);
-    c.moveTo(12, 11);
-    c.lineTo(11, 5);
-    c.stroke();
-    c.beginPath();
-    c.moveTo(-27, -14);
-    c.bezierCurveTo(-27, -2, -22, 6, -10, 6);
-    c.lineTo(12, 6);
-    c.bezierCurveTo(21, 6, 25, -1, 24, -9);
-    c.bezierCurveTo(19, -6, 13, -3, 4, -5);
-    c.bezierCurveTo(-6, -7, -14, -9, -18, -17);
-    c.bezierCurveTo(-20, -21, -27, -20, -27, -14);
-    c.closePath();
-    c.fill();
-    c.lineWidth = 0.9;
-    c.globalAlpha *= 0.8;
-    c.beginPath();
-    c.moveTo(24, -6);
-    c.quadraticCurveTo(90, -14, 172, -20);
-    c.stroke();
-    c.globalAlpha /= 0.8;
-    for (var i = 0; i < 3; i++) {
-      c.save();
-      c.translate(46 + i * 43, -2 - i * 5 + Math.sin(t * 5.2 - i * 1.1) * 2.4);
-      c.rotate(-0.06 + Math.sin(t * 5.2 - i * 1.1 + 1) * 0.045);
-      c.scale(0.86, 0.86);
-      c.fill(dP);
-      c.lineWidth = 2;
-      c.stroke(aP);
-      c.restore();
-      if (i === 2) glow(c, 46 + i * 43 + 41, -22 - i * 5 + Math.sin(t * 5.2 - i * 1.1) * 2.4, 13, '#C56CF5', 0.95);
-    }
-  }
-
   root.ZxWinter = {
     RAMP: RAMP,
     PAL: PAL,
@@ -227,10 +122,7 @@
     mix: mix,
     clamp: clamp,
     ss: ss,
-    auroraStrip: auroraStrip,
-    drawAurora: drawAurora,
     glow: glow,
-    sleigh: sleigh,
     rr: rr
   };
 })(window);
@@ -375,10 +267,6 @@
       c.scale(f, 1);
       c.drawImage(I.paw, -s / 2, -s * 0.5, s, s);
       c.restore();
-    },
-    arm: function (c, U) {
-      var s = 1.5 * U;
-      if (I.arm) c.drawImage(I.arm, -s / 2, (-s * (200 + (0.65 * 400) / 1.5)) / 400, s, s);
     }
   };
   /* هر وسیله: ارتفاعِ دوربین، اندازه‌ی عکس به واحد، جابه‌جاییِ افقی */
@@ -433,102 +321,14 @@
   };
 })(window);
 
-/* Glass balls on threads: the brand ball and the three chains. Decals turn with the ball, the light does not. */
+/* Ornaments on threads: the brand ball is drawn here, the rest are our own 3D renders (star, bell, cane, ...). The light on the ball does not turn with it. */
 (function (root) {
   'use strict';
   var Z = root.ZxWinter,
-    G = {
-      mark: 'M1056.93 82.82L389.82 697.98L408.48 694.32L621.13 638.16C646.93 630.71 675.01 625.48 699.85 615.12L1366.9 0L1348.37 3.6L1137.12 59.38C1110.83 66.97 1082.25 72.29 1056.93 82.82ZM378.38 44.36C426.561 87.253 471.142 135.016 522.445 174.137C524.394 175.623 526.685 176.598 529.109 176.951C574.206 183.521 620.65 179.966 666.08 183.49C674.53 184.08 683.243 185.448 691.645 187.571C697.323 189.003 718.554 196.673 731.434 209.913L742.615 222.148L752.319 234.384C752.319 234.384 766.844 256.476 770.443 267.07C774.105 264.275 823.385 219.888 823.385 219.888L875.68 171.21C835.31 115.75 781.34 66.41 712.93 50.3C695.18 45.82 676.7 46.55 658.55 45.86L378.38 44.36ZM1378.38 653.58C1330.2 610.687 1285.61 562.548 1234.31 523.404C1232.36 521.916 1230.07 520.941 1227.64 520.589C1182.55 514.049 1136.11 517.984 1090.68 514.46C1082.04 513.721 1075.63 512.848 1065.68 509.95C1048.59 503.01 1039.64 497.104 1025.92 486.019C1025.92 486.019 1017.18 477.823 1015.11 475.626C1013.05 473.429 1008.13 468.78 1004.44 463.848C1000.76 458.915 993.452 448.451 985.684 429.962C979.248 435.335 930 481.5 930 481.5L881.08 526.74C921.45 582.2 975.42 631.54 1043.83 647.65C1061.58 652.13 1080.06 651.4 1098.2 652.08L1378.38 653.58Z',
-      base: 'M54.921 110.034C85.359 110.034 110.034 85.402 110.034 55.017C110.034 24.6319 85.359 0 54.921 0C26.0432 0 2.35281 22.1714 0 50.3923H72.8467V59.6416H3.9565e-07C2.35281 87.8625 26.0432 110.034 54.921 110.034Z',
-      sol: 'M100.48 69.3817L83.8068 86.8015C83.4444 87.1799 83.0058 87.4816 82.5185 87.6878C82.0312 87.894 81.5055 88.0003 80.9743 88H1.93563C1.55849 88 1.18957 87.8926 0.874202 87.6912C0.558829 87.4897 0.31074 87.2029 0.160416 86.8659C0.0100923 86.529 -0.0359181 86.1566 0.0280382 85.7945C0.0919944 85.4324 0.263131 85.0964 0.520422 84.8278L17.2061 67.408C17.5676 67.0306 18.0047 66.7295 18.4904 66.5234C18.9762 66.3172 19.5002 66.2104 20.0301 66.2095H99.0644C99.4415 66.2095 99.8104 66.3169 100.126 66.5183C100.441 66.7198 100.689 67.0067 100.84 67.3436C100.99 67.6806 101.036 68.0529 100.972 68.415C100.908 68.7771 100.737 69.1131 100.48 69.3817ZM83.8068 34.3032C83.4444 33.9248 83.0058 33.6231 82.5185 33.4169C82.0312 33.2108 81.5055 33.1045 80.9743 33.1048H1.93563C1.55849 33.1048 1.18957 33.2121 0.874202 33.4136C0.558829 33.6151 0.31074 33.9019 0.160416 34.2388C0.0100923 34.5758 -0.0359181 34.9482 0.0280382 35.3103C0.0919944 35.6723 0.263131 36.0083 0.520422 36.277L17.2061 53.6968C17.5676 54.0742 18.0047 54.3752 18.4904 54.5814C18.9762 54.7875 19.5002 54.8944 20.0301 54.8952H99.0644C99.4415 54.8952 99.8104 54.7879 100.126 54.5864C100.441 54.3849 100.689 54.0981 100.84 53.7612C100.99 53.4242 101.036 53.0518 100.972 52.6897C100.908 52.3277 100.737 51.9917 100.48 51.723L83.8068 34.3032ZM1.93563 21.7905H80.9743C81.5055 21.7907 82.0312 21.6845 82.5185 21.4783C83.0058 21.2721 83.4444 20.9704 83.8068 20.592L100.48 3.17219C100.737 2.90357 100.908 2.56758 100.972 2.2055C101.036 1.84342 100.99 1.47103 100.84 1.13408C100.689 0.79713 100.441 0.510296 100.126 0.308823C99.8104 0.107349 99.4415 1.24074e-05 99.0644 0L20.0301 0C19.5002 0.000878397 18.9762 0.107699 18.4904 0.313848C18.0047 0.519998 17.5676 0.821087 17.2061 1.19848L0.524723 18.6183C0.267681 18.8866 0.0966198 19.2223 0.0325185 19.5839C-0.0315829 19.9456 0.0140624 20.3177 0.163856 20.6545C0.31365 20.9913 0.561081 21.2781 0.875804 21.4799C1.19053 21.6817 1.55886 21.7896 1.93563 21.7905Z',
-      rh: ['M6.5 17.5c.6-4.6 3.7-8.4 9.6-9.6-.4 5.6-3.9 9.2-8.4 9.6', 'M6.5 17.5 13 11']
-    },
-    P2 = {},
-    mix = Z.mix;
-  function path(k, d) {
-    return P2[k] || (P2[k] = new Path2D(d));
-  }
-  var BALL = {
-    zx: {
-      base: function (c, r) {
-        return Z.ramp(c, -r * 0.96, r * 0.3, r * 0.96, -r * 0.3);
-      },
-      wt: 0.4,
-      decal: function (c, r) {
-        var s = (r * 1.56) / 1000;
-        c.save();
-        c.scale(s, s);
-        c.translate(-878.38, -349);
-        c.fillStyle = '#fff';
-        c.fill(path('m', G.mark));
-        c.restore();
-      }
-    },
-    base: {
-      base: function () {
-        return '#0a4bff';
-      },
-      wt: 0.3,
-      decal: function (c, r) {
-        c.save();
-        var s = (r * 1.0) / 55;
-        c.scale(s, s);
-        c.translate(-55, -55);
-        c.fillStyle = '#fff';
-        c.beginPath();
-        c.arc(55, 55, 54, 0, 7);
-        c.fill();
-        c.fillStyle = '#0052FF';
-        c.fill(path('b', G.base));
-        c.restore();
-      }
-    },
-    sol: {
-      base: function () {
-        return '#16161f';
-      },
-      wt: 0.1,
-      decal: function (c, r) {
-        var s = (r * 1.16) / 101;
-        c.save();
-        c.scale(s, s);
-        c.translate(-50.5, -44);
-        var g = c.createLinearGradient(8.5, 90, 89, -3);
-        [
-          [0.08, '#9945FF'],
-          [0.3, '#8752F3'],
-          [0.5, '#5497D5'],
-          [0.6, '#43B4CA'],
-          [0.72, '#28E0B9'],
-          [0.97, '#19FB9B']
-        ].forEach(function (k) {
-          g.addColorStop(k[0], k[1]);
-        });
-        c.fillStyle = g;
-        c.fill(path('s', G.sol));
-        c.restore();
-      }
-    },
-    rh: {
-      base: function () {
-        return '#00c805';
-      },
-      wt: 0.4,
-      decal: function (c, r) {
-        var s = (r * 1.42) / 12;
-        c.save();
-        c.scale(s, s);
-        c.translate(-11.6, -12.6);
-        c.fillStyle = '#fff';
-        c.fill(path('r1', G.rh[0]));
-        c.strokeStyle = '#00C805';
-        c.lineWidth = 1.2;
-        c.lineCap = 'round';
-        c.stroke(path('r2', G.rh[1]));
-        c.restore();
-      }
-    }
-  };
+    I = root.ZxPics.img,
+    MARK =
+      'M1056.93 82.82L389.82 697.98L408.48 694.32L621.13 638.16C646.93 630.71 675.01 625.48 699.85 615.12L1366.9 0L1348.37 3.6L1137.12 59.38C1110.83 66.97 1082.25 72.29 1056.93 82.82ZM378.38 44.36C426.561 87.253 471.142 135.016 522.445 174.137C524.394 175.623 526.685 176.598 529.109 176.951C574.206 183.521 620.65 179.966 666.08 183.49C674.53 184.08 683.243 185.448 691.645 187.571C697.323 189.003 718.554 196.673 731.434 209.913L742.615 222.148L752.319 234.384C752.319 234.384 766.844 256.476 770.443 267.07C774.105 264.275 823.385 219.888 823.385 219.888L875.68 171.21C835.31 115.75 781.34 66.41 712.93 50.3C695.18 45.82 676.7 46.55 658.55 45.86L378.38 44.36ZM1378.38 653.58C1330.2 610.687 1285.61 562.548 1234.31 523.404C1232.36 521.916 1230.07 520.941 1227.64 520.589C1182.55 514.049 1136.11 517.984 1090.68 514.46C1082.04 513.721 1075.63 512.848 1065.68 509.95C1048.59 503.01 1039.64 497.104 1025.92 486.019C1025.92 486.019 1017.18 477.823 1015.11 475.626C1013.05 473.429 1008.13 468.78 1004.44 463.848C1000.76 458.915 993.452 448.451 985.684 429.962C979.248 435.335 930 481.5 930 481.5L881.08 526.74C921.45 582.2 975.42 631.54 1043.83 647.65C1061.58 652.13 1080.06 651.4 1098.2 652.08L1378.38 653.58Z',
+    M = null;
   function rg(c, x0, y0, r0, x1, y1, r1, L) {
     var g = c.createRadialGradient(x0, y0, r0, x1, y1, r1);
     L.forEach(function (k) {
@@ -545,14 +345,13 @@
     }
     c.globalAlpha = 1;
   }
-  function glass(c, x, y, r, a, kind, dark) {
-    var B = BALL[kind],
-      T = c.globalAlpha;
+  function glass(c, x, y, r, a, dark) {
+    var T = c.globalAlpha;
     c.save();
     c.translate(x, y);
     if (!dark) {
-      c.fillStyle = rg(c, r * 0.16, r * 0.22, r * 0.7, r * 0.16, r * 0.22, r * 1.38, [
-        [0, 'rgba(40,48,96,.26)'],
+      c.fillStyle = rg(c, r * 0.06, r * 0.12, r * 0.8, r * 0.06, r * 0.12, r * 1.2, [
+        [0, 'rgba(40,48,96,.30)'],
         [1, 'rgba(40,48,96,0)']
       ]);
       c.fillRect(-r * 1.6, -r * 1.6, r * 3.4, r * 3.4);
@@ -563,9 +362,15 @@
     c.clip();
     c.save();
     c.rotate(a);
-    c.fillStyle = B.base(c, r);
+    c.fillStyle = Z.ramp(c, -r * 0.96, r * 0.3, r * 0.96, -r * 0.3);
     c.fillRect(-r * 1.1, -r * 1.1, r * 2.2, r * 2.2);
-    B.decal(c, r);
+    var k = (r * 1.56) / 1000;
+    c.save();
+    c.scale(k, k);
+    c.translate(-878.38, -349);
+    c.fillStyle = '#fff';
+    c.fill((M = M || new Path2D(MARK)));
+    c.restore();
     c.restore();
     /* form: light from the upper left, night on the lower right */
     c.fillStyle = rg(c, -r * 0.42, -r * 0.52, 0, -r * 0.42, -r * 0.52, r * 1.25, [
@@ -626,7 +431,7 @@
         c.quadraticCurveTo(-w * 0.96, -r * 0.7 + h * 0.3, -w, -r * 0.7 - h * 0.7);
         c.closePath();
       },
-      0.9 - B.wt * 0.12,
+      0.85,
       5
     );
     c.restore();
@@ -685,16 +490,39 @@
     c.restore();
     c.globalAlpha = T;
   }
-  /* the string of four. o: list of {k,x,l,r,d} — pivot x, thread length to the ball centre, radius, delay */
+  /* a picture at its final size, with its shadow on a light page; drawn once and then only turned */
+  var SP = {};
+  function sprite(k, s, dark, D) {
+    var n = Math.round(s * 1.3 * D),
+      id = k + (dark ? 'd' : 'l') + n;
+    if (SP[id]) return SP[id];
+    if (!I[k]) return null;
+    var e = document.createElement('canvas'),
+      q = e.getContext('2d'),
+      w = s * D;
+    e.width = e.height = n;
+    q.imageSmoothingQuality = 'high';
+    if (!dark) {
+      q.shadowColor = 'rgba(40,48,96,.30)';
+      q.shadowBlur = 5 * D;
+      q.shadowOffsetX = D;
+      q.shadowOffsetY = 2.5 * D;
+    }
+    q.drawImage(I[k], (n - w) / 2, (n - w) / 2, w, w);
+    return (SP[id] = e);
+  }
+  /* the row. o: {k,x,l,r,d,s} — pivot x, thread length to the middle, radius, delay; s: size of the picture (none for the brand ball) */
   root.ZxOrn = function () {
     var L = [],
       t = 0,
-      px = null,
-      py = 0,
-      api = {};
+      api = { list: L };
     api.set = function (list) {
+      SP = {};
       L = list.map(function (o, i) {
-        var q = L[i] || { a: 0, w: 0, z: 0, v: 0 };
+        var q = L.filter(function (e) {
+          return e.id === i;
+        })[0] || { id: i, a: 0, w: 0, z: 0, v: 0 };
+        q.s = 0;
         return Object.assign(q, o);
       });
       api.list = L;
@@ -703,19 +531,14 @@
       L.forEach(function (o) {
         var X = o.x + Math.sin(o.a) * o.l * o.z,
           Y = o.y0 + Math.cos(o.a) * o.l * o.z,
-          d = Math.hypot(x - X, y - Y);
-        if (d < o.r * 1.9) o.w += (Z.clamp(vx, -26, 26) * 0.016 * (1 - d / (o.r * 1.9)) * 60) / Math.max(60, o.l);
+          d = Math.hypot(x - X, y - Y),
+          n = o.r * 1.7 + 8;
+        if (d < n) o.w += (Z.clamp(vx, -26, 26) * 0.016 * (1 - d / n) * 60) / Math.max(60, o.l);
       });
     };
     api.shake = function (v) {
       L.forEach(function (o, i) {
         o.w += Z.clamp(v, -60, 60) * 0.0032 * (i % 2 ? 1 : -1) * (1 + 0.3 * Math.sin(i * 4));
-      });
-    };
-    api.reset = function () {
-      t = 0;
-      L.forEach(function (o) {
-        o.a = o.w = o.z = o.v = 0;
       });
     };
     api.step = function (dt) {
@@ -759,25 +582,40 @@
           }
         }
     };
-    api.draw = function (c, dark) {
-      L.forEach(function (o) {
-        if (o.z <= 0.01 && t < o.d) return;
+    /* returns the patches it touched, so the caller clears only those */
+    api.draw = function (c, dark, D) {
+      return L.map(function (o) {
+        if (o.z <= 0.01 && t < o.d) return null;
         var len = o.l * o.z,
-          X = o.x + Math.sin(o.a) * len,
-          Y = o.y0 + Math.cos(o.a) * len,
-          k = o.r * 1.36;
+          sn = Math.sin(o.a),
+          cs = Math.cos(o.a),
+          X = o.x + sn * len,
+          Y = o.y0 + cs * len,
+          F = o.s && root.ZxOrnFit[o.k],
+          e = o.s ? sprite(o.k, o.s, dark, D) : null,
+          up = o.s ? F[0] * o.s : o.r * 1.36,
+          q = (o.s ? o.s * 0.72 : o.r * 1.6) + 3;
+        if (o.s && !e) return null;
         c.strokeStyle = dark ? 'rgba(200,196,226,.72)' : 'rgba(112,118,142,.75)';
         c.lineWidth = 1.15;
         c.beginPath();
         c.moveTo(o.x, o.y0 - 2);
-        c.lineTo(X - Math.sin(o.a) * k, Y - Math.cos(o.a) * k);
+        c.lineTo(X - sn * up, Y - cs * up);
         c.stroke();
-        glass(c, X, Y, o.r, -o.a, o.k, dark);
+        if (o.s) {
+          c.save();
+          c.translate(X, Y);
+          c.rotate(-o.a);
+          c.drawImage(e, -(0.65 + F[1]) * o.s, -0.65 * o.s, o.s * 1.3, o.s * 1.3);
+          c.restore();
+        } else glass(c, X, Y, o.r, -o.a, dark);
+        var x0 = Math.min(o.x, X - q) - 2,
+          y0 = o.y0 - 3;
+        return [x0, y0, Math.max(o.x, X + q) + 2 - x0, Math.max(0, Y + q - y0)];
       });
     };
     return api;
   };
-  root.ZxOrn.glass = glass;
 })(window);
 
 /* The chart you can ski. Runs by itself; a click or tap hands over the skis. */
@@ -2028,8 +1866,7 @@
       yc = document.createElement('canvas'),
       LEN = 12.6,
       OUT = 0.62,
-      DUCK = 11.5,
-      ray = null;
+      DUCK = 11.5;
     /* خطِ زمین: وسط گود، دو طرف بالاتر */
     function g(x) {
       return L.y - L.rise * Math.pow(Math.abs((2 * x) / W - 1), 1.7) + 3 * Math.sin(x / 210 + 0.6) + 1.3 * Math.sin(x / 71);
@@ -2132,15 +1969,6 @@
       bg.width = cv.width;
       bg.height = cv.height;
       b.setTransform(D, 0, 0, D, 0, 0);
-      /* شفقِ کم‌جان پشتِ کوه */
-      var a = document.createElement('canvas'),
-        aw = Math.round(W / 3),
-        ah = Math.round((H * 0.7) / 3);
-      a.width = aw;
-      a.height = ah;
-      ray = ray || Z.auroraStrip();
-      Z.drawAurora(a.getContext('2d'), aw, ah, small ? 9 : 21, ray, dark ? 0.62 : 0.34);
-      b.drawImage(a, 0, 0, W, H * 0.7);
       var wf = (small ? 0.8 : 1.02) * 1330 * (small ? 0.62 : Math.min(s, 1.04)),
         wh = (small ? 0.72 : 1.02) * 1500 * (small ? 1 : s);
       b.globalAlpha = dark ? 0.6 : 0.8;
@@ -2470,7 +2298,8 @@
   };
 })(window);
 
-/* لایه‌ی صفحه‌ی معرفی: شفق و برف، چهار گویِ آویزان، سورتمه، یتیِ پشتِ کارتِ «EXIT VERIFIED»، سراشیبیِ زیرِ هیرو و تبریکِ آخرِ صفحه.
+/* لایه‌ی صفحه‌ی معرفی: برف، ردیفِ آویزهای زیرِ هدر، یتیِ پشتِ کارتِ «EXIT VERIFIED»، سراشیبیِ زیرِ هیرو و تبریکِ آخرِ صفحه.
+   شفق، سورتمه و گویِ شبکه‌ها عمداً نیستند (خواستِ حسام، ۲۵ دسامبر: صفحه شلوغ می‌شد).
    هیچ متنِ اصلی یا لینکِ صفحه عوض نمی‌شود؛ kill() همه‌چیز را برمی‌دارد و صفحه همان صفحه‌ی همیشگی می‌شود. */
 (function (root) {
   'use strict';
@@ -2481,8 +2310,7 @@
     mix = Z.mix,
     clamp = Z.clamp;
   var CSS = `
-.zw-sky,.zw-air{position:absolute;left:0;top:0;width:100%;z-index:-1;pointer-events:none}
-.zw-sky{opacity:0;transition:opacity 1.6s ease}.zw-sky.on{opacity:1}
+.zw-air{position:absolute;left:0;top:0;width:100%;z-index:-1;pointer-events:none}
 .zw{position:relative;height:150px;margin:0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .zw canvas{position:absolute;left:0;bottom:0;width:100%;height:520px;z-index:-1;pointer-events:none;display:block;opacity:0;transition:opacity 1.1s ease}
 .zw.on canvas{opacity:1}
@@ -2516,7 +2344,7 @@
     return m === 11 && x <= 26 ? 'Merry Christmas.' : m === 11 && x < 31 ? 'Happy holidays.' : 'Happy New Year.';
   }
 
-  /* o.art: فایل‌های مشترک؛ o.night / o.day: پس‌زمینه‌ی هر تم؛ o.run: هُل‌دادن با باتوم و پاهای از برف بیرون‌مانده، با اولین اسکی خوانده می‌شود؛ o.end: تبریکِ آخرِ صفحه، فقط نزدیکِ آن */
+  /* o.art: فایل‌های مشترک؛ o.orn: آویزها؛ o.wave: دستی که سلام می‌دهد، بعد از بقیه؛ o.night / o.day: پس‌زمینه‌ی هر تم؛ o.run: هُل‌دادن با باتوم و پاهای از برف بیرون‌مانده، با اولین اسکی خوانده می‌شود؛ o.end: تبریکِ آخرِ صفحه، فقط نزدیکِ آن */
   root.ZxXmas = root.ZxXmas || {};
   root.ZxXmas.landing = function (o) {
     var hero = d.querySelector('.hero'),
@@ -2555,27 +2383,16 @@
     st.textContent = CSS;
     d.head.append(st);
 
-    /* ---- شفق: بومِ کوچک که بزرگ کشیده می‌شود ---- */
+    /* ---- هوا: برف و ردیفِ آویزها؛ فقط جایی که عوض شده پاک می‌شود ---- */
     var air = canvas('zw-air', d.body, true),
       ac = air.getContext('2d'),
-      sky = canvas('zw-sky', d.body, true),
-      sc = sky.getContext('2d'),
-      ray = Z.auroraStrip(),
-      sw = 0,
-      sh = 0,
-      sT = 0;
-    function skyDraw() {
-      Z.drawAurora(sc, sw, sh, sT, ray, dark ? (small ? 0.74 : 1) : 0.56);
-    }
-
-    /* ---- هوا: برف، سورتمه‌ی خالی و چهار گوی؛ فقط جایی که عوض شده پاک می‌شود ---- */
-    var AH = 0,
+      AH = 0,
       flakes = [],
       orn = root.ZxOrn(),
-      box = null,
+      hung = false,
       dirty = [],
-      sleighT = -7,
-      barH = 72;
+      barH = 72,
+      card = d.querySelector('.readout-top');
     function airSize() {
       AH = Math.min(small ? 760 : 940, Math.max(innerHeight, 600));
       air.style.height = AH + 'px';
@@ -2589,97 +2406,71 @@
         flakes.push([Z.rnd(i + 3) * W, Z.rnd(i + 41) * AH, 0.7 + 1.9 * Math.pow(Z.rnd(i + 17), 2), 0.5 + Z.rnd(i + 29), Z.rnd(i + 5) * 6]);
       var hd = d.querySelector('.landing-header');
       barH = hd ? hd.getBoundingClientRect().height : 72;
-      var L;
-      if (small) {
-        var x = W - 74;
-        L = [
-          { k: 'zx', x: x, l: 74, r: 25, d: 0.15 },
-          { k: 'base', x: x - 52, l: 40, r: 13.5, d: 0.45 },
-          { k: 'sol', x: x + 45, l: 44, r: 14.5, d: 0.7 },
-          { k: 'rh', x: x - 92, l: 56, r: 12.5, d: 0.95 }
-        ];
-      } else {
-        var hv = d.querySelector('.hero-visual'),
-          r = hv ? hv.getBoundingClientRect() : { left: W * 0.5 },
-          k = clamp(W / 1440, 0.72, 1.12),
-          X = Math.max(r.left + 18 * k, W * 0.47) + 40 * k;
-        L = [
-          { k: 'zx', x: X + 92 * k, l: 128 * k, r: 47 * k, d: 0.15 },
-          { k: 'base', x: X, l: 62 * k, r: 26 * k, d: 0.45 },
-          { k: 'sol', x: X + 190 * k, l: 70 * k, r: 28.5 * k, d: 0.75 },
-          { k: 'rh', x: X + 252 * k, l: 140 * k, r: 24 * k, d: 1.05 }
-        ];
-      }
-      L.forEach(function (q) {
-        q.y0 = barH;
-      });
-      orn.set(L);
-      var a = 1e9,
-        b = 0,
-        e = 0;
-      L.forEach(function (q) {
-        a = Math.min(a, q.x - q.r - q.l * 0.5);
-        b = Math.max(b, q.x + q.r + q.l * 0.5);
-        e = Math.max(e, q.l + q.r);
-      });
-      box = [Math.floor(a - 14), barH - 3, Math.ceil(b + 16), Math.ceil(barH + e * 1.3 + 30)];
+      orn.set(row());
     }
-    function sleighDraw() {
-      var P = small ? 9 : 13,
-        T = sleighT;
-      if (T > P + 16) sleighT = 0;
-      if (!(T > 0 && T < P)) return;
-      var u = T / P,
-        k = small ? 0.5 : 0.8,
-        L0 = W + 320 * k,
-        ax = -240 * k,
-        i,
-        q,
-        z,
-        v;
-      function path(v) {
-        return [
-          ax + L0 * v,
-          (small ? mix(134, 94, Math.pow(clamp(v, 0, 1), 0.8)) : mix(212, 112, Math.pow(clamp(v, 0, 1), 0.8))) + Math.sin(v * 9) * (small ? 3 : 7)
-        ];
+    /* آویزها از چپ به راست: [نام، اهمیت، چقدر پایین بیاید، بزرگی]. در پهنای کم اول کم‌اهمیت‌ها می‌روند.
+    pink و gold و teal توپ‌های رنگیِ درختِ کریسمس‌اند (خواستِ حسام، ۲۶ دسامبر، به جای فانوس و حلقه‌ی کاج و آویزِ کشیده) */
+    var ROW = [
+        ['star', 1, 0.8, 1.06],
+        ['cane', 3, 0.28, 0.96],
+        ['tree', 10, 0.7, 1],
+        ['flake', 5, 0.34, 0.92],
+        ['bell', 2, 0.95, 1],
+        ['pink', 4, 0.36, 0.98],
+        ['zx', 0, 0.74, 1],
+        ['gold', 8, 0.24, 0.92],
+        ['stocking', 7, 0.92, 1],
+        ['gift', 9, 0.38, 1.08],
+        ['teal', 6, 0.84, 0.98]
+      ],
+      BACK = [
+        ['flake', 0, 0.46, 0.92],
+        ['star', 1, 1, 1]
+      ];
+    function row() {
+      var h = d.querySelector('.hero-copy h1'),
+        low = (h ? h.getBoundingClientRect().top + scrollY : barH + 190) - barH - (small ? 14 : 20),
+        k = small ? 1 : clamp(W / 1440, 0.8, 1.08),
+        s0 = small ? 40 : 70 * k,
+        r0 = small ? 20 : 39 * k,
+        a = small ? 6 : 26,
+        b = W - a,
+        c = card && card.getBoundingClientRect(),
+        top = c ? c.top + scrollY - barH : 1e4,
+        L = [];
+      function lay(R, x0, x1, n) {
+        R.filter(function (q) {
+          return q[1] < n;
+        }).forEach(function (q, i, A) {
+          var zx = q[0] === 'zx',
+            F = zx
+              ? [1.36 * r0, 0, r0, 0, r0]
+              : root.ZxOrnFit[q[0]].map(function (v) {
+                  return v * s0 * q[3];
+                }),
+            w = (x1 - x0) / A.length,
+            up = F[0] + (small ? 5 : 10);
+          L.push({
+            k: q[0],
+            x: x0 + w * (i + 0.5) + w * 0.11 * (Z.rnd(i + 61) - 0.5),
+            l: up + q[2] * Math.max(0, low - F[4] - up),
+            r: zx ? r0 : Math.max(F[2], (F[3] + F[4]) / 2) * 0.9,
+            s: zx ? 0 : s0 * q[3],
+            d: 0.12 + 0.08 * L.length,
+            y0: barH
+          });
+        });
       }
-      var A = path(u),
-        B = path(u + 0.02),
-        x = A[0],
-        y = A[1];
-      ac.save();
-      var g = ac.createLinearGradient(x - 280 * k, 0, x - 24 * k, 0);
-      g.addColorStop(0, 'rgba(34,239,246,0)');
-      g.addColorStop(0.5, 'rgba(115,150,248,.32)');
-      g.addColorStop(1, 'rgba(197,108,245,.75)');
-      ac.globalAlpha = ss(0, 0.04, u) * (1 - ss(0.96, 1, u));
-      ac.strokeStyle = g;
-      ac.lineWidth = 1.8;
-      ac.lineCap = 'round';
-      ac.beginPath();
-      for (i = 0; i <= 18; i++) {
-        q = path(u - ((26 + (i / 18) * 250) * k) / L0);
-        i ? ac.lineTo(q[0], q[1] + 11 * k) : ac.moveTo(q[0], q[1] + 11 * k);
-      }
-      ac.stroke();
-      for (i = 0; i < 16; i++) {
-        v = (T * 0.55 + i / 16) % 1;
-        z = path(u - ((30 + 215 * v) * k) / L0);
-        Z.glow(
-          ac,
-          z[0],
-          z[1] + (11 + Math.sin(i * 7 + T) * 7 * v + 16 * v * v) * k,
-          (6 - 3 * v) * k + 2,
-          ['#FFC46B', '#ffffff', '#C56CF5'][i % 3],
-          0.9 * (1 - v)
-        );
-      }
-      ac.translate(x, y);
-      ac.rotate(Math.atan2(B[1] - A[1], B[0] - A[0]));
-      ac.scale(k, k);
-      Z.sleigh(ac, T, dark ? '#dcd8ff' : '#40358c');
-      ac.restore();
-      dirty.push([x - 300 * k, y - 90 * k, 540 * k, 190 * k]);
+      if (!root.ZxOrnFit) return [];
+      /* یتی پشتِ کارت می‌ایستد: وقتی کارت نزدیکِ بالای صفحه است، جلوی او چیزی آویزان نمی‌شود */
+      if (top < 330) {
+        var m = c.left + c.width / 2,
+          e = m + 168;
+        b = m - 94;
+        lay(ROW, a, b, clamp(Math.floor((b - a) / 118), 4, 11));
+        if (W - a - e > 64) lay(BACK, e, W - a, W - a - e > 150 ? 2 : 1);
+      } else lay(ROW, a, b, small ? clamp(Math.round(W / 64), 5, 8) : clamp(Math.floor((b - a) / 112), 6, 11));
+      return L;
     }
     function airDraw(dt, live) {
       var i, f;
@@ -2687,7 +2478,6 @@
         ac.clearRect(r[0], r[1], r[2], r[3]);
       });
       dirty = [];
-      ac.clearRect(box[0], 0, box[2] - box[0], box[3]);
       if (live) {
         for (i = 0; i < flakes.length; i++) {
           f = flakes[i];
@@ -2700,16 +2490,18 @@
           }
           if (f[0] < -5) f[0] = W + 4;
         }
-        sleighT += dt;
-        sleighDraw();
-        orn.step(dt);
+        if (hung) orn.step(dt);
       }
-      ac.save();
-      ac.beginPath();
-      ac.rect(box[0], barH, box[2] - box[0], box[3] - barH);
-      ac.clip();
-      orn.draw(ac, dark);
-      ac.restore();
+      if (hung) {
+        ac.save();
+        ac.beginPath();
+        ac.rect(0, barH, W, AH);
+        ac.clip();
+        orn.draw(ac, dark, Math.min(2, DPR)).forEach(function (r) {
+          if (r) dirty.push(r);
+        });
+        ac.restore();
+      }
       for (i = 0; i < flakes.length; i++) {
         f = flakes[i];
         ac.globalAlpha = 0.34 + 0.42 * (f[3] - 0.5);
@@ -2762,13 +2554,15 @@
     G.wait();
 
     /* ---- یتی پشتِ کارت ---- */
-    var card = d.querySelector('.readout-top'),
-      pk = card && canvas('zw-peek', card),
+    var pk = card && canvas('zw-peek', card),
       pc = pk && pk.getContext('2d'),
       pw = 0,
       ph = 0,
       pT = 0,
       pU = 0,
+      pR = 0,
+      pP = 0,
+      cyc = -1,
       where = 'card',
       BODY = 122,
       HAND = 74,
@@ -2810,44 +2604,60 @@
       c.shadowBlur = 0;
       c.shadowOffsetY = 0;
     }
-    /* u: چقدر بالا آمده؛ pl و pr: دو دست روی لبه؛ wave: دستِ راست بالا می‌رود */
-    function peekDraw(u, yaw, nod, wave, pl, pr) {
+    /* u: چقدر بالا آمده؛ pl و pr: دو پنجه روی لبه؛ v: وضعِ دستی که سلام می‌دهد (src/wave.js) یا null.
+    تن پشتِ لبه بریده می‌شود، دست نه: از شانه کامل است و آرنج همیشه بالای لبه می‌ماند. در جای تنگ (گوشی) تن تا جایی که کارت می‌پوشاندش کنار می‌رود و دست کمی کوچک‌تر می‌شود تا بیرون نزند. */
+    function peekDraw(u, yaw, nod, v, pl, pr) {
       if (!pc) return;
       pU = u;
+      pR = v ? v.r : 0;
+      pP = v ? v.ph : 0;
       pc.clearRect(0, 0, pw, ph);
       var cw = card.offsetWidth,
         y = ph - lip,
-        x = pw / 2;
-      pc.save();
-      pc.beginPath();
-      pc.rect(0, 0, pw, y);
-      pc.clip();
+        x = pw / 2,
+        up = v ? v.up : 0,
+        W0 = root.ZxWaveFit,
+        px = cw / 2 - (small ? 4 : 5),
+        s0 = W0 ? W0.S[0] : 0,
+        len = W0 ? W0.reach - s0 : 1,
+        room = Math.max(0, cw / 2 - 0.48 * BODY),
+        ak = clamp(((pw / 2 - 2 + room) / BODY - s0) / len, 0.7, 1),
+        out = clamp((s0 + len * ak) * BODY - pw / 2 + 2, Math.min(room, 0.05 * BODY), room);
+      function body(f) {
+        pc.save();
+        pc.translate(x - out * up, y + (1 - u) * 1.24 * BODY - (small ? 0.11 : 0.15) * BODY * up);
+        pc.rotate(nod - up * 0.052 - (v ? 0.013 * v.sw : 0));
+        f();
+        pc.restore();
+      }
       if (u > 0.01) {
         pc.save();
-        pc.translate(x - (small ? 0.12 : 0.05) * BODY * wave, y + (1 - u) * 1.24 * BODY);
-        pc.rotate(nod - 0.07 * wave);
-        YE.front(pc, yaw, BODY);
+        pc.beginPath();
+        pc.rect(0, 0, pw, y);
+        pc.clip();
+        body(function () {
+          YE.front(pc, yaw, BODY);
+        });
         pc.restore();
       }
-      if (wave > 0.02) {
-        pc.save();
-        pc.translate(x + (small ? 0.36 : 0.37) * BODY, y + (1 - wave) * 1.15 * BODY);
-        pc.rotate(small ? (Math.sin(pT * 7.2) * 0.1 + 0.24) * wave : (Math.sin(pT * 7.2) * 0.14 + 0.46 * Math.min(1, pw / 300)) * wave);
-        YE.arm(pc, BODY * 0.78);
-        pc.restore();
-      }
-      pc.restore();
       lipSnow(pc, x - cw / 2 - 2, x + cw / 2 + 2, y);
-      function hand(f, k) {
-        if (k < 0.01) return;
+      function hand(f, k, dy, al) {
+        if (k < 0.01 || al < 0.01) return;
         pc.save();
-        pc.translate(x + f * (cw / 2 - (small ? 4 : 5)), y - 1);
+        pc.globalAlpha = al;
+        pc.translate(x + f * px, y - 1 - dy);
         pc.scale(k, k);
         YE.paw(pc, f, HAND);
         pc.restore();
       }
-      hand(-1, pl);
-      hand(1, pr * (1 - ss(0, 0.3, wave)));
+      hand(-1, pl, 0, 1);
+      /* پنجه‌ی روی لبه در چند صدمِ ثانیه جایش را به دستِ کامل می‌دهد؛ هر دو در همان نقطه‌اند */
+      if (v)
+        body(function () {
+          pc.translate((px - W0.h[0][0] * BODY) * (1 - v.r), 0);
+          root.ZxWave(pc, root.ZxPics.img.wave, v.r, v.ph, BODY, 1 + (ak - 1) * v.r);
+        });
+      hand(1, pr, v ? v.r * 60 : 0, v ? 1 - ss(0.02, 0.1, v.r) : 1);
     }
     function rise(a, b, t) {
       var x = clamp((t - a) / (b - a), 0, 1) - 1;
@@ -2864,20 +2674,33 @@
         b = k ? LOOK[(k - 1) % LOOK.length] : 0;
       return mix(b, a, ss(0, 0.26, t - k * 1.7));
     }
+    /* هر ۱۲ ثانیه یک سلام، اگر عکس‌های دست رسیده باشند؛ وسطِ سلام هیچ‌وقت شروع نمی‌شود */
     function peekStep(dt) {
       pT += dt;
       var t = pT,
         u = t < 1 ? 0 : 0.56 * rise(1, 1.75, t) + 0.44 * (t < 2.9 ? 0 : rise(2.9, 3.6, t)),
         idle = ss(3.7, 4.6, t),
-        w = (t - 3.8) % 12.2,
-        wave = t < 3.8 ? 0 : ss(0, 0.45, w) * (1 - ss(2.3, 2.75, w)),
+        n = Math.floor((t - 3.8) / 12.2),
+        w = t - 3.8 - 12.2 * n,
+        on = root.ZxPics.img.wave && t >= 3.8;
+      if (on && w < 0.1) cyc = n;
+      var v = on && cyc === n ? root.ZxWave.time(w) : null,
+        z = v ? 0 : cyc === n && on ? w - root.ZxWave.over - 0.25 : w,
         yaw =
           t < 2.95
             ? -24 * ss(1.7, 1.92, t) * (1 - ss(2.12, 2.4, t)) + 24 * ss(2.14, 2.42, t) * (1 - ss(2.72, 2.94, t))
-            : t < 3.8 || w < 3
+            : t < 3.8 || v || z < 0
               ? 0
-              : glance(w - 3 + (Math.floor((t - 3.8) / 12.2) % 2) * 8.5);
-      peekDraw(u + idle * Math.sin(t * 1.7) * 0.01, yaw, -yaw * 0.0011 + idle * Math.sin(t * 0.85) * 0.012, wave, pop(0.4, t), pop(0.62, t));
+              : glance(z + (((n % 2) + 2) % 2) * 8.5),
+        land = cyc === n && on ? w - root.ZxWave.over : -1;
+      peekDraw(
+        u + idle * Math.sin(t * 1.7) * 0.01,
+        yaw,
+        -yaw * 0.0011 + idle * Math.sin(t * 0.85) * 0.012,
+        v,
+        pop(0.4, t),
+        pop(0.62, t) * (land > 0 && land < 0.24 ? 1 + 0.13 * Math.sin((land / 0.24) * Math.PI) : 1)
+      );
     }
 
     /* ---- پرش از کارت به کوه: پشتِ لبه شروع می‌شود، بزرگ و نزدیک، و دورتر کوچک‌تر ---- */
@@ -2928,6 +2751,8 @@
         tr: [],
         sn: [],
         u0: pU,
+        v0: pR,
+        p0: pP,
         U0: U0,
         U1: U1,
         h: y1 - top + 90,
@@ -2939,17 +2764,28 @@
       var L = lp,
         k = L.c;
       L.t += dt;
-      var pre = 0.24,
+      /* اگر دستش بالاست: تاب را زود تمام می‌کند، دست را پایین می‌آورد و بعد پشتِ کارت می‌رود */ var p1 = Math.round(L.p0),
+        a0 = L.v0 < 1 ? 0 : 0.26 * Math.abs(p1 - L.p0),
+        low = a0 + (L.v0 > 0 ? 0.17 : 0),
+        pre = low + 0.24,
         t = L.t - pre;
       k.clearRect(0, 0, W, L.h);
       if (t < 0) {
         pT += dt;
-        peekDraw(L.u0 * (1 - ss(0, pre, L.t)), 0, 0, 0, 1, 1);
+        var q0 = low ? L.v0 * (1 - ss(a0, low, L.t)) : 0;
+        peekDraw(
+          L.u0 * (1 - ss(low, pre, L.t)),
+          0,
+          0,
+          q0 > 0 ? { r: q0, ph: q0 < 1 ? 0 : mix(L.p0, p1, ss(0, a0, L.t)), up: q0, sw: 0 } : null,
+          1,
+          1
+        );
         return;
       }
       if (!L.gone) {
         L.gone = 1;
-        peekDraw(0, 0, 0, 0, 0, 0);
+        peekDraw(0, 0, 0, null, 0, 0);
       }
       var done = t >= L.T,
         tt = Math.min(t, L.T),
@@ -3037,6 +2873,7 @@
     function toCard() {
       where = 'card';
       pT = 0;
+      cyc = -1;
       away = 0;
       seen = 0;
       G.wait();
@@ -3189,7 +3026,7 @@
       airDraw(0, false);
       if (ready && where === 'card') {
         pT = 4;
-        peekDraw(1, 0, 0, 0, 1, 1);
+        peekDraw(1, 0, 0, null, 1, 1);
       }
       if (E) E.still();
     }
@@ -3198,17 +3035,10 @@
       small = mq('(max-width:760px)');
       dark = Z.isDark();
       DPR = root.devicePixelRatio || 1;
-      var h = small ? 520 : 760;
-      sky.style.height = h + 'px';
-      sw = Math.round(W / (small ? 1.5 : 3));
-      sh = Math.round(h / 3);
-      sky.width = sw;
-      sky.height = sh;
       G.theme();
       G.size();
       airSize();
       peekSize();
-      skyDraw();
       airDraw(0, false);
       G.draw();
       if (E) E.size();
@@ -3252,7 +3082,6 @@
         dark = Z.isDark();
         G.theme();
         if (ready) backdrop();
-        skyDraw();
         G.draw();
         airDraw(0, false);
         if (E) E.theme();
@@ -3299,13 +3128,7 @@
     }
     function frame(dt, w) {
       n++;
-      if (see.sky) {
-        if (n % 2 === 0 && step < 2) {
-          sT += dt * 2;
-          skyDraw();
-        }
-        if (step < 2 || n % 2) airDraw(step < 2 ? dt : dt * 2, true);
-      }
+      if (see.sky && (step < 2 || n % 2)) airDraw(step < 2 ? dt : dt * 2, true);
       if (!ready) return;
       director(dt);
       if (see.slope) {
@@ -3316,13 +3139,16 @@
         E.step(step < 1 ? dt : dt * 2);
         E.draw();
       }
-      /* دستگاهِ کند: اول پیکسلِ کمتر، بعد شفقِ ایستا و برفِ نصف، و اگر باز هم نکشید همه‌چیز می‌ایستد */
+      /* دستگاهِ کند: اول پیکسلِ کمتر، بعد برفِ نصف، و اگر باز هم نکشید همه‌چیز می‌ایستد */
       /* بر حسبِ ثانیه، نه شمارِ قاب: گوشیِ خیلی کند در ۸ ثانیه به تصویرِ ثابت می‌رسد، نه در نیم دقیقه */
       if (w < 0.5) slow = w > 1 / 25 ? slow + w : Math.max(0, slow - 2 * w);
       if (slow > 2 + step * 0.6) {
         slow = 0;
         step++;
-        if (step === 3 && E) E.still();
+        if (step === 3) {
+          if (E) E.still();
+          if (where === 'card') peekDraw(1, 0, 0, null, 1, 1);
+        }
         if (step === 1) G.lite();
         if (step === 2) {
           flakes.length = Math.round(flakes.length / 2);
@@ -3429,7 +3255,7 @@
       if (io) io.disconnect();
       if (endIO) endIO.disconnect();
       clearTimeout(rt);
-      [sky, air, pk, end, lp && lp.el].forEach(function (e) {
+      [air, pk, end, lp && lp.el].forEach(function (e) {
         if (e) e.remove();
       });
       dropSlope();
@@ -3442,6 +3268,9 @@
       orn: orn,
       where: function () {
         return where;
+      },
+      wave: function () {
+        return { r: pR, ph: pP, t: pT };
       },
       ready: function () {
         return ready;
@@ -3462,16 +3291,25 @@
       kill();
       return null;
     }
-    requestAnimationFrame(function () {
-      sky.classList.add('on');
-    });
     wake();
+    /* آویزها با رسیدنِ عکسشان می‌افتند؛ اگر نرسد ردیفی هم نیست */
+    root.ZxPics.load(
+      [o.orn],
+      guard(function () {
+        if (dead) return;
+        hung = true;
+        orn.set(row());
+        if (reduce) still();
+        else airDraw(0, false);
+      })
+    );
     /* عکس‌ها: اول یتی و وسایل، همراهِ پس‌زمینه‌ی همین تم */
     var need = 2;
     function arrived() {
       if (--need || dead) return;
       ready = true;
       backdrop();
+      if (!reduce) root.ZxPics.load([o.wave], function () {});
       s.classList.add('on');
       if (scrollHint) scrollHint.style.visibility = 'hidden';
       try {

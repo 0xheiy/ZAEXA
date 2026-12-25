@@ -67,20 +67,26 @@
     if (jobs.length) raf = requestAnimationFrame(tick);
   });
 
-  /* عکس‌ها */
+  /* عکس‌ها: آویزها همان اول؛ نیم‌تنه و دستِ یتی (X.done) فقط بعد از یک سواپِ موفق خوانده می‌شود */
   var P = {},
-    left = 0;
-  ['bust0', 'bust1', 'bust2', 'bust3', 'bust4', 'arm', 'paw', 'star', 'flake', 'cane'].forEach(function (n) {
-    left++;
-    var i = new Image();
-    i.onload = function () {
-      P[n] = i;
-      if (!--left && balls) balls.draw();
-    };
-    i.src = A[n];
-  });
+    FIT = root.ZxOrnFit || {};
+  function pics(names, ok) {
+    var left = names.length;
+    names.forEach(function (n) {
+      var i = new Image();
+      i.onload = guard(function () {
+        P[n] = i;
+        if (!--left) ok();
+      });
+      i.src = A[n];
+    });
+  }
+  if (root.ZxOrnFit)
+    pics(Object.keys(FIT), function () {
+      if (balls) balls.draw();
+    });
 
-  /* ---- چهار آویز، کنارِ لوگو از لبه‌ی بالای صفحه: ستاره، گویِ زائکسا، گویِ دانه‌برف، عصا ---- */
+  /* ---- آویزها از لبه‌ی بالای صفحه: یک ردیف کنارِ لوگو و یک ردیف بینِ منو و دکمه‌ها ---- */
   var LOGO =
       'M1056.93 82.82L389.82 697.98L408.48 694.32L621.13 638.16C646.93 630.71 675.01 625.48 699.85 615.12L1366.9 0L1348.37 3.6L1137.12 59.38C1110.83 66.97 1082.25 72.29 1056.93 82.82ZM378.38 44.36C426.561 87.253 471.142 135.016 522.445 174.137C524.394 175.623 526.685 176.598 529.109 176.951C574.206 183.521 620.65 179.966 666.08 183.49C674.53 184.08 683.243 185.448 691.645 187.571C697.323 189.003 718.554 196.673 731.434 209.913L742.615 222.148L752.319 234.384C752.319 234.384 766.844 256.476 770.443 267.07C774.105 264.275 823.385 219.888 823.385 219.888L875.68 171.21C835.31 115.75 781.34 66.41 712.93 50.3C695.18 45.82 676.7 46.55 658.55 45.86L378.38 44.36ZM1378.38 653.58C1330.2 610.687 1285.61 562.548 1234.31 523.404C1232.36 521.916 1230.07 520.941 1227.64 520.589C1182.55 514.049 1136.11 517.984 1090.68 514.46C1082.04 513.721 1075.63 512.848 1065.68 509.95C1048.59 503.01 1039.64 497.104 1025.92 486.019C1025.92 486.019 1017.18 477.823 1015.11 475.626C1013.05 473.429 1008.13 468.78 1004.44 463.848C1000.76 458.915 993.452 448.451 985.684 429.962C979.248 435.335 930 481.5 930 481.5L881.08 526.74C921.45 582.2 975.42 631.54 1043.83 647.65C1061.58 652.13 1080.06 651.4 1098.2 652.08L1378.38 653.58Z',
     MARK = null;
@@ -128,8 +134,8 @@
     c.save();
     c.translate(x, y);
     if (!dark) {
-      c.fillStyle = rg(c, r * 0.16, r * 0.22, r * 0.7, r * 0.16, r * 0.22, r * 1.38, [
-        [0, 'rgba(40,48,96,.26)'],
+      c.fillStyle = rg(c, r * 0.06, r * 0.12, r * 0.8, r * 0.06, r * 0.12, r * 1.2, [
+        [0, 'rgba(40,48,96,.30)'],
         [1, 'rgba(40,48,96,0)']
       ]);
       c.fillRect(-r * 1.6, -r * 1.6, r * 3.4, r * 3.4);
@@ -269,20 +275,28 @@
     c.globalAlpha = T;
   }
 
-  /* نام، جا در گروه، فاصله‌ی مرکز از لبه، شعاع؛ برای عکس‌ها: اندازه‌ی قاب و جای حلقه در آن (نسبت به مرکز) */
-  var SET = [
-    ['star', 0, 23, 11, 34, 0.385],
-    ['zx', 35, 38, 15.5],
-    ['flake', 69, 24, 10.8, 33, 0.42],
-    ['cane', 93, 40, 9.5, 37, 0.43]
-  ];
-  /* تعداد: [از کجا تا کجای SET، حاشیه، کوچک‌ترین مقیاسِ قابلِ قبول]. اولین حالتی که جا شود */
-  var FIT = [
-    [0, 4, 20, 0.8],
-    [0, 3, 17, 0.74],
-    [0, 2, 13, 0.76],
-    [1, 2, 8, 0.55]
-  ];
+  /* [نام، چقدر پایین بیاید، بزرگی]؛ در هر جای خالی از اولِ ردیف تا جایی که بینشان هوا بماند. تک‌جا مالِ گویِ زائکساست */
+  var ROWS = [
+      [
+        ['star', 0.12, 0.96],
+        ['zx', 0.55, 1],
+        ['flake', 0.1, 0.92],
+        ['cane', 0.95, 1],
+        ['teal', 0.22, 0.92],
+        ['stocking', 0.9, 1],
+        ['bell', 0.15, 1]
+      ],
+      [
+        ['bell', 0.35, 1],
+        ['gift', 0.95, 1.04],
+        ['gold', 0.2, 0.92],
+        ['tree', 0.85, 0.96],
+        ['pink', 0.2, 0.92],
+        ['star', 0.8, 0.92]
+      ]
+    ],
+    S0 = 46,
+    R0 = 20;
   var balls = null;
   function ballStart() {
     var head = d.querySelector('header'),
@@ -298,55 +312,84 @@
     c.className = 'zxBall';
     c.setAttribute('aria-hidden', 'true');
     d.body.append(c);
-    /* جای خالیِ کنارِ لوگو را می‌سنجد؛ اگر حتی برای یکی جا نباشد چیزی نیست */
+    /* جاهای خالیِ هدر را می‌سنجد: بینِ لوگو و دکمه‌ی بعدی، و بینِ منو و دکمه‌های سمتِ راست؛ جا نباشد چیزی نیست */
     function place() {
-      var L = logo.getBoundingClientRect(),
+      var g0 = logo.getBoundingClientRect().right,
         hh = head.getBoundingClientRect(),
-        next = innerWidth,
-        pick = null;
+        z = clamp(hh.height / 72, 0.7, 1),
+        old = B,
+        deep = 0,
+        E = [],
+        G = [];
       head.querySelectorAll('a,button,.nav,.chip').forEach(function (e) {
         if (logo.contains(e) || !e.getClientRects().length) return;
         var b = e.getBoundingClientRect();
-        if (b.top < hh.top + 60 && b.bottom > hh.top && b.right > L.right) next = Math.min(next, b.left);
+        if (b.top < hh.top + 60 && b.bottom > hh.top && b.right > g0) E.push([b.left, b.right]);
       });
-      var gap = next - L.right;
+      E.sort(function (a, b) {
+        return a[0] - b[0];
+      });
+      E.forEach(function (e, i) {
+        if (!G.length && e[0] - g0 >= 34) G.push([g0, e[0], 0]);
+        else if (i && G.length < 2 && e[0] - g0 >= 54) G.push([g0, e[0], 1]);
+        g0 = Math.max(g0, e[1]);
+      });
+      B = [];
       if (hh.height > 40)
-        FIT.some(function (f) {
-          var l = SET.slice(f[0], f[1]),
-            a = l[0][1] - l[0][3],
-            b = Math.max.apply(
-              null,
-              l.map(function (q) {
-                return q[1] + q[3];
-              })
-            ),
-            z = Math.min(1, (gap - 2 * f[2]) / (b - a));
-          if (z < f[3]) return false;
-          pick = { l: l, a: a, w: (b - a) * z, z: z };
-          return true;
+        G.forEach(function (g) {
+          var w = g[1] - g[0],
+            air = clamp(10 + (w - 175) * 0.09, 10, 30),
+            L = [],
+            sum = 0,
+            x = g[0],
+            n;
+          ROWS[g[2]].some(function (q) {
+            var zx = q[0] === 'zx',
+              f = FIT[q[0]],
+              s = zx ? 0 : S0 * q[2] * z;
+            if (!zx && !f) return true;
+            var hw = zx ? R0 * z : f[2] * s;
+            if ((w - sum - 2 * hw) / (L.length + 2) < air) return true;
+            sum += 2 * hw;
+            L.push({ q: q, f: f, s: s, hw: hw });
+          });
+          if (!g[2] && L.length < 2) {
+            n = Math.min(R0 * z, (w - 15) / 2);
+            if (n < 8.5) return;
+            sum = 2 * n;
+            L = [{ q: ROWS[0][1], f: null, s: 0, hw: n }];
+          }
+          n = (w - sum) / (L.length + 1);
+          L.forEach(function (e) {
+            var q = e.q,
+              f = e.f,
+              s = e.s,
+              r = s ? 0 : e.hw,
+              F = s ? [f[0] * s, f[4] * s] : [1.36 * r, r],
+              up = F[0] + 4,
+              id = g[2] + q[0],
+              o = old.filter(function (e) {
+                return e.id === id;
+              })[0] || { id: id, a: 0, w: 0, z: reduce ? 1 : 0, v: 0 };
+            x += n + e.hw;
+            o.k = q[0];
+            o.s = s;
+            o.h = s ? f[0] : 0;
+            o.e = s ? f[1] : 0;
+            o.hw = e.hw;
+            o.r = s ? Math.max(e.hw, (f[3] + f[4]) * s * 0.45) : r;
+            o.x = x;
+            o.dn = F[1];
+            o.l = up + q[1] * Math.max(0, hh.height - 5 - F[1] - up);
+            deep = Math.max(deep, o.l + F[1]);
+            B.push(o);
+            x += e.hw;
+          });
         });
-      c.hidden = !pick;
-      if (!pick) {
-        B = [];
-        return;
-      }
-      var from = L.right + Math.min(gap / 2, pick.w / 2 + 44) - pick.w / 2,
-        old = B,
-        deep = 0;
-      B = pick.l.map(function (q) {
-        var o = old.filter(function (e) {
-          return e.k === q[0];
-        })[0] || { k: q[0], a: 0, w: 0, z: reduce ? 1 : 0, v: 0 };
-        o.x = from + (q[1] - pick.a) * pick.z;
-        o.l = q[2] * pick.z;
-        o.r = q[3] * pick.z;
-        o.s = (q[4] || 0) * pick.z;
-        o.h = q[5] || 0;
-        deep = Math.max(deep, o.l + o.r);
-        return o;
-      });
-      X0 = Math.floor(from - 26);
-      S = Math.ceil(pick.w + 52);
+      c.hidden = !B.length;
+      if (!B.length) return;
+      X0 = Math.floor(B[0].x - 46);
+      S = Math.ceil(B[B.length - 1].x + 46 - X0);
       T = Math.ceil(deep + 12);
       var q = Math.min(3, root.devicePixelRatio || 1);
       c.style.left = X0 + 'px';
@@ -387,7 +430,7 @@
         }
         k.translate(X + sn * len, cs * len);
         k.rotate(-o.a);
-        k.drawImage(P[o.k], -o.s / 2, -o.s / 2, o.s, o.s);
+        k.drawImage(P[o.k], -(0.5 + o.e) * o.s, -o.s / 2, o.s, o.s);
         k.restore();
       });
     }
@@ -399,7 +442,7 @@
       t += dt;
       for (i = 0; i < n; i++) {
         B.forEach(function (o, m) {
-          if (t < m * 0.13) return;
+          if (t < m * 0.09) return;
           o.v += ((1 - o.z) * 88 - o.v * 9.5) * h;
           o.z += o.v * h;
           o.w += (-Math.sin(o.a) * (1500 / Math.max(26, o.l * o.z)) - o.w * 1.25) * h;
@@ -461,7 +504,7 @@
         if (px !== null && e.clientY < T + 30)
           B.forEach(function (o) {
             var q = Math.hypot(e.clientX - o.x - Math.sin(o.a) * o.l, e.clientY - o.l),
-              z = o.r * 1.4 + 12;
+              z = o.r * 1.3 + 10;
             if (q < z) push(o, clamp(e.clientX - px, -24, 24) * 0.085 * (1 - q / z));
           });
         px = e.clientX;
@@ -504,10 +547,42 @@
   }
 
   /* ---- بعد از سواپِ موفق: یتی از پشتِ کادرِ «You paid» سر بلند می‌کند، دست تکان می‌دهد و همان‌جا می‌ماند ---- */
-  var LOOK = [0, -24, 12, 0, 24, -12, 0];
+  var LOOK = [0, -24, 12, 0, 24, -12, 0],
+    arrived = 0,
+    waiting = [];
+  function doneArt(go) {
+    if (arrived === 2) return go();
+    waiting.push(go);
+    if (arrived || !X.done) return;
+    arrived = 1;
+    var j = d.createElement('script');
+    j.src = X.done;
+    j.async = true;
+    j.onload = guard(function () {
+      pics(['bust0', 'bust1', 'bust2', 'bust3', 'bust4', 'paw', 'wave'], function () {
+        arrived = 2;
+        waiting.splice(0).forEach(function (f) {
+          f();
+        });
+      });
+    });
+    j.onerror = function () {
+      arrived = 0;
+      waiting = [];
+    };
+    d.body.append(j);
+  }
   function doneMount(el) {
+    if (!el.hidden && el.querySelector('.sdLegs') && !el.querySelector('.zxDone'))
+      doneArt(
+        guard(function () {
+          doneShow(el);
+        })
+      );
+  }
+  function doneShow(el) {
     var legs = el.querySelector('.sdLegs');
-    if (el.hidden || !legs || left || legs.querySelector('.zxDone')) return;
+    if (el.hidden || !legs || legs.querySelector('.zxDone')) return;
     var box = legs.getBoundingClientRect(),
       free = box.right;
     if (!box.width) return;
@@ -551,29 +626,29 @@
         k.globalAlpha = g;
       }
     }
-    function draw(u, yaw, nod, wave, pl, pr) {
-      var dark = isDark();
+    /* v: وضعِ دستی که سلام می‌دهد (src/wave.js) یا null. تن پشتِ لبه‌ی کادر بریده می‌شود، دست از شانه کامل است */
+    function draw(u, yaw, nod, v, pl, pr) {
+      var dark = isDark(),
+        W0 = root.ZxWaveFit,
+        up = v ? v.up : 0;
       k.clearRect(0, 0, w, h);
-      k.save();
-      k.beginPath();
-      k.rect(0, 0, w, y);
-      k.clip();
+      function pose(f) {
+        k.save();
+        k.translate(x - Math.max(0.05 * U, x + W0.reach * U - w + 1) * up, y + (1 - u) * 1.3 * U - 0.15 * U * up);
+        k.rotate(nod - 0.052 * up - (v ? 0.013 * v.sw : 0));
+        f();
+        k.restore();
+      }
       if (u > 0.01) {
         k.save();
-        k.translate(x - 0.1 * U * wave, y + (1 - u) * 1.3 * U);
-        k.rotate(nod - 0.06 * wave);
-        body(yaw);
+        k.beginPath();
+        k.rect(0, 0, w, y);
+        k.clip();
+        pose(function () {
+          body(yaw);
+        });
         k.restore();
       }
-      if (wave > 0.02) {
-        k.save();
-        k.translate(x + 0.4 * U, y + (1 - wave) * 1.2 * U);
-        k.rotate((Math.sin(t * 7.2) * 0.12 + 0.3) * wave);
-        var a = 1.5 * U * 0.78;
-        pic('arm', -a / 2, (-a * (200 + (0.65 * 400) / 1.5)) / 400, a);
-        k.restore();
-      }
-      k.restore();
       k.fillStyle = dark ? '#e9e6ff' : '#ffffff';
       if (!dark) {
         k.shadowColor = 'rgba(80,90,150,.45)';
@@ -596,17 +671,23 @@
       k.shadowColor = 'transparent';
       k.shadowBlur = 0;
       k.shadowOffsetY = 0;
-      function hand(f, z) {
-        if (z < 0.01) return;
+      function hand(f, z, dy, al) {
+        if (z < 0.01 || al < 0.01) return;
         var s = 0.62 * 0.6 * U;
         k.save();
-        k.translate(x + f * 0.6 * U, y + 1);
+        k.globalAlpha = al;
+        k.translate(x + f * 0.6 * U, y + 1 - dy);
         k.scale(f * z, z);
         pic('paw', -s / 2, -s * 0.5, s);
         k.restore();
       }
-      hand(-1, pl);
-      hand(1, pr * (1 - ss(0, 0.3, wave)));
+      hand(-1, pl, 0, 1);
+      if (v)
+        pose(function () {
+          k.translate((0.6 - W0.h[0][0]) * U * (1 - v.r), 0);
+          root.ZxWave(k, P.wave, v.r, v.ph, U, 1);
+        });
+      hand(1, pr, v ? v.r * 0.5 * U : 0, v ? 1 - ss(0.02, 0.1, v.r) : 1);
     }
     function rise(a, b, t) {
       var z = clamp((t - a) / (b - a), 0, 1) - 1;
@@ -616,23 +697,23 @@
       return t < a ? 0 : t < a + 0.16 ? 1.2 * ss(a, a + 0.16, t) : mix(1.2, 1, ss(a + 0.16, a + 0.32, t));
     }
     if (reduce) {
-      draw(1, 0, 0, 0, 1, 1);
+      draw(1, 0, 0, null, 1, 1);
       return;
     }
     run(function (dt) {
       if (!c.isConnected || el.hidden) return false;
       t += dt;
       var s = t - 1.15,
-        wave = ss(1.05, 1.45, s) * (1 - ss(3.7, 4.1, s)),
-        g = s - 4.6,
+        v = root.ZxWave.time(s - 1.05),
+        g = s - 1.05 - root.ZxWave.over - 0.3,
         i = Math.floor(g / 1.7),
         yaw = g < 0 ? 0 : mix(i ? LOOK[(i - 1) % 7] : 0, LOOK[i % 7] || 0, ss(0, 0.26, g - i * 1.7));
       if (s < 0) return;
       if (i > 6) {
-        draw(1, 0, 0, 0, 1, 1);
+        draw(1, 0, 0, null, 1, 1);
         return false;
       }
-      draw(s < 0.3 ? 0 : rise(0.3, 1.05, s), yaw, -yaw * 0.0011 + Math.sin(s * 1.1) * 0.01 * ss(1, 2, s), wave, pop(0, s), pop(0.16, s));
+      draw(s < 0.3 ? 0 : rise(0.3, 1.05, s), yaw, -yaw * 0.0011 + Math.sin(s * 1.1) * 0.01 * ss(1, 2, s), v, pop(0, s), pop(0.16, s));
     });
   }
   ['swapDone', 'solSwapDone'].forEach(function (id) {

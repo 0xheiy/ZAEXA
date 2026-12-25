@@ -32326,10 +32326,10 @@ async def check_xmas_landing(p, errors):
     assert blk and src.count("ZX-XMAS:BEGIN") == 1, "[xmas landing] landing.html must carry exactly one ZX-XMAS block"
     assert "Date.UTC(2027,0,2)" in blk.group(0), "[xmas landing] the switch-off date must be 2 Jan 2027 00:00 UTC"
     files = re.findall(r'"/(xmas-[a-z]+\.[0-9a-f]{8}\.js)"', blk.group(0))
-    assert len(files) == 7 and all(os.path.exists(os.path.join(HERE, "..", f)) for f in files), "[xmas landing] missing layer files: %s" % files
+    assert len(files) == 9 and all(os.path.exists(os.path.join(HERE, "..", f)) for f in files), "[xmas landing] missing layer files: %s" % files
     size = {f.split(".")[0]: os.path.getsize(os.path.join(HERE, "..", f)) for f in files}
-    first = sum(v for k, v in size.items() if k not in ("xmas-day", "xmas-run", "xmas-end"))   # آن سه فقط وقتی لازم شدند خوانده می‌شوند
-    assert size["xmas-landing"] < 120000 and first < 660000 and size["xmas-end"] < 230000, "[xmas landing] the layer grew too heavy: %s" % size
+    first = sum(v for k, v in size.items() if k not in ("xmas-day", "xmas-run", "xmas-end", "xmas-wave"))   # این چهار بعداً خوانده می‌شوند، نه با صفحه
+    assert size["xmas-landing"] < 120000 and first < 660000 and size["xmas-end"] < 230000 and size["xmas-wave"] < 110000, "[xmas landing] the layer grew too heavy: %s" % size
     b = await p.chromium.launch()
     srv, origin, log = xmas_serve()
     errs, foreign = [], []
@@ -32380,7 +32380,8 @@ async def check_xmas_landing(p, errors):
             if (t && !(t === e || e.contains(t) || t.contains(e))) bad.push([e.textContent.trim().slice(0, 30), t.className || t.tagName]); }
             scrollTo({top: 0, behavior: 'instant'}); return bad; }"""
         TXT = """() => { const R = e => { const r = document.createRange(); r.selectNodeContents(e); return [...r.getClientRects()]; }, out = [];
-            const mine = [...document.querySelectorAll('.zw-t, .zw-m, .zw-end-t *')].filter(e => !e.children.length || e.tagName === 'H2').flatMap(R), hero = [...document.querySelectorAll('.hero-copy *, .readout-right, .return-tools *, .closing *, .landing-footer *')].filter(e => !e.children.length && e.textContent.trim());
+            const mine = [...document.querySelectorAll('.zw-t, .zw-m, .zw-end-t *')].filter(e => !e.children.length || e.tagName === 'H2').flatMap(R), hero = [];
+            for (const b of document.querySelectorAll('.hero-copy, .readout-right, .return-tools, .closing, .landing-footer')) for (let w = document.createTreeWalker(b, 4), n; (n = w.nextNode());) if (n.data.trim()) hero.push(n);   // گرهِ متن، نه عنصرِ بی‌فرزند: تیتر داخلش em دارد
             for (const h of hero) for (const a of R(h)) for (const m of mine) if (a.left < m.right && m.left < a.right && a.top < m.bottom && m.top < a.bottom) out.push(h.textContent.trim().slice(0, 30)); return [...new Set(out)]; }"""
         for w, h, th in ((1440, 900, "dark"), (1366, 768, "light"), (1280, 800, "dark"), (820, 1180, "light"), (390, 844, "dark"), (360, 780, "light"), (320, 640, "dark")):
             pg = await land(w, h, th)
@@ -32395,6 +32396,43 @@ async def check_xmas_landing(p, errors):
             hidden = [x for x in hidden if x not in await pg.evaluate(HIT)]
             await pg.context.close()
             assert hidden == [], "[xmas landing] %d %s: covered links %s" % (w, th, hidden)
+
+        # ۲ب) آویزها (خواستِ حسام، ۲۵ دسامبر): بیشتر و کمی کوچک‌تر، نماد کریسمس نه شبکه؛ نه روی تیتر، نه جلوی یتی، نه بیرون از صفحه. شفق و سورتمه رفته‌اند
+        ORN = """() => { const L = ZxXmas.on.orn.list, F = window.ZxOrnFit, W = document.documentElement.clientWidth, P = document.querySelector('.zw-peek').getBoundingClientRect(), bad = [];
+            const T = []; for (let w = document.createTreeWalker(document.querySelector('.hero-copy'), 4), n; (n = w.nextNode());) if (n.data.trim()) { const r = document.createRange(); r.selectNodeContents(n); T.push(...r.getClientRects()); }
+            if (!T.some(t => t.top < document.querySelector('.hero-copy h1 em').getBoundingClientRect().top - 20)) bad.push('the first line of the headline was not measured');
+            const B = L.map(q => { const w = q.s ? F[q.k][2] * q.s : q.r, d = q.s ? F[q.k][4] * q.s : q.r, u = q.s ? F[q.k][3] * q.s : q.r * 1.36; return {k: q.k, left: q.x - w, right: q.x + w, top: q.y0 + q.l - u, bottom: q.y0 + q.l + d, y0: q.y0}; });
+            const hit = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+            B.forEach((b, i) => { if (b.left < 0 || b.right > W) bad.push(b.k + ' leaves the window'); if (b.top < b.y0) bad.push(b.k + ' starts above the header line'); if (T.some(t => hit(b, t))) bad.push(b.k + ' on the text');
+              if (hit(b, {left: P.left + P.width / 2 - 80, right: P.right, top: P.top, bottom: P.bottom})) bad.push(b.k + ' in front of him'); if (B.some((c, j) => j > i && hit(b, c))) bad.push(b.k + ' on its neighbour'); });
+            return [L.length, bad, [...new Set(L.map(q => q.k))], L.every(q => q.z > .9), document.querySelectorAll('.zw-sky').length]; }"""
+        got_orn = {}
+        for w, h in ((1920, 951), (1440, 900), (1280, 800), (1024, 768), (820, 1180), (430, 932), (390, 844), (320, 640)):
+            pg = await land(w, h); await pg.wait_for_timeout(2600)
+            n, bad, kinds, down, sky = await pg.evaluate(ORN); got_orn[w] = n
+            assert not bad and down and not sky, "[xmas landing] ornaments at %d: %s, all down: %s, aurora canvases: %d" % (w, bad, down, sky)
+            assert len(kinds) >= min(n, 11) and {"zx", "pink"} <= set(kinds) and not {"base", "sol", "rh", "lantern", "wreath", "drop"} & set(kinds), "[xmas landing] ornaments at %d must be Christmas things, coloured balls and our own ball: %s" % (w, kinds)
+            await pg.context.close()
+        assert got_orn == {1920: 13, 1440: 9, 1280: 8, 1024: 6, 820: 6, 430: 7, 390: 6, 320: 5}, "[xmas landing] ornaments by width: %s" % got_orn
+
+        # ۲پ) سلام: دست از شانه کامل است. بیرونِ گوشه‌ی کارت چیزی زیرش نیست، پس اگر آن‌جا لبه‌ی صافِ بریده‌ای پیدا شود یعنی عکس بریده شده (حسام دیدش، ۲۵ دسامبر)
+        CUT = """() => { const c = document.querySelector('.zw-peek'), k = c.width / c.clientWidth, w = c.width, h = c.height, D = c.getContext('2d').getImageData(0, 0, w, h).data, from = Math.round((c.clientWidth / 2 + document.querySelector('.readout-top').offsetWidth / 2 + 3) * k);
+            let run = 0, best = 0, last = -1, top = h, right = 0; for (let x = from; x < w; x++) { let y = h - 1; while (y >= 0 && D[(y * w + x) * 4 + 3] < 128) y--; if (y >= 0) { right = x; for (let t = 0; t < y; t++) if (D[(t * w + x) * 4 + 3] > 128) { top = Math.min(top, t); break; } }
+              run = y >= 0 && y === last ? run + 1 : 0; last = y; best = Math.max(best, run); }
+            return [best / k, top / k, (w - 1 - right) / k]; }"""
+        for w, h, touch in ((1440, 900, False), (1024, 768, False), (390, 844, True)):
+            pg = await land(w, h, touch=touch)
+            await pg.wait_for_function("() => ZxXmas.on.wave().r === 1", timeout=15000, polling="raf")
+            seen, spots = [], set()
+            for _ in range(14):
+                st = await pg.evaluate("() => ZxXmas.on.wave()")
+                if st["r"] < 1:
+                    break
+                seen.append(await pg.evaluate(CUT)); spots.add(round(seen[-1][2])); await pg.wait_for_timeout(110)
+            assert len(seen) >= 6 and max(s[0] for s in seen) < 7, "[xmas landing] %d: a straight cut edge beside the card while he waves: %s" % (w, seen)
+            assert len(spots) >= 4 and min(s[2] for s in seen) >= 0.9, "[xmas landing] %d: the hand must swing, and stay inside its canvas: %s" % (w, seen)
+            await pg.wait_for_function("() => ZxXmas.on.wave().r === 0", timeout=6000)
+            await pg.context.close()
 
         # ۳) بازی: کلیک = شروع، Space = پرش؛ نشستن تهِ مسیر پیام و دکمه‌ی اپ را می‌آورد؛ برگشت به بالا یتی را به کارت برمی‌گرداند
         MODE = "() => ZxXmas.on.game.mode()"
@@ -32466,8 +32504,10 @@ async def check_xmas_landing(p, errors):
         await pg.context.close()
 
         # ۶) reduced motion: تصویرِ ثابت، بی‌حلقه
+        del log[:]
         pg = await land(1280, 800, "dark", motion="reduce")
-        await pg.wait_for_timeout(300)
+        await pg.wait_for_timeout(700)
+        assert not [u for u in log if "xmas-wave" in u] and await pg.evaluate("() => ZxXmas.on.orn.list.length === 8 && ZxXmas.on.orn.list.every(q => q.z === 1 && q.a === 0)"), "[xmas landing] reduced motion: ornaments hang still and the waving arm is not fetched: %s" % log
         await pg.evaluate("document.querySelector('.zw-end').scrollIntoView({block:'end',behavior:'instant'})")
         await pg.wait_for_function("() => ZxXmas.on.end() && ZxXmas.on.end().peek()", timeout=20000)
         SNAP = "() => [...document.querySelectorAll('.zw-air,.zw canvas,.zw-peek,.zw-end canvas')].map(c => c.toDataURL().length + c.toDataURL().slice(-60)).join('|')"
@@ -32489,6 +32529,10 @@ async def check_xmas_landing(p, errors):
         assert await pg.evaluate("() => !document.getElementById('zxXmas') && !!document.querySelector('.zw-air') && !document.querySelector('.zw-peek canvas')"), "[xmas landing] a missing picture must drop the slope, not break the page"
         assert await pg.evaluate("() => getComputedStyle(document.querySelector('.hero-scroll')).visibility") == "visible"
         await pg.context.close(); s2.shutdown()
+        s5, o5, _ = xmas_serve(block=("xmas-wave", "xmas-orn"))
+        pg = await land(at=o5); await pg.wait_for_function("() => ZxXmas.on.wave().t > 5", timeout=15000)
+        assert await pg.evaluate("() => ZxXmas.on.wave().r === 0 && ZxXmas.on.orn.list.length === 0 && ZxXmas.on.where() === 'card'"), "[xmas landing] without the arm and the ornaments he just looks around"
+        await pg.context.close(); s5.shutdown()
         s4, o4, _ = xmas_serve(block=("xmas-end", "xmas-run"))
         pg = await land(at=o4)
         await pg.evaluate("scrollTo({top: document.querySelector('.zw-end').offsetTop - innerHeight - 900, behavior: 'instant'})")
@@ -32508,7 +32552,7 @@ async def check_xmas_landing(p, errors):
         assert not errs, "[xmas landing] page errors: %s" % errs
         assert not foreign, "[xmas landing] requests outside our own origin: %s" % foreign[:3]
         print("[xmas landing] layer files %s; off after 2 Jan 2027 00:00 UTC and with ?xmas=off (no request, same page at 1440/390); no covered link, no text clash, no sideways scroll at 1440/1366/1280/820/390/360/320; "
-              "he pushes with his ski poles; click/tap/again start the run, a scrolling finger does not; a fall ends head down in the snow; the greeting above the footer loads only near it, moves nothing, and he hides when touched; theme switch fetches one backdrop; reduced motion is still, and so is a slow phone after a few seconds; a missing picture, missing code or kill() leaves the plain page; no foreign request" % size)
+              "ornaments by width %s, none on the text, on him or on each other, no network logo, no aurora; he waves with a whole arm, no cut edge beside the card at 1440/1024/390; he pushes with his ski poles; click/tap/again start the run, a scrolling finger does not; a fall ends head down in the snow; the greeting above the footer loads only near it, moves nothing, and he hides when touched; theme switch fetches one backdrop; reduced motion is still, and so is a slow phone after a few seconds; a missing picture, missing code or kill() leaves the plain page; no foreign request" % (size, got_orn))
     finally:
         await b.close()
         srv.shutdown()
@@ -32525,9 +32569,11 @@ async def check_xmas_app(p, errors):
     assert one == blk["web/pairs.html"][0] == blk["worker/report_page.js"][0], "[xmas app] the block must be byte-identical in index.html, pairs.html and report_page.js"
     assert "Date.UTC(2027,0,2)" in one, "[xmas app] the switch-off date must be 2 Jan 2027 00:00 UTC"
     files = re.findall(r'"/(xmas-[a-z]+\.[0-9a-f]{8}\.js)"', one)
-    assert [f.split(".")[0] for f in files] == ["xmas-mini", "xmas-app"] and all(os.path.exists(os.path.join(root, "web", f)) for f in files), "[xmas app] layer files: %s" % files
-    size = sum(os.path.getsize(os.path.join(root, "web", f)) for f in files)
-    assert size < 160000, "[xmas app] the light layer must stay light: %d bytes" % size
+    assert [f.split(".")[0] for f in files] == ["xmas-done", "xmas-mini", "xmas-orn", "xmas-app"] and all(os.path.exists(os.path.join(root, "web", f)) for f in files), "[xmas app] layer files: %s" % files
+    done, first = files[0], files[1:]   # done فقط بعد از یک سواپِ موفق خوانده می‌شود
+    size = sum(os.path.getsize(os.path.join(root, "web", f)) for f in first)
+    assert size < 160000 and os.path.getsize(os.path.join(root, "web", done)) < 90000, "[xmas app] the light layer must stay light: %d bytes" % size
+    assert re.search(r'"/(xmas-orn\.[0-9a-f]{8}\.js)"', blk["web/landing.html"][0]).group(1) == files[2], "[xmas app] the landing and the app must share one ornaments file"
     html = subprocess.check_output(["node", "--input-type=module", "-e", "import {renderReportNotFound as r} from '%s/worker/report_page.js';process.stdout.write(r('x'))" % root]).decode()
     assert html.count(one) == 1 and html.rstrip().endswith("<!-- ZX-XMAS:END -->\n</body>\n</html>"), "[xmas app] the Worker pages must end with the same block"
 
@@ -32559,23 +32605,25 @@ async def check_xmas_app(p, errors):
         pg = await page("", path="/pairs", on=False, init=["window.__zxParts={}"]); await pg.wait_for_timeout(2200)
         assert not asked, "[xmas app] the layer asked for files before the app was up: %s" % asked
         await pg.evaluate("window.__zxApp=1;window.ethers={}"); await pg.wait_for_function(ON, timeout=10000)
-        assert asked == files, "[xmas app] files asked: %s" % asked
+        assert sorted(asked) == sorted(first), "[xmas app] files asked: %s" % asked
         await pg.context.close()
 
         # ۳) نمای سواپ: هیچ عنصری حتی نیم پیکسل جابه‌جا نمی‌شود، و گوی‌ها به هیچ چیزِ هدر نمی‌خورند
         seen = []
         # ۱۱۰۰ همان پهنایی است که یتیِ کنارِ متن، بی قاعده‌ی «در یک خط بماند»، کارت را ۲۱ پیکسل بلندتر می‌کند
-        for w, h, th in ((1440, 900, "dark"), (1280, 900, "light"), (1100, 900, "dark"), (1024, 768, "dark"), (768, 1024, "light"), (390, 844, "dark"), (360, 780, "light"), (320, 640, "dark")):
+        for w, h, th in ((1920, 951, "dark"), (1440, 900, "dark"), (1280, 900, "light"), (1100, 900, "dark"), (1024, 768, "dark"), (768, 1024, "light"), (390, 844, "dark"), (360, 780, "light"), (320, 640, "dark")):
             pg = await page(w=w, h=h, th=th)
             await pg.wait_for_selector("#swapWatch:enabled"); await pg.wait_for_timeout(500)
             with_ = await pg.evaluate(RECTS)
-            hit = await pg.evaluate("""() => { const o = ZxXmas.app.balls(), L = o.list(); if (o.el.hidden) return [0, [], '', 0];
+            hit = await pg.evaluate("""() => { const o = ZxXmas.app.balls(), L = o.list(); if (o.el.hidden) return [0, [], '', 0, []];
                 const ctl = [...document.querySelectorAll('header a, header button, header .nav, header svg')].filter(e => e.getClientRects().length).map(e => [e.id || e.className.baseVal || e.className, e.getBoundingClientRect()]);
-                const bad = L.flatMap(q => ctl.filter(([, b]) => b.left < q.x + q.r + 2 && b.right > q.x - q.r - 2 && b.top < q.l + q.r && b.bottom > 0).map(([n]) => q.k + ' on ' + n));
-                if (Math.max(...L.map(q => q.l + q.r)) > document.querySelector('header').getBoundingClientRect().height) bad.push('hangs below the header');
-                return [L.length, bad, getComputedStyle(o.el).pointerEvents, document.documentElement.scrollWidth - document.documentElement.clientWidth]; }""")
+                const bad = L.flatMap(q => ctl.filter(([, b]) => b.left < q.x + q.hw + 6 && b.right > q.x - q.hw - 6 && b.top < q.l + q.dn && b.bottom > 0).map(([n]) => q.k + ' on ' + n));
+                L.forEach((q, i) => { if (i && q.x - q.hw < L[i - 1].x + L[i - 1].hw + 6) bad.push(q.k + ' too close to its neighbour'); });
+                if (Math.max(...L.map(q => q.l + q.dn)) > document.querySelector('header').getBoundingClientRect().height) bad.push('hangs below the header');
+                return [L.length, bad, getComputedStyle(o.el).pointerEvents, document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                    L.filter(q => q.x > document.querySelector('header .nav').getBoundingClientRect().right).length]; }""")
             assert hit[1] == [] and hit[2] in ("none", "") and hit[3] <= 0, "[xmas app] %d %s: ornaments: %s" % (w, th, hit)
-            seen.append((w, hit[0]))
+            seen.append((w, (hit[0], hit[4] or 0)))
             await pg.evaluate("ZxXmas.app.kill()")
             assert not await pg.evaluate("() => !!document.querySelector('.zxBall,.zxSit,.zxSide,.zxDone')"), "[xmas app] kill() left something behind"
             without = await pg.evaluate(RECTS)
@@ -32583,7 +32631,7 @@ async def check_xmas_app(p, errors):
                 diff = [(a_, b_) for a_, b_ in zip(with_, without) if a_ != b_]
                 assert len(with_) == len(without) and not diff, "[xmas app] %d %s: the layer moved something on the swap view: %s" % (w, th, diff[:4])
             await pg.context.close()
-        assert dict(seen) == {1440: 4, 1280: 4, 1100: 4, 1024: 4, 768: 2, 390: 1, 360: 0, 320: 0}, "[xmas app] ornaments by width: %s" % seen
+        assert dict(seen) == {1920: (13, 6), 1440: (8, 3), 1280: (5, 1), 1100: (8, 3), 1024: (6, 2), 768: (1, 0), 390: (1, 0), 360: (0, 0), 320: (0, 0)}, "[xmas app] ornaments by width: %s" % seen
         pg = await page(w=1440); await pg.wait_for_timeout(400)
         assert await pg.evaluate("() => document.querySelector('#venueBody .empty').classList.contains('zxSide')"), "[xmas app] he should sit beside the pools prompt at 1440"
         await pg.context.close()
@@ -32593,8 +32641,11 @@ async def check_xmas_app(p, errors):
             pg = await page(w=w, th=th); await pg.wait_for_selector("#swapWatch:enabled"); await pg.wait_for_timeout(700)
             H = "() => Math.round(document.querySelector('section.card.swapCard').getBoundingClientRect().height)"
             await pg.evaluate("ZxXmas.app.kill()"); await pg.evaluate(SD_CALL); await pg.wait_for_timeout(2300); plain = await pg.evaluate(H); await pg.context.close()
+            del asked[:]
             pg = await page(w=w, th=th); await pg.wait_for_selector("#swapWatch:enabled"); await pg.wait_for_timeout(700)
-            await pg.evaluate(SD_CALL); await pg.wait_for_timeout(3600)
+            assert not any("xmas-done" in u for u in asked), "[xmas app] his pictures for the result card were fetched before a swap: %s" % asked
+            await pg.evaluate(SD_CALL); await pg.wait_for_timeout(3900)
+            assert [u for u in asked if "xmas-done" in u] == [done], "[xmas app] after a swap his pictures are fetched once: %s" % asked
             st = await pg.evaluate("""() => { const c = document.querySelector('#swapDone .zxDone'); if (!c) return null; const b = c.getBoundingClientRect(), out = [];
                 for (const e of document.querySelectorAll('#swapDone h3, #swapDone .sdSub, #swapDone .sdLbl, #swapDone .sdAmt, #swapDone .sdChip')) { const g = document.createRange(); g.selectNodeContents(e); const r = g.getBoundingClientRect();
                     if (r.left < b.right && r.right > b.left && r.top < b.bottom - 6 && r.bottom > b.top) out.push(e.className || e.tagName); }
@@ -32631,8 +32682,8 @@ async def check_xmas_app(p, errors):
         assert await pg.evaluate("() => ZxXmas.app.busy() === 0 && getComputedStyle(document.querySelector('#folioBody .empty'), '::before').animationName === 'none' && ZxXmas.app.balls().list().every(q => q.z === 1 && q.a === 0)"), "[xmas app] reduced motion: something still moves"
         await pg.context.close()
         assert not errs, "[xmas app] page errors: %s" % errs[:4]
-        print("[xmas app] one identical block in index/pairs/report_page (and on the rendered Worker page), %d bytes; no request when off, after 2 Jan 2027 00:00 UTC, with ?xmas=off, or before the app and ethers are up; the swap view does not move by half a pixel at 1440/1280/1100/1024/768; "
-              "ornaments by width %s, none touches a header control or hangs below the header; result card: same height, no text covered, at rest no frames, gone at 320; empty-state yeti only next to the listed messages; reduced motion is still" % (size, dict(seen)))
+        print("[xmas app] one identical block in index/pairs/report_page (and on the rendered Worker page), %d bytes; no request when off, after 2 Jan 2027 00:00 UTC, with ?xmas=off, or before the app and ethers are up; the swap view does not move by half a pixel at 1920/1440/1280/1100/1024/768; "
+              "ornaments by width (all, beside the right-hand buttons) %s, none touches a header control or hangs below the header; result card: same height, no text covered, at rest no frames, gone at 320; empty-state yeti only next to the listed messages; reduced motion is still" % (size, dict(seen)))
     finally:
         await b.close()
         srv.shutdown()
