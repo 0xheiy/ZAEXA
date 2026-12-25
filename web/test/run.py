@@ -11662,6 +11662,7 @@ async def main():
         await check_header_star_parity(p, errors)
         await check_markets_pages_parity(p, errors)
         await check_markets_no_clip(p, errors)
+        await check_pairs_price_fit(p, errors)
         await check_review_1221(p, errors)
         await check_price_moved(p, errors)
         await check_review_1222(p, errors)
@@ -25470,6 +25471,54 @@ async def check_flow_one_request(p, errors):
         print("[flow one request] one tokens/multi feeds the board (included is oriented to the asked token), SOL uses its deepest stable pair and remembers it, shared pools fall back; board and watchlist rows are patched in place with logo and focus kept")
     finally:
         await b.close()
+
+
+async def check_pairs_price_fit(p, errors):
+    """[pairs price fit] ۲۵ دسامبر — قیمتِ خیلی ریز روی ستونِ نقدینگی می‌افتاد (زنده در ۱۹۲۰px: «$0.00000000004447»؛ در پنجره‌ی لپ‌تاپ
+    قیمت‌های معمولی‌تر هم). در هیچ پهنایی نوشته‌ی یک خانه نباید کمتر از ۶px با نوشته‌ی خانه‌ی بعد فاصله داشته باشد؛
+    کوتاه‌نویسی فقط زیرِ ۱e-7 است، عددِ کامل در title/aria-label می‌ماند و بقیه‌ی قیمت‌ها همان نوشته‌ی قبلی‌اند."""
+    want = [  # قیمت، نوشته، عددِ کامل (None = بی کوتاه‌نویسی)
+        (4.44686800316792e-11, "$0.0₁₀4447", "$0.00000000004447"), (1.719e-9, "$0.0₈1719", "$0.000000001719"), (2.953e-8, "$0.0₇2953", "$0.00000002953"),
+        (5e-9, "$0.0₈5", "$0.000000005"), (8.8e-18, "$0.0₁₇88", "$0.0000000000000000088"), (1.234e-24, "$0.0₂₃1234", "$0." + "0" * 23 + "1234"),
+        (9.99996e-8, "$0.0000001", None), (1e-7, "$0.0000001", None), (5.841e-7, "$0.0000005841", None), (1.379e-6, "$0.000001379", None),
+        (4.791e-5, "$0.00004791", None), (0.0123, "$0.0123", None), (458.714343264796, "$458.71", None), (61234.5, "$61.2K", None), (0, "$0", None), (None, "—", None)]
+    base = c4_markets_fixture()[0][0]
+    rows = [dict(base, address="0x%040x" % (0xabc000 + i), symbol="P%d" % i, name="Pair number %d" % i, priceUsd=px,
+                 reserveUsd=(174700, 1250000, 999.99, 8400)[i % 4], vol24hUsd=(249.34, 150000)[i % 2], dex="uniswap-v4-base") for i, (px, _, _) in enumerate(want)]
+    measure = """() => { const T = e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); }, out = {};
+        const cards = getComputedStyle(document.querySelector('.pairsTableScroll')).display === 'none';
+        for (const tr of document.querySelectorAll(cards ? '.pairs-cards .card' : '#rowsBody tr')) {
+            const px = cards ? tr.querySelector('.card-price') : tr.children[3], tag = px.querySelector('[title]'), sym = tr.querySelector(cards ? '.card-sym' : '.token-sym').textContent;
+            const cells = cards ? [] : [3, 4, 5, 6].map(i => T(tr.children[i]));
+            out[sym] = {text: px.textContent.trim(), full: tag && tag.title, aria: tag && tag.getAttribute('aria-label'), gaps: cells.slice(1).map((r, i) => +(r.left - cells[i].right).toFixed(1)),
+                h: Math.round(tr.getBoundingClientRect().height),
+                inside: !cards || (px.scrollWidth <= px.clientWidth + 1 && px.getBoundingClientRect().right <= tr.getBoundingClientRect().right)};
+        } return out; }"""
+    srv, origin = we_serve()
+    b = await p.chromium.launch()
+    errs = []
+    try:
+        tight = {}
+        for width in (1121, 1200, 1280, 1365, 1366, 1440, 1920, 1024, 390, 360):
+            env = FbEnv(b, origin, errs)
+            env.pairs["body"] = {"store": True, "rows": rows}
+            pg = await env.open("", vw=width, vh=900, scheme="dark" if width % 2 else "light", path="/pairs")
+            await pg.wait_for_selector("#rowsBody tr", state="attached"); await pg.wait_for_timeout(250)
+            m = await pg.evaluate(measure)
+            assert len(m) == len(want), "[pairs price fit] %d: %d rows drawn" % (width, len(m))
+            for i, (px, text, full) in enumerate(want):
+                c = m["P%d" % i]
+                assert (c["text"], c["full"], c["aria"]) == (text, full, full), "[pairs price fit] %d: %r must read %s (full %s): %s" % (width, px, text, full, c)
+                assert all(g >= 6 for g in c["gaps"]) and c["inside"], "[pairs price fit] %d: %s touches its neighbour: %s" % (width, text, c)
+            hs = {c["h"] for c in m.values()}
+            assert max(hs) - min(hs) <= 1, "[pairs price fit] %d: a short price must not change the row height: %s" % (width, hs)
+            if width > 1120:
+                tight[width] = min(min(c["gaps"]) for c in m.values())
+            await pg.unroute_all(behavior="wait"); await pg.context.close()
+        assert not errs, "[pairs price fit] console errors: %s" % errs
+        print("[pairs price fit] prices under 1e-7 read like $0.0₁₀4447 with the full number in title/aria-label, all others as before; smallest gap between neighbouring cells by width %s; cards at 1024/390/360 nothing clipped" % tight)
+    finally:
+        await b.close(); srv.shutdown()
 
 
 async def check_markets_no_clip(p, errors):

@@ -544,6 +544,12 @@ html:not([data-pairs-chain=base]) #verdictLegend [data-only=base],html[data-pair
   .token-sym{flex:0 0 auto;min-width:0;max-width:calc(100% - 40px);overflow:hidden;text-overflow:ellipsis}
   .token-name{flex:1;min-width:0}
 }
+/* ۲۵ دسامبر: در پنجره‌ی لپ‌تاپ ستونِ قیمت برای «$0.0000005841» (۱۳ نویسه) تنگ بود و روی نقدینگی می‌افتاد؛ ۲٪ از ستونِ نام گرفت */
+@media(min-width:1121px) and (max-width:1365px){
+  .pairs-table th:nth-child(2){width:22%}
+  .pairs-table th:nth-child(4){width:10.5%}
+}
+.px-zeros{font-size:1.3em;line-height:0;letter-spacing:-.2em;margin-right:.2em}
 @media(max-width:760px){.pairsTableScroll{display:none}}
 /* ۲۱ دسامبر (خواستِ حسام): بینِ ۷۶۱ و ۱۱۲۰px جدولِ ۱۰۲۰px داخلِ کارت اسکرولِ افقی می‌خورد.
    همان کارتِ تأییدشده‌ی گوشی (طرحِ «F») دو ستونه می‌نشیند؛ بالای ۱۱۲۰px جدول دست‌نخورده است. */
@@ -1048,6 +1054,18 @@ Robinhood</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();w
     }).format(n);
   }
 
+  /* ۲۵ دسامبر — قیمتِ زیرِ ۱e-7 (۱۴ نویسه به بالا) در ستونش جا نمی‌شد و روی نقدینگی می‌افتاد. کوتاه‌نویسیِ رایجِ
+     سایت‌های نمودار: «$0.0₁₀4447» یعنی ده صفر بعد از ممیز، بعد ۴۴۴۷. رقمِ زیرنویسِ یونیکد است نه <sub>، تا کپی‌اش
+     «0.0104447» نشود. عددِ کامل در title و aria-label می‌ماند. بقیه‌ی قیمت‌ها همان نوشته‌ی قبلی‌اند. */
+  function priceHtml(n){
+    var m = typeof n === 'number' && n > 0 ? /^(\d)\.(\d+)e-(\d+)$/.exec(n.toExponential(3)) : null;
+    if (!m || m[3] < 8) return esc(fmtMoney(n)); // توانِ منفیِ ۸ به بالا یعنی زیرِ ۱e-7، بعد از گردکردن
+    var zeros = m[3] - 1, digits = (m[1] + m[2]).replace(/0+$/, '');
+    var full = '$0.' + new Array(zeros + 1).join('0') + digits;
+    return '<span role="img" aria-label="' + full + '" title="' + full + '">$0.0<span class="px-zeros">' +
+      String(zeros).replace(/\d/g, function(d){ return '\u2080\u2081\u2082\u2083\u2084\u2085\u2086\u2087\u2088\u2089'.charAt(d); }) + '</span>' + digits + '</span>';
+  }
+
   /* یادداشتِ زیرِ نشانِ رأی — از رویِ کلیدهایی که Worker تازه به هر ردیف
      اضافه کرده (ret/cause/follow/followAt/recheck/recheckAt/recheckCause).
      یک واژه‌نامه‌ی بسته این‌جا هم تکرار شده — دفاعِ دوم، مستقل از سرور:
@@ -1345,7 +1363,7 @@ Robinhood</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();w
           '<div class="card-main">' +
             '<div class="card-row1">' + starBtnHtml(row, starOn) + tokLogoSpan(addr, rawSymForLogo) +
               '<span class="card-sym">' + symStr + '</span>' +
-              '<span class="card-price">' + esc(priceStr) + '</span>' +
+              '<span class="card-price">' + priceHtml(row && row.priceUsd) + '</span>' +
             '</div>' +
             '<div class="card-row2"><span class="badge badge-' + v.cls + '" title="' + esc(v.meaning) + '">' + esc(v.label) + '</span>' +
               '<span class="card-lv"><span class="k">Liq</span> ' + esc(liqStr) + ' &middot; <span class="k">Vol</span> ' + esc(volStr) + '</span></div>' +
@@ -1364,7 +1382,7 @@ Robinhood</button><script>if(window.__zxPairsCopy){window.__zxPairsCopy.tabs();w
         '</div>' +
       '</td>' +
       '<td><span class="badge badge-' + v.cls + '" title="' + esc(v.meaning) + '">' + esc(v.label) + '</span>' + noteHtml + '</td>' +
-      '<td class="num-cell">' + esc(priceStr) + '</td>' +
+      '<td class="num-cell">' + priceHtml(row && row.priceUsd) + '</td>' +
       '<td class="num-cell">' + esc(liqStr) + '</td>' +
       '<td class="num-cell">' + esc(volStr) + '</td>' +
       '<td class="checked-cell"><time datetime="' + esc(poolAgeIso) + '" title="' + esc(poolAgeIso) + '">' + poolAge.text + '</time></td>' +
