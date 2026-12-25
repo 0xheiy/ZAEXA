@@ -8525,17 +8525,21 @@ function solOpenTokenPicker(){
   setTimeout(()=>$("solTokSearch").focus(),30);
   solLoadPopular();
   // ۲۰ اکتبر: موجودیِ کیف‌پول کنارِ هر توکن، و توکن‌های دارای موجودی بالای فهرست به ترتیبِ ارزشِ دلاری
+  solPickerBalancesShow();
+}
+function solPickerBalancesShow(){
   if(solAccount)solLoadPickerBalances().then(()=>{if($("solTokOv").classList.contains("on"))solRenderTokenPicker($("solTokSearch").value);});
 }
 /* موجودیِ گزینشگر: همان خواندنِ Portfolio (getBalance + getTokenAccountsByOwner برای هر دو برنامه،
    solCollectHoldings)، فقط برای مینت‌هایی که در فهرست/Popular هستند — توکنِ ناخواسته‌ی ایردراپ‌شده بالا نمی‌آید.
    قیمت فقط برای مرتب‌سازی، از usdPriceِ همان جست‌وجوی Jupiter که پشتیبانِ لوگوست (≤۲۵ در هر تماس).
    کش ۳۰ ثانیه، به‌ازای هر آدرس؛ بعد از هر سواپ solRefreshBalances آن را پاک می‌کند. شکست = بدونِ موجودی، مثلِ امروز. */
-var solPickBal=null,solPickBalLoading=null;   // var: solRefreshBalances پیش از این خط هم صدا زده می‌شود
+var solPickBal=null,solPickBalLoading=null,solPickBalGen;   // var: solRefreshBalances پیش از این خط هم صدا زده می‌شود
 async function solLoadPickerBalances(){
   const acc=solAccount;if(!acc)return;
   if(solPickBal&&solPickBal.addr===acc.address&&Date.now()-solPickBal.at<30000)return;
   if(solPickBalLoading)return solPickBalLoading;
+  const gen=solPickBalGen;                       // خواندنی که پیش از یک تازه‌سازی شروع شده، موجودیِ کهنه را «تازه» ننویسد
   solPickBalLoading=(async()=>{
     try{
       const results=await Promise.allSettled([
@@ -8559,8 +8563,8 @@ async function solLoadPickerBalances(){
           }
         }catch{}
       }
-      if(solAccount===acc)solPickBal={addr:acc.address,at:Date.now(),map};
-    }catch{}finally{solPickBalLoading=null;}
+      if(solAccount===acc&&gen===solPickBalGen)solPickBal={addr:acc.address,at:Date.now(),map};
+    }catch{}finally{if(gen===solPickBalGen)solPickBalLoading=null;}
   })();
   return solPickBalLoading;
 }
@@ -15084,7 +15088,9 @@ async function solRpcCall(method,params){
   return j.result;
 }
 async function solRefreshBalances(){
-  solPickBal=null;   // ۲۰ اکتبر: موجودیِ گزینشگر بعد از هر سواپ/تغییرِ کیف‌پول تازه خوانده شود
+  solPickBal=null;solPickBalLoading=null;solPickBalGen={};   // ۲۰ اکتبر: موجودیِ گزینشگر بعد از هر سواپ/تغییرِ کیف‌پول تازه خوانده شود
+  // ۲۵ دسامبر: اگر فهرست همین حالا باز است دوباره بخوان؛ وگرنه با اولین حرفِ جست‌وجو همه‌ی موجودی‌ها ناپدید می‌شد
+  if($("solTokOv")?.classList.contains("on"))solPickerBalancesShow();
   const seq=++solBalanceSeq;
   const account=solAccount,mint=solMintCur,ref=solRefMint;
   const key=account?account.address+":"+mint+":"+ref:null;

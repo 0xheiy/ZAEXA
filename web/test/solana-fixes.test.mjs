@@ -16,7 +16,7 @@ function context(names, extras = {}) {
     console, URLSearchParams, Uint8Array, Date, Math, BigInt, Number, String, Array, isFinite,
     setTimeout: () => 1, clearTimeout: () => {},
     $: id => {
-      if (!elements.has(id)) elements.set(id, { value: '', textContent: '', hidden: false, disabled: false, style: {}, appendChild() {}, classList: { remove() {}, add() {} } });
+      if (!elements.has(id)) elements.set(id, { value: '', textContent: '', hidden: false, disabled: false, style: {}, appendChild() {}, classList: { remove() {}, add() {}, contains() { return false; } } });
       return elements.get(id);
     },
     SOL_MINT_ADDR: SOL, SOL_MINT_RE: /^[1-9A-HJ-NP-Za-km-z]{32,44}$/, SOL_APP_TOKENS: { USDC },

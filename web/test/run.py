@@ -24296,6 +24296,7 @@ async def check_sol_picker_balance(p, errors):
         pg.on("pageerror", lambda e: errors.append("[sol picker balance] %s" % e))
         await pg.add_init_script(wallet)
         rpc_calls, price_queries = [], []
+        hold = {"on": False, "parked": 0, "gate": asyncio.Event()}
 
         async def handler(route):
             u = route.request.url
@@ -24315,6 +24316,9 @@ async def check_sol_picker_balance(p, errors):
                     result = {"value": [{"pubkey": fb_b58(100 + i), "account": {"data": {"parsed": {"info": {
                         "mint": mint, "tokenAmount": {"amount": str(amount * 10 ** decimals), "decimals": decimals}
                     }}}}} for i, (mint, amount, decimals) in enumerate(selected)]}
+                    if hold["on"] and "programId" in filt:   # the old answer is already built; deliver it late
+                        hold["parked"] += 1
+                        await hold["gate"].wait()
                 else:
                     result = None
                 return await route.fulfill(content_type="application/json", body=json.dumps({"result": result}))
@@ -24347,13 +24351,44 @@ async def check_sol_picker_balance(p, errors):
         assert [r["symbol"] for r in rows[:3]] == ["JUP", "USDC", "BONK"], "[sol picker balance] held row labels"
         assert [r["balance"].replace(",", "") for r in rows[:3]] == ["1000", "50", "1000000"], "[sol picker balance] each held row must show its actual balance: %s" % rows[:3]
         assert all(r["mint"] != unknown for r in rows), "[sol picker balance] unknown airdrop must not be promoted or added"
-        assert not await pg.evaluate("m => !!solPickBal.map[m]", unknown), "[sol picker balance] unknown mint excluded from picker cache"
+        # یک تازه‌سازیِ هم‌زمان می‌تواند کش را لحظه‌ای null کند؛ «هنوز نخوانده» را با «نیست» یکی نکن.
+        await pg.wait_for_function("() => solPickBal !== null")
+        assert await pg.evaluate("m => solPickBal !== null && !solPickBal.map[m]", unknown), "[sol picker balance] unknown mint excluded from picker cache"
         assert all(unknown not in query and len(query) <= 25 for query in price_queries), "[sol picker balance] only listed/Popular mints priced, at most 25 per batch"
         assert any(set([jup, usdc, bonk]).issubset(query) for query in price_queries), "[sol picker balance] prices must come from Jupiter search"
         programs = {params[1].get("programId") for method, params in rpc_calls if method == "getTokenAccountsByOwner" and "programId" in params[1]}
         assert programs == {"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"}, "[sol picker balance] both token programs read"
         assert await pg.evaluate("() => window.__pickerConnects") == 1, "[sol picker balance] standard stub wallet connected"
         print("[sol picker balance] PASS — JUP 1,000 ($500), USDC 50 ($50), BONK 1,000,000 ($20), in that order with balances; unknown airdrop excluded from picker and price requests")
+
+        # ۲۵ دسامبر — فهرستِ باز + تازه‌سازیِ موجودی، بعد جست‌وجو: موجودی باید برگردد، نه اینکه ناپدید بماند.
+        bal_js = "() => document.querySelector('#solTokList .trow[data-mint=\"%s\"] .b')?.textContent.trim().replace(/,/g,'')" % jup
+        await pg.evaluate("() => { solRefreshBalances(); }")
+        await pg.fill("#solTokSearch", "JUP")
+        try:
+            await pg.wait_for_function("(%s)() === '1000'" % bal_js, timeout=5000)
+        except Exception:
+            raise AssertionError("[sol picker refresh] balances vanished from the open list after a refresh")
+        # خواندنی که پیش از تازه‌سازی شروع شده و دیر می‌رسد، نباید موجودیِ تازه را بازنویسی کند.
+        await pg.evaluate("() => solPickBalLoading")
+        hold["on"] = True
+        await pg.evaluate("() => { solPickBal = null; solLoadPickerBalances(); }")
+        for _ in range(100):
+            if hold["parked"] >= 2: break
+            await pg.wait_for_timeout(50)
+        assert hold["parked"] == 2, "[sol picker refresh] fixture: the old read must be in flight, parked=%s" % hold["parked"]
+        hold["on"] = False
+        holdings[1] = (jup, 400, 6)
+        await pg.evaluate("() => { solRefreshBalances(); }")
+        try:
+            await pg.wait_for_function("(%s)() === '400'" % bal_js, timeout=5000)
+        except Exception:
+            raise AssertionError("[sol picker refresh] the refresh joined an older read instead of reading again")
+        hold["gate"].set()
+        await pg.wait_for_timeout(600)
+        assert await pg.evaluate("m => String(solPickBal && solPickBal.map[m] && solPickBal.map[m].raw)", jup) == "400000000", "[sol picker refresh] a late old read overwrote the fresh balance"
+        assert await pg.evaluate(bal_js) == "400", "[sol picker refresh] the row must keep the fresh balance"
+        print("[sol picker refresh] PASS — open list keeps balances after a refresh; a late older read never replaces the fresh one")
         await pg.unroute_all(behavior="wait")
         await ctx.close()
     finally:

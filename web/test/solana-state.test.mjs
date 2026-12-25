@@ -12,7 +12,7 @@ function context(names, extras = {}) {
     console, URLSearchParams, Uint8Array, Date, Math, BigInt,
     setTimeout: () => 1, clearTimeout: () => {},
     $: id => {
-      if (!elements.has(id)) elements.set(id, { value: '', textContent: '', hidden: false, appendChild() {}, style: {}, classList: { remove() {} } });
+      if (!elements.has(id)) elements.set(id, { value: '', textContent: '', hidden: false, appendChild() {}, style: {}, classList: { remove() {}, contains() { return false; } } });
       return elements.get(id);
     },
     solQuote: { inAmount: '1000000000' }, solQuoteSeq: 0, solQuoteAt: Date.now(),
