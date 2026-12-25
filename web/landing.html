@@ -1228,5 +1228,27 @@ const EV_NAMES=["view:home","cta:app"];
   });
 })();
 </script>
+<!-- ZX-XMAS:BEGIN -->
+<script>
+/* ZX-XMAS — لایه‌ی کریسمسِ ۲۰۲۶ (تأییدِ حسام، ۲۵ دسامبر). بعد از بارشدنِ صفحه خوانده می‌شود و اولِ ۲ ژانویه‌ی ۲۰۲۷ به وقتِ
+   UTC خودش خاموش می‌شود: از آن لحظه نه درخواستی هست نه تغییری در صفحه. دیدنِ صفحه بدونِ آن: ?xmas=off
+   برداشتن: git revert همان کامیت (این بلوک + web/xmas-*.js + کاوشگرِ check_xmas در run.py). */
+(function(){
+  var END=Date.UTC(2027,0,2),net=navigator.connection||{},d=document,hero=d.querySelector(".hero");
+  if(window.__zxXmas===0||Date.now()>=END||/[?&]xmas=off\b/.test(location.search)||net.saveData||/2g/.test(net.effectiveType||"")||!hero)return;
+  // جای صحنه از اول رزرو می‌شود تا رسیدنِ تصویرها صفحه را نپراند
+  var st=d.createElement("style"),s=d.createElement("section");
+  st.id="zxXmasCss";st.textContent=".zw{height:150px}@media(max-width:760px){.zw{height:268px}}";d.head.appendChild(st);
+  s.id="zxXmas";s.className="zw";hero.after(s);
+  function drop(){if(s.getBoundingClientRect().top>innerHeight){s.remove();st.remove()}}
+  function go(){
+    var j=d.createElement("script");j.src="/xmas-landing.b130e60b.js";j.async=true;j.onerror=drop;
+    j.onload=function(){if(!(window.ZxXmas&&ZxXmas.landing({art:["/xmas-yeti.17d9fb54.js","/xmas-set.1f1707db.js"],night:"/xmas-night.090471db.js",day:"/xmas-day.c0dbca4f.js"})))drop()};
+    d.body.appendChild(j);
+  }
+  if(d.readyState==="complete")setTimeout(go,60);else addEventListener("load",function(){setTimeout(go,60)});
+})();
+</script>
+<!-- ZX-XMAS:END -->
 </body>
 </html>
