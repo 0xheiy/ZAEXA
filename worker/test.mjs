@@ -303,6 +303,11 @@ ok(res.status === 200, "index.html must still be served");
   ok(JSON.stringify(Object.keys(ap.API_CAUSE_NOTES)) === JSON.stringify(RC), "[api page] a note exists for exactly every REPORT_CAUSES member");
   for (const c of RC) ok(html.includes("<code>" + c + "</code>"), "[api page] cause " + c + " is listed");
   ok(!/<link[^>]*stylesheet|<script[^>]*src="http/.test(html), "[api page] no external assets");
+  // بخشِ ربات: هر فایل و دستوری که صفحه نام می‌برد باید واقعاً در bot/ باشد
+  const botSec = (html.match(/<section class="panel" id="bot">[\s\S]*?<\/section>/) || [""])[0], cli = fs.readFileSync(new URL("../bot/cli.mjs", import.meta.url), "utf8");
+  ok(botSec.includes('href="' + ap.API_BOT + '"') && ap.API_BOT.endsWith("/bot") && fs.existsSync(new URL("../bot/README.md", import.meta.url)), "[api page] the bot section links to the bot folder, which has a README");
+  const cmds = [...botSec.matchAll(/node cli\.mjs (\w+)/g)].map((m) => m[1]);
+  ok(cmds.length === 2 && cmds.every((c) => new RegExp("\\n  node cli\\.mjs " + c + "\\b").test(cli)) && fs.existsSync(new URL("../bot/rules.example.json", import.meta.url)) && cli.includes('"--live"') && botSec.includes("--live"), "[api page] every bot command on the page exists in the tool");
   ok(r.headers.get("content-security-policy") === (await call("/report/2026-09-14", {}, { ASSETS })).headers.get("content-security-policy"), "[api page] same CSP as the report page");
   console.log("[api page] GET /api and /api/ (HEAD, 405) serve the guide: both examples, why table generated from report_page.js (mutation flows through), causes from REPORT_CAUSES, limit 120/min proven against the live limiter, Telegram/X equal LINKS, no CORS");
 }

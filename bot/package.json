@@ -1,0 +1,12 @@
+{
+  "name": "zaexa-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Connect your own trading bot to Zaexa: price, exit check and swap from your own wallet.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "bin": { "zaexa-bot": "./cli.mjs" },
+  "exports": "./zaexa.mjs",
+  "scripts": { "test": "node --test parity.test.mjs rules.test.mjs" },
+  "dependencies": { "ethers": "6.13.4" }
+}

@@ -1,0 +1,7 @@
+node_modules/
+*.state.json
+*.state.json.tmp
+*.lock
+my-*.json
+.env
+*.key

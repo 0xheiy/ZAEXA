@@ -252,10 +252,13 @@
   };
   JsonRpcProvider.prototype.getBalance = async function () {
     stubAlive(this.url);
+    if (window.__STUB_NATIVE__ !== undefined) return BigInt(window.__STUB_NATIVE__);
     return 42n * 10n ** 15n;
   };
   JsonRpcProvider.prototype.getCode = async function (addr) {
     stubAlive(this.url);
+    const own = (window.__STUB_CODE_OF__ || {})[String(addr || "").toLowerCase()];   // کیفِ کاربر: EOA، قراردادی یا EIP-7702
+    if (own !== undefined) return own;
     const a = String(addr || "").toLowerCase();
     if (NOCODE.includes(a)) return "0x";
     if (a === V4_Q) return V4_QUOTER_CODE;
@@ -380,12 +383,18 @@
              پای شبیه‌سازی و کل سفارش است» را بسنجد، اول به سنگِ موجودی
              می‌خورد و آن شاخه هرگز اجرا نمی‌شد. ماک باید بتواند واقعیت را
              آینه کند، وگرنه خودش باگ را پنهان می‌کند. */
+          // جداگانه برای هر توکن (سفارشِ لیمیت: موجودیِ WETH و USDC باید مستقل باشند)
+          const bo = (window.__STUB_BAL_OF__ || {})[String(t).toLowerCase()];
+          if (bo !== undefined) return [true, pack([BigInt(bo)])];
           if (window.__STUB_BALANCE__ !== undefined)
             return [true, pack([BigInt(window.__STUB_BALANCE__)])];
           return [true, pack([2500n * 10n ** BigInt(d)])];
         }
         // allowance قابل تنظیم است تا تست بتواند «کاربر approve کرده» و
         // «نکرده» را از هم جدا کند. پیش‌فرض همان صفرِ قبلی است.
+        // کلیدِ «توکن|گیرنده»: اجازه‌ی CoW و اجازه‌ی قراردادِ خودمان دو چیزِ جدا هستند
+        const ao = c.name === "allowance" ? (window.__STUB_ALLOW_OF__ || {})[(t + "|" + c.args[1]).toLowerCase()] : undefined;
+        if (ao !== undefined) return [true, pack([BigInt(ao)])];
         if (c.name === "allowance")
           return [true, pack([window.__STUB_ALLOWANCE__ === undefined ? 0n : window.__STUB_ALLOWANCE__])];
         if (c.name === "totalSupply") return [true, pack([10n ** 24n])];

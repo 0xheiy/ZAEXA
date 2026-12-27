@@ -2030,6 +2030,13 @@ footer .fine{max-width:78ch;margin:46px 0 0;font-size:11.5px;color:var(--tx3);li
 #swapNetworkBar{display:flex;align-items:center;gap:12px;padding:16px 16px 12px}
 #swapNetworkBar[hidden]{display:none}
 #swapNetworkBar>.ttl{font-size:15.5px;font-weight:660;color:var(--tx)}
+/* ۲۶ دسامبر — Swap | Limit. نمای همه‌ی شبکه‌ها یکی است؛ روی سولانا Limit کم‌رنگ است و دلیلش را می‌گوید */
+.swapModes{display:inline-flex;gap:14px}
+.swapModes button{padding:4px 0;font:inherit;letter-spacing:inherit;text-transform:inherit;color:var(--tx3);transition:color .15s}
+.swapModes button:hover{color:var(--tx2)}
+.swapModes button[aria-pressed=true]{color:var(--tx)}
+.swapModes button[aria-disabled=true]{opacity:.55}
+.swapModes button:focus-visible{outline:2px solid var(--acc);outline-offset:3px;border-radius:6px}
 #srcNetworkIcon,.networkChevron{display:none}
 .view #srcNetworkIcon{display:flex;width:18px;height:18px;flex:none}
 #srcNetworkIcon svg{width:18px;height:18px}
@@ -2048,6 +2055,19 @@ footer .fine{max-width:78ch;margin:46px 0 0;font-size:11.5px;color:var(--tx3);li
   #stocksNetworkSlot #srcPop{left:0;right:auto}
 }
 .swapCard:has(#swapNetworkBar){overflow:visible}
+/* ۲۶ دسامبر — با آمدنِ Limit، «Robinhood Chain» در سرِ کارتِ گوشی جا نمی‌شد و کلِ کارت را پهن می‌کرد. کلمه‌ی Chain فقط
+   همین‌جا و فقط روی گوشی پنهان است؛ نامِ کامل در منو و aria-label می‌ماند. فاصله‌ها برای همه‌ی شبکه‌ها یکی است. */
+@media(max-width:430px){
+  #swapNetworkBar{gap:10px}
+  #swapNetworkBar>.grow,#swapNetworkBar .netWord{display:none}
+  #swapNetworkBar>.ttl{margin-right:auto}
+}
+@media(max-width:380px){
+  #swapNetworkBar{gap:8px;padding:16px 14px 12px}
+  #swapNetworkBar>.ttl{font-size:14.5px}
+  .swapModes{gap:10px}
+  .view #swapNetworkBar #srcChip{gap:5px;padding:8px 9px}
+}
 
 #folioNetworkSlot,#flowNetworkSlot,#stocksNetworkSlot{flex:none}
 /* Robinhood Chain (فاز ۱) — کارتِ اعلان: تخت، بدونِ هاله و درخشش. فقط وقتی زنجیره Robinhood است دیده می‌شود (data-rh را paintSrc می‌گذارد). */
@@ -2662,7 +2682,7 @@ try{(function(){
 
     <!-- swap -->
     <section class="card swapCard">
-      <div id="baseSwapNetworkSlot"><div id="swapNetworkBar"><span class="ttl">Swap</span><span class="grow"></span><button class="iconBtn savedToggle" id="swapWatch" type="button" aria-pressed="false" aria-label="Watch token" title="Select a token first" disabled>☆</button></div></div>
+      <div id="baseSwapNetworkSlot"><div id="swapNetworkBar"><span class="ttl swapModes" role="group" aria-label="Order type"><button type="button" id="modeSwap" aria-pressed="true">Swap</button><button type="button" id="modeLimit" aria-pressed="false">Limit</button></span><span class="grow"></span><button class="iconBtn savedToggle" id="swapWatch" type="button" aria-pressed="false" aria-label="Watch token" title="Select a token first" disabled>☆</button></div></div>
       <div class="leg">
         <div class="legTop"><span>You pay</span><b id="balIn"></b></div>
         <div class="legRow">
@@ -3241,6 +3261,18 @@ window.__fbSk=function(n){
       <details class="faqItem">
         <summary><span class="faqQ"></span>What are the fees?</summary>
         <div class="faqA"><p>The swap form shows the protocol fee for the current quote, plus estimated network fees. Pool fees and any token transfer fees can also affect the amount received. On Solana, a new token account may require a rent deposit.</p></div>
+      </details>
+
+      <details class="faqItem">
+        <summary><span class="faqQ"></span>How do limit orders work?</summary>
+        <div class="faqA"><p>On Base and Robinhood Chain, choose Limit on the swap form and set your price. You sign the order, which costs no gas, and your tokens stay in your wallet until it fills. The first order with a token also needs an approval, which is a normal transaction. That approval goes to CoW Protocol's contract, not ours, and by default it covers only your open orders.<br><br>
+          CoW Protocol fills the order, and a fill is not guaranteed. The market has to cover your price and the network cost, the tokens must still be in your wallet, and it must happen before the order expires. When it fills, you get your price or better. ZAEXA adds no fee; CoW may keep part of anything above your price.<br><br>
+          Your browser sends the order straight to CoW, not to us. Orders are public there, with your wallet address. You can cancel an open order with a signature.</p></div>
+      </details>
+
+      <details class="faqItem">
+        <summary><span class="faqQ"></span>Can I connect a trading bot?</summary>
+        <div class="faqA"><p>Yes, on Base and Robinhood Chain. Our free <a href="/api#bot">bot tools</a> run on your own computer with your own key, which we never see. They get the price, check that a token can be sold back, and send the swap from your wallet. You can give them simple rules, such as buying below a price. Automated trading can lose money, so start small and use a separate wallet.</p></div>
       </details>
 
       <details class="faqItem">
@@ -7979,6 +8011,8 @@ mtabInit();
 let solAppDefaultFailedAt=0;
 let solAppDefaulted=false,solAppDefaultState="idle";   // idle|loading|done|failed
 function updateSwapViewForChain(){
+  if(activeChain==="solana"&&limitOn())ZxLimit.toggle(false);
+  paintOrderMode();
   if(activeChain==="robinhood"){
     // فاز ۱: نمای سواپ فقط اعلان است (CSS با data-rh بقیه را پنهان می‌کند). هیچ‌چیزِ Base/Solana اینجا لمس نمی‌شود.
     savedWatchSelection();
@@ -9221,7 +9255,7 @@ function paintSrc(){
   if(activeChain==="robinhood"){
     // هیچ RPCِ زنده‌ای خوانده نمی‌شود (فاز ۱: فقط GeckoTerminal) → چراغ خاموش؛ چیپ تخت و بدونِ هاله
     led.className="led off";
-    $("srcTx").textContent="Robinhood Chain";$("srcTx").style.display="";
+    $("srcTx").innerHTML='Robinhood<span class="netWord"> Chain</span>';$("srcTx").style.display="";
     return;
   }
   // چیپِ شبکه از ۲۷ سپتامبر یک گزینشگر است؛ روی Solana هیچ RPCِ زنده‌ای
@@ -9892,11 +9926,42 @@ function paintRouteIdle(){
   const rv=$("revNote");if(rv){rv.innerHTML="";rv.title="";}
 }
 
+/* ۲۶ دسامبر — سفارشِ لیمیت. همه‌ی کدش در یک فایلِ جداست (web/limit.<hash>.js) و فقط با اولین کلیک روی Limit خوانده
+   می‌شود؛ این‌جا فقط لودر و چند قلاب است. تا آن فایل نیامده limitOn() همیشه false است، یعنی سواپ دست‌نخورده. */
+const LIMIT_SRC="/limit.49a01324.js";
+let limitLoading=null;
+const limitOn=()=>!!(window.ZxLimit&&ZxLimit.on());
+function loadLimit(){
+  if(window.ZxLimit)return Promise.resolve();
+  if(!limitLoading)limitLoading=new Promise((ok,no)=>{
+    const s=document.createElement("script"),t=setTimeout(()=>no(new Error("timeout")),20000);
+    s.src=LIMIT_SRC;s.onerror=()=>{clearTimeout(t);no(new Error("load"));};
+    s.onload=()=>{clearTimeout(t);window.ZxLimit?ok():no(new Error("empty"));};
+    document.head.appendChild(s);
+  }).catch(e=>{limitLoading=null;throw e;});
+  return limitLoading;
+}
+function paintOrderMode(){
+  const on=limitOn(),sol=activeChain==="solana";
+  $("modeSwap").setAttribute("aria-pressed",String(!on));$("modeLimit").setAttribute("aria-pressed",String(on));
+  $("modeLimit").toggleAttribute("aria-disabled",sol);if(sol)$("modeLimit").setAttribute("aria-disabled","true");
+  $("modeLimit").title=sol?"Limit orders are on Base and Robinhood Chain":"";
+}
+async function setOrderMode(want){
+  if(want&&activeChain==="solana")return void solSetNotice(note("warn","Limit orders are on Base and Robinhood Chain. Switch the network to use them."));
+  if(busy)return;
+  if(want)try{await loadLimit();}
+  catch{setNotice(note("warn","<b>Limit orders could not be loaded.</b> Check your connection and try again."));return;}
+  if(window.ZxLimit)ZxLimit.toggle(want);
+  paintOrderMode();
+}
+
 let qTimer=null;
 function scheduleQuote(){
   hideSwapDone();
   /* ۲۱ دسامبر: ++quoteSeq — کوتِ در راهِ مبلغِ قبلی دیگر نمی‌تواند نقشه و اعدادِ قدیمی را برگرداند */
   clearTimeout(qTimer);currentPlan=null;++quoteSeq;
+  if(limitOn())return ZxLimit.schedule();
   $(mode==="exactIn"?"amtOut":"amtIn").value="";
   $("routeWrap").style.display="none";
   paintRouteIdle();
@@ -9970,6 +10035,7 @@ async function solveForOutput(tIn,tOut,target,stats,seq){
 /* ۶ اکتبر: روی کلیکِ سواپ (forSwap) منتظرِ exit check نمی‌مانیم؛ نتیجه هر وقت رسید
    رندر می‌شود تا کلیک ۰٫۴ تا ۲ ثانیه عقب نیفتد و برچسبِ «Checking exit…» هم تا ابد نماند. */
 async function runQuote(opts){
+  if(limitOn())return ZxLimit.schedule();
   const seq=++quoteSeq;
   // در حالت معکوس، اول مبلغ ورودی را پیدا می‌کنیم
   if(mode==="targetOut"){
@@ -14054,12 +14120,14 @@ function paintAmtClear(){
 function refreshButton(){
   if(view==="exit")exitSyncAccount();   // حسابِ وصل‌شده عوض شد: آدرسِ خالی پر شود و دکمه‌های Exit دوباره سنجیده شوند
   paintAmtClear();
+  if(limitOn())ZxLimit.sync();
   if(busy)return;
   const b=$("actBtn");b.onclick=null;
   const set=(t,en,fn)=>{b.textContent=t;b.disabled=!en;if(fn)b.onclick=fn;};
   if(!account&&activeChain!=="solana"&&basePendingRestore())return set("Connecting wallet…",false);
   if(!account)return set("Connect wallet",true,connect);
   if(walletChainId!==CHAIN.id)return set("Switch to "+CHAIN.name,true,switchNetwork);
+  if(limitOn())return ZxLimit.button(set);
   if(!tokenIn||!tokenOut)return set("Select tokens",false);
   const amt=parsedAmountIn();
   if(amt===null)return set("Enter an amount",false);
@@ -17348,7 +17416,9 @@ function wire(){
      دست نمی‌زنیم. کاوشگر [amount grouping]. */
   $("amtOut").onfocus=()=>{const el=$("amtOut");
     if(GROUPED.test(el.value))el.value=el.value.replace(/,/g,"");};
-  $("amtOut").oninput=()=>{mode="targetOut";scheduleQuote();};
+  $("amtOut").oninput=()=>{if(limitOn())return ZxLimit.fromOut();mode="targetOut";scheduleQuote();};
+  $("modeSwap").onclick=()=>setOrderMode(false);
+  $("modeLimit").onclick=()=>setOrderMode(true);
   $("flipBtn").onclick=()=>{hideSwapDone();const a=tokenIn;tokenIn=tokenOut;tokenOut=a;
     paintToken("in",tokenIn);paintToken("out",tokenOut);
     $("amtIn").value="";$("amtOut").value="";paintBalances();
@@ -17892,7 +17962,11 @@ $("setBtn").addEventListener("click",()=>{$("tourBtn").hidden=!!tokenPage;});
   if(onToken||onExit){activeChain="base";paintSrc();paintSrc2();}
   tokenPage=!!onToken;
   setView(tokenPage?"token":(onExit?"exit":(parseHash().view||"swap")),false);
-  if(!tokenPage&&!onExit)updateSwapViewForChain();
+  if(!tokenPage&&!onExit){
+    updateSwapViewForChain();
+    // تعویضِ Base و Robinhood صفحه را از نو می‌خواند؛ کسی که روی Limit بود همان‌جا بماند
+    try{if(activeChain!=="solana"&&sessionStorage.getItem("zaexa.mode.v1")==="limit")setOrderMode(true);}catch{}
+  }
   if(activeChain==="solana")document.documentElement.removeAttribute("data-bootchain");   // سولانا چیده شد
   if(!tokenPage&&!onExit)setTimeout(tourMaybe,800);   // [first-visit tour]
   /* ⚠️ ترتیب اینجا سرعتِ دیده‌شدن را تعیین می‌کند. خواندنِ خودِ توکن به

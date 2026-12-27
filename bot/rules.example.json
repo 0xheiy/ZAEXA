@@ -1,0 +1,14 @@
+{
+  "chain": "base",
+  "checkEverySeconds": 60,
+  "slippagePct": 1,
+  "exit": "require",
+  "keepEth": "0.002",
+  "maxTradesPerDay": 5,
+  "maxSpendPerDay": { "USDC": "60" },
+  "rules": [
+    { "name": "buy the dip", "pair": "WETH/USDC", "side": "buy", "amount": "20", "priceBelow": "1450", "cooldownMinutes": 720 },
+    { "name": "take profit", "pair": "WETH/USDC", "side": "sell", "amount": "0.01", "priceAbove": "1750", "cooldownMinutes": 720 },
+    { "name": "weekly bitcoin", "pair": "cbBTC/USDC", "side": "buy", "amount": "20", "everyHours": 168 }
+  ]
+}

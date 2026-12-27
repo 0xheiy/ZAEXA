@@ -70,6 +70,20 @@ behave like "no."*
 See the [full API guide](https://zaexa.com/api) for examples, answer meanings and limits; the rate limit is **120 requests per minute per IP**.
 Please credit [Exit check by Zaexa](https://zaexa.com/t/%3Caddress%3E) when displaying a result, replacing `<address>` with the token address.
 
+## Limit orders
+
+On Base and Robinhood Chain the swap card also has a **Limit** mode. It does not use our contract: you sign an order for [CoW Protocol](https://docs.cow.fi) (EIP-712, no gas), your tokens stay in your wallet, and CoW's solvers fill it if the market allows. A fill is not guaranteed.
+
+- Your browser sends the order straight to `api.cow.fi`. Orders are public there, with your wallet address. Nothing of it reaches a server of ours.
+- The approval goes to CoW's Vault Relayer (`0xC92E8bdf79f0507f65a392b0ab4667716BFE0110`), by default for exactly the amount of your open orders.
+- A price more than 3% worse than the market cannot be placed, and without a known market price nothing can.
+
+The code is one file, `web/limit.<hash>.js`, loaded on the first click on Limit.
+
+## Trading bots
+
+[`bot/`](bot/README.md) connects your own bot to Zaexa on Base and Robinhood Chain: price, exit check and swap from your own wallet, plus a small rule bot. It runs on your computer, and it only shows what it would do until you add `--live`.
+
 ## Architecture
 
 **Swap execution has no backend.** Routing, quoting, simulation and signing all
@@ -97,8 +111,10 @@ and "no backend" means little if three other origins can still ship you code.
 ```
 web/index.html            the whole app
 web/ethers.umd.min.<hash>.js  vendored — no third-party script is ever loaded
+web/limit.<hash>.js       limit orders (CoW Protocol), loaded on demand
 web/test/run.py           Playwright suite, builds its harness from index.html
 web/test/stub-ethers.js   fake ethers + synthetic AMM, no network
+bot/                      tools and a sample bot that trade from your own wallet
 contracts/src/            SwapExecutor.sol
 contracts/test/           unit, selector, v2/v3/v4 regression, fork against live Base
 worker/index.js           the /gt price proxy and the /ev event counter

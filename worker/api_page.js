@@ -18,6 +18,7 @@ export const API_BASE_EXAMPLE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"; //
 export const API_SOL_EXAMPLE = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN";  // JUP؛ همان mintِ فهرستِ سولاناییِ web/index.html
 export const API_TELEGRAM = "https://t.me/zaexadex";
 export const API_X = "https://x.com/zaexadex";
+export const API_BOT = "https://github.com/0xheiy/ZAEXA/tree/main/bot"; // پوشه‌ی bot/ همین مخزن؛ ربات روی کامپیوترِ خودِ کاربر اجرا می‌شود
 
 // جمله‌ی توضیحِ هر علت — کلیدها باید دقیقاً REPORT_CAUSES باشند (تستِ worker/test.mjs)؛ علتِ بی‌جمله فقط برچسبِ کارت را نشان می‌دهد.
 export const API_CAUSE_NOTES = Object.freeze({
@@ -127,6 +128,11 @@ export function renderApiPage(opts) {
     '<section class="panel"><h2>Limits</h2>' +
     "<p><strong>" + esc(limit) + " requests " + esc(per) + " per IP.</strong> Over that you get HTTP 429 with <code>retry-after: 60</code>.</p>" +
     '<p>Need more? <a class="go" href="' + API_TELEGRAM + '" target="_blank" rel="noopener">Message us</a> on Telegram or <a class="go" href="' + API_X + '" target="_blank" rel="noopener">X</a>.</p></section>' +
+
+    '<section class="panel" id="bot"><h2>Connect a trading bot</h2>' +
+    '<p>Your own bot can trade through Zaexa on Base and Robinhood Chain. The open source <a class="go" href="' + API_BOT + '" target="_blank" rel="noopener">bot tools</a> get the price for your exact amount from every exchange we use, prove that the token can be sold back, and send the swap from your own wallet. The key stays on your computer: Zaexa never sees it and never holds your funds.</p>' +
+    "<pre>git clone --depth 1 https://github.com/0xheiy/ZAEXA.git\ncd ZAEXA/bot && npm ci\nnode cli.mjs quote USDC WETH 20\nnode cli.mjs run rules.example.json</pre>".replace("&&", "&amp;&amp;") +
+    "<p>Nothing is sent until you add <code>--live</code>. Rules like “buy below this price” are one small file, and <code>--json</code> lets a bot in any language use the same commands. Automated trading can lose money: use a separate wallet that holds only what the bot may spend.</p></section>" +
 
     '<section class="panel"><h2>If you publish the result</h2>' +
     '<p>Please write <strong>Exit check by Zaexa</strong> and link <code>https://zaexa.com/t/&lt;address&gt;</code>.</p>' +
