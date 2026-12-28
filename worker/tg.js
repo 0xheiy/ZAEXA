@@ -181,7 +181,9 @@ function classify(chain, r) {
       : "✓ Sell route quoted" + ne + "." };
   }
   if (v === "sell" && chain === "solana") {
-    if (basis !== "quote") return { outcome: "sell", body: "✓ Passed a simulated buy and sell." };
+    // ۲۹ دسامبر: ادعای «شبیه‌سازی شد» فقط با نشانِ خودِ سرور ("sim")؛ بی‌نشان یعنی نمی‌دانیم، پس فقط همان چیزی که حتماً درست است
+    if (basis === "sim") return { outcome: "sell", body: "✓ Passed a simulated buy and sell." };
+    if (basis !== "quote") return { outcome: "sell", body: "✓ Sell route quoted." };
     return { outcome: "sell", body: "✓ Sell route quoted, not simulated." +
       (goodRet(ret) ? " A $100 sell quote returned " + Math.round(ret) + "%." : "") };
   }

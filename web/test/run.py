@@ -23617,8 +23617,8 @@ async def check_watch_page(p, errors):
         env.gt = gt
 
         # ورودِ مستقیم: از فریمِ اول همان صفحه؛ ★ به سواپ می‌رود (ورودیِ قبلی ندارد). لینکِ ★ِ /pairs همان‌جا می‌رسد و ★ِ دوباره به /pairs برمی‌گردد
-        FIRST = """window.__v = []; (function raf() { const w = document.getElementById('view-watch'), s = document.getElementById('view-swap'), b = document.getElementById('watchBtn');
-            if (w && s && b) window.__v.push([getComputedStyle(w).display !== 'none', getComputedStyle(s).display !== 'none', getComputedStyle(b).boxShadow.includes('inset') && !getComputedStyle(b).boxShadow.startsWith('none')]); requestAnimationFrame(raf); })();"""
+        FIRST = """window.__v = []; (function raf() { const w = document.getElementById('view-watch'), s = document.getElementById('view-swap'), b = document.getElementById('watchBtn'), l = document.getElementById('watchPage');
+            if (w && s && b && l) window.__v.push([getComputedStyle(w).display !== 'none', getComputedStyle(s).display !== 'none', getComputedStyle(b).boxShadow.includes('inset') && !getComputedStyle(b).boxShadow.startsWith('none'), l.getBoundingClientRect().top, w.querySelectorAll('.mwSk').length]); requestAnimationFrame(raf); })();"""
         for h, name in (("#watch", "direct"), ("#swap?watch=1", "the star link of /pairs"), ("#swap?watch=1&chain=robinhood", "the star link on Robinhood")):
             if name == "direct":
                 pg = await env.open(h, vw=390, vh=844, scheme="light", board=False, mob=True, init=[FIRST, we_seed(real, "wp.first")])
@@ -23628,6 +23628,10 @@ async def check_watch_page(p, errors):
             await pg.wait_for_function("() => typeof view !== 'undefined' && view === 'watch' && savedWatchReady", timeout=25000); await pg.wait_for_timeout(300)
             v = await pg.evaluate("() => [window.__v.every(x => x[0] && !x[1]), window.__v.length > 3, location.hash]")
             assert v == [True, True, "#watch?chain=robinhood" if "robinhood" in h else "#watch"], "[watch page] %s: this page from the first frame, never the swap form: %s" % (name, v)
+            if name == "direct":   # ۲۹ دسامبر: با رسیدنِ قیمت‌های Market watch فهرست ۱۰px پایین می‌پرید (روی سایتِ زنده دیده شد)
+                await pg.wait_for_function("() => document.querySelectorAll('#view-watch .watchPair').length === 3 && !document.querySelector('#view-watch .mwSk')", timeout=15000); await pg.wait_for_timeout(150)
+                tp = await pg.evaluate("() => [Math.min(...window.__v.map(x => x[3])), Math.max(...window.__v.map(x => x[3])), window.__v.some(x => x[4] > 0), window.__v.at(-1)[4]]")
+                assert tp[1] - tp[0] <= 0.5 and tp[2:] == [True, 0], "[watch page] the list stays where it is while the prices above it arrive: %s" % tp
             await pg.click("#watchBtn")
             if name == "direct": await pg.wait_for_function("() => view === 'swap'", timeout=25000)
             else: await pg.wait_for_url(origin + "/pairs", timeout=25000)

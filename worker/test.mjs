@@ -2661,6 +2661,46 @@ function isSolidlyReqId(id) { return PROBE_KIND_BY_ID.get(id) === "SOLIDLY"; }
       "simulateTransaction call, got: " + calls.join(","));
   }
 
+  // ۲۹ دسامبر — [sol basis cache] «کوت بود یا شبیه‌سازی» کنارِ خودِ حکم کش می‌شود. زنده دیده شد (BONK): جوابِ اول basis:"quote"
+  // داشت و جوابِ دوم (از کشِ ۵ دقیقه‌ای) نه، پس ربات می‌گفت «Passed a simulated buy and sell.» برای توکنی که فقط کوت شده بود.
+  {
+    const { tokenVerdict } = await import("./index.js");
+    const { verdictText } = await import("./tg.js");
+    const savedFetch = globalThis.fetch, shelf = new Map(), waits = [];
+    const line = (r) => verdictText("solana", r).split("\n")[0];
+    globalThis.caches = { default: { match: async (r) => { const v = shelf.get(r.url); return v ? v.clone() : undefined; }, put: async (r, v) => { shelf.set(r.url, v); } } };
+    try {
+      let ip = 0;
+      const vdOf = async () => await (await call("/vd/" + MINT, { headers: { "cf-connecting-ip": "192.0.2." + (++ip) } }, {})).json();
+      for (const [kind, controlErr, say, shape] of [["quote only", "SUCCESS", "✓ Sell route quoted, not simulated. A $100 sell quote returned 80%.", { basis: "quote", ret: 80 }],
+                                                    ["simulated", "INSTR", "✓ Passed a simulated buy and sell.", {}]]) {
+        shelf.clear();
+        const { fetchImpl, calls } = makeFetch({ legs: makeLegs(), simErr: "SUCCESS", controlErr });
+        globalThis.fetch = fetchImpl;
+        const first = await tokenVerdict(MINT, {}, { waitUntil: (p) => waits.push(p) }, Date.now() + 5000);
+        await Promise.all(waits);
+        const asked = calls.length, second = await tokenVerdict(MINT, {}, {}, Date.now() + 5000), body = await vdOf();
+        ok(first.v === "sell" && JSON.stringify(first) === JSON.stringify(second) && asked > 0 && calls.length === asked,
+           "[sol basis cache] " + kind + ": the second ask gives the very same answer without one upstream call, got " + JSON.stringify([first, second, asked, calls.length]));
+        ok(line(first) === say && line(second) === say, "[sol basis cache] " + kind + ": the bot says what was really done, both times, got " + JSON.stringify([line(first), line(second)]));
+        const { ms, ...rest } = body;
+        ok(typeof ms === "number" && JSON.stringify(rest) === JSON.stringify({ v: "sell", ...shape }), "[sol basis cache] " + kind + ": /vd from the cache, got " + JSON.stringify(body));
+      }
+      // ورودیِ بی‌نشان (از پیش از این تغییر) یا با نشانِ ناشناخته: نه basis، نه ret، نه ادعای شبیه‌سازی
+      globalThis.fetch = async () => { throw new Error("no upstream call may happen on a cache hit"); };
+      for (const entry of [{ verdict: "sell" }, { verdict: "sell", solBasis: "other", solRet: 50 }]) {
+        const key = [...shelf.keys()][0];
+        ok(typeof key === "string" && key.endsWith("/v1/solana/" + MINT), "[sol basis cache] the fixture sits on the real cache key, got " + key);
+        shelf.set(key, new Response(JSON.stringify(entry), { status: 200 }));
+        const r = await tokenVerdict(MINT, {}, {}, Date.now() + 5000), b = await vdOf();
+        ok(r.v === "sell" && r.basis === undefined && r.ret === undefined && line(r) === "✓ Sell route quoted." && !("basis" in b) && !("ret" in b) && b.v === "sell",
+           "[sol basis cache] an entry without a known mark claims nothing more, got " + JSON.stringify([entry, r, b, line(r)]));
+      }
+    } finally { delete globalThis.caches; globalThis.fetch = savedFetch; }
+    console.log("[sol basis cache] a quote-only Solana sell and a simulated one stay what they are when answered from the cache: same object, no upstream call, "
+      + "/vd keeps basis:\"quote\" and ret only for the quoted one (\"sim\" is never printed), the bot sentence matches; unmarked or unknown marks claim only \"Sell route quoted.\"");
+  }
+
   // ج) 🔴 رفت‌وبرگشت موفق می‌شود *و* کنترل (فقط‌فروش) هم به‌تنهایی موفق
   // می‌شود → فی‌پیر از قبل موجودی داشته، پس شبیه‌سازیِ رفت‌وبرگشت هیچ چیزی
   // اثبات نکرد. ۲۷ سپتامبر: این دیگر مستقیم "payer-holds" نمی‌شود — یک
@@ -16096,21 +16136,20 @@ function stripAllowedWording(t) {
       ok(ogTitle(meta) === "USDC · USD Coin — Zaexa", "[meta ds] card title uses the DS symbol and name, got " + ogTitle(meta));
       ok(!/Liquidity|Vol 24h/.test(ogDescription(meta, null, "Base")), "[meta ds] the card description carries no DexScreener numbers");
     });
-    // Base: priceUsd null → حکم بدونِ تماسِ شبکه نامعلوم
+    // Base: قیمتِ قابلِ اعتمادی نیست (جفتِ ۱۰۰ دلاری) → حکم بدونِ تماسِ شبکه نامعلوم. قیمتِ خوب: [ds amount] پایین‌تر
     _cgKeyDownUntil(0);
-    await withFetch((u) => (isDs(u) ? dsOk() : limited()), async () => {
+    await withFetch((u) => (isDs(u) ? new Response(JSON.stringify([pairs[0]]), { status: 200 }) : limited()), async () => {
       const meta = await ogFetchMeta(USDC, { CG_KEY: KEY });
       log.length = 0;
       const v = await ogFetchVerdict(USDC, meta, Date.now() + 2000, { CG_KEY: KEY }, { waitUntil() {} });
-      ok(v === null && log.length === 0, "[meta ds] Base verdict with priceUsd null must be unknown with zero network calls, got " + v + "/" + log.length);
+      ok(meta && meta.src === "ds" && v === null && log.length === 0, "[meta ds] Base verdict without a usable price must be unknown with zero network calls, got " + v + "/" + log.length);
     });
     // سرتاسری از /vd/<addr>
     _cgKeyDownUntil(0);
     await withFetch((u) => (isDs(u) ? dsOk() : limited()), async () => {
       const res = await call("/vd/" + USDC, ipH(), envK);
       const body = await res.json();
-      ok(res.status === 200 && body.v === null, "[meta ds] /vd on DS-only meta must be unknown, got " + JSON.stringify(body));
-      ok(log.every((l) => isCg(l.u) || isGt(l.u) || isDs(l.u)), "[meta ds] no RPC call may happen for a DS-only Base meta, got " + JSON.stringify(log.map((l) => l.u)));
+      ok(res.status === 200 && body.v === null && body.why === "no-amount", "[meta ds] /vd on DS-only meta with the chain unreachable must be unknown, got " + JSON.stringify(body));
     });
     // سولانا: mint دقیق
     _cgKeyDownUntil(0);
@@ -16148,7 +16187,148 @@ function stripAllowedWording(t) {
       ok(r === null && log.every((l) => !isDs(l.u)), "[meta ds] metaMany and the sitemap never call DexScreener");
     });
     _cgKeyDownUntil(0);
-    console.log("[meta ds] both GT paths 429 -> DexScreener identity only (highest-liquidity matching pair; other chains and other base tokens ignored; Base case-insensitive, Solana exact; liquidity/vol24/price/decimals/imageUrl null); card title uses the DS symbol and carries no numbers; Base verdict with null price makes zero network calls and /vd stays unknown; DS failure (500, throw, bad shape, no match) -> meta null; healthy GT never calls DS; metaMany and sitemap never call DS");
+    console.log("[meta ds] both GT paths 429 -> DexScreener identity only (highest-liquidity matching pair; other chains and other base tokens ignored; Base case-insensitive, Solana exact; liquidity/vol24/price/decimals/imageUrl null); card title uses the DS symbol and carries no numbers; a Base verdict without a usable price makes zero network calls and /vd stays unknown; DS failure (500, throw, bad shape, no match) -> meta null; healthy GT never calls DS; metaMany and sitemap never call DS");
+  }
+
+  // ---------- [ds amount] ----------
+  /* ۲۹ دسامبر — GeckoTerminal و کلید ۴۲۹ دادند: مبلغِ ~۱۰۰ دلاری از DexScreener + decimals()ِ خودِ توکن. جفت‌ها از جوابِ واقعیِ
+     ۲۸ دسامبر است (priceUsd رشته، liquidity.usd عدد). زنجیره‌ی ساختگی مبلغِ واقعیِ داخلِ calldata را می‌خواند و با قیمتِ خودش جواب
+     می‌دهد، پس قیمت یا decimalsِ غلط همان‌طور که روی زنجیره دیده می‌شود، در ret می‌نشیند. */
+  {
+    const { DS_AMT_MIN_RET_PCT, _paceBegin, _paceEnd } = idx;
+    const { DS_AMT_MIN_LIQ_USD, DS_AMT_MAX_RATIO } = await import("./og.js");
+    const { fetchVerdict } = await import("./verdict.js");
+    const w = (n) => BigInt(n).toString(16).padStart(64, "0"), st4 = (n) => "0x" + w(n) + w(0) + w(0) + w(0);
+    const BRETT = "0x532f27101965dd16442E59d40670FaF5eBB142E4", CBBTC = "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf", ETH = 1550;
+    const LIVE = [["uniswap", "0.002450", 683751.22], ["aerodrome", "0.002450", 415500.39], ["pancakeswap", "0.002437", 93512.3]];
+    const dsRows = (addr, rows) => rows.map(([dexId, priceUsd, usd]) => ({ chainId: "base", dexId, baseToken: { address: addr, name: "Brett", symbol: "BRETT" },
+      quoteToken: { symbol: "WETH" }, ...(priceUsd === undefined ? {} : { priceUsd }), ...(usd === undefined ? {} : { liquidity: { usd, base: 1, quote: 1 } }) }));
+    const J = (x, status = 200) => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json" } });
+    // زنجیره: price و dec واقعیِ توکن؛ sell=false → هر ردیف ریوِرت؛ decimals → جوابِ دلخواه برای همان یک eth_call
+    const chain = (t) => Object.assign(t, { decCalls: 0, batches: 0, amounts: [], answer: async (o) => {
+      const b = JSON.parse(o.body);
+      if (!Array.isArray(b)) {
+        ok(b.method === "eth_call" && b.params[0].data === "0x313ce567" && b.params[1] === "latest", "[ds amount] the only single call is decimals(), got " + o.body);
+        t.decCalls++;
+        return t.decimals ? t.decimals(o) : J({ jsonrpc: "2.0", id: b.id, result: "0x" + w(t.dec) });
+      }
+      t.batches++;
+      return J(b.map((r) => {
+        if (r.id === 0) return { id: 0, result: st4(Math.round(ETH * 0.01 * 1e6)) };
+        if (r.id !== 1 || t.sell === false) return { id: r.id, error: { code: 3, message: "execution reverted", data: "0x" } };
+        const amt = BigInt("0x" + r.params[0].data.slice(138, 202));
+        t.amounts.push(amt);
+        return { id: 1, result: st4(Math.round(Number(amt) / 10 ** t.dec * t.price * 0.997 / ETH * 1e18)) };
+      }));
+    } });
+    const isRpc = (u) => !isCg(u) && !isGt(u) && !isDs(u);
+    let ip = 100;
+    // یک درخواستِ /vd در دنیایی که GT و کلید هر دو status می‌دهند (پیش‌فرض ۴۲۹)
+    const vd = async (addr, rows, t, { q = "", gt = limited } = {}) => {
+      _cgKeyDownUntil(0);
+      return await withFetch((u, o) => (isDs(u) ? J(dsRows(addr, rows)) : isRpc(u) ? t.answer(o) : gt()), async () =>
+        await (await call("/vd/" + addr + q, { headers: { "cf-connecting-ip": "192.0.2." + (++ip) } }, envK)).json()); // بازه‌ی خودش: ipHِ بالا را به آدرسِ آزمون‌های دیگر نرساند
+    };
+    const same = (b, want) => { const { ms, ...rest } = b; return JSON.stringify(rest) === JSON.stringify(want); };
+    const NOAMT = { v: null, why: "no-amount" };
+
+    // ۱) قیمت و decimals سالم، کوتِ موفق → sell با ret؛ یک decimals و یک batch، بی هیچ تماسِ دیگر
+    let t = chain({ price: 0.00245, dec: 18 }), b = await vd(BRETT, LIVE, t);
+    ok(same(b, { v: "sell", ret: 99.7 }) && t.decCalls === 1 && t.batches === 1, "[ds amount] price source busy: the sell check still runs, got " + JSON.stringify([b, t.decCalls, t.batches]));
+    ok(log.filter((l) => isDs(l.u)).length === 1 && log.length === 5, "[ds amount] one keyed, one free, one DexScreener, one decimals(), one quote batch, got " + JSON.stringify(log.map((l) => l.u)));
+    // GT این توکن را نمی‌شناسد (۴۰۴) ولی DexScreener می‌شناسد → همان مسیر
+    t = chain({ price: 0.00245, dec: 18 }); b = await vd(BRETT, LIVE, t, { gt: () => new Response("{}", { status: 404 }) });
+    ok(same(b, { v: "sell", ret: 99.7 }), "[ds amount] a token GeckoTerminal does not know is checked too, got " + JSON.stringify(b));
+    // نمایش: قیمت و decimals در متای صفحه و کارت همان null می‌مانند
+    _cgKeyDownUntil(0);
+    await withFetch((u) => (isDs(u) ? J(dsRows(BRETT, LIVE)) : limited()), async () => {
+      const m = await ogFetchMeta(BRETT, { CG_KEY: KEY });
+      ok(m.amtUsd === 0.00245 && m.priceUsd === null && m.decimals === null && m.liquidity === null && m.vol24 === null && !/0\.0024|683|Liquidity|Vol/.test(ogTitle(m) + ogDescription(m, "sell", "Base")),
+         "[ds amount] the DexScreener price is never a displayed field, got " + JSON.stringify(m));
+    });
+
+    // ۲) همه‌ی کوت‌ها ریوِرت → هرگز nosell؛ و در کش نمی‌نشیند (قیمتِ غلط = مبلغِ خیلی بزرگ = توکنِ سالمِ «غیرقابلِ فروش»)
+    t = chain({ price: 0.00245, dec: 18, sell: false });
+    ok(await fetchVerdict(BRETT, { priceUsd: 0.00245, decimals: 18 }, { fetchImpl: async (u, o) => t.answer(o) }) === "nosell", "[ds amount] control: this fake chain really proves nosell when asked directly");
+    const shelf = new Map(), verdicts = () => [...shelf.keys()].filter((k) => k.includes("zaexa-verdict"));
+    globalThis.caches = { default: { match: async (r) => { const v = shelf.get(r.url); return v ? v.clone() : undefined; }, put: async (r, v) => { shelf.set(r.url, v); } } };
+    try {
+      b = await vd(BRETT, LIVE, t);
+      ok(same(b, NOAMT) && t.batches >= 2 && verdicts().length === 0, "[ds amount] nosell with a stand-in amount is unknown and never cached, got " + JSON.stringify([b, verdicts()]));
+      t = chain({ price: 0.00245, dec: 18 }); b = await vd(BRETT, LIVE, t);
+      ok(same(b, { v: "sell", ret: 99.7 }) && verdicts().length === 1, "[ds amount] the next request is asked afresh, and its sell is cached, got " + JSON.stringify([b, verdicts()]));
+      b = await vd(BRETT, LIVE, t);
+      ok(same(b, { v: "sell" }) && t.decCalls === 1 && t.batches === 1, "[ds amount] a cached verdict costs neither decimals() nor a quote, got " + JSON.stringify([b, t.decCalls, t.batches]));
+    } finally { delete globalThis.caches; }
+
+    // ۳) decimals خوانده نشد → no-amount، بی‌پرتاب و بی‌کوت؛ اندپوینتِ آویزان مهلت دارد
+    const hang = (o) => new Promise((_, rej) => o.signal.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))));
+    for (const [name, decimals, calls] of [["HTTP 500", () => new Response("x", { status: 500 }), 2], ["a throw", () => { throw new TypeError("down"); }, 2],
+                                           ["a revert", () => J({ jsonrpc: "2.0", id: 1, error: { code: 3, message: "execution reverted" } }), 2], ["0x (not a contract)", () => J({ jsonrpc: "2.0", id: 1, result: "0x" }), 1],
+                                           ["a short word", () => J({ jsonrpc: "2.0", id: 1, result: "0x12" }), 1], ["37", () => J({ jsonrpc: "2.0", id: 1, result: "0x" + w(37) }), 1],
+                                           ["a silent endpoint", hang, 2], ["a body that never ends", () => new Response(new ReadableStream({}), { status: 200 }), 1]]) {
+      t = chain({ price: 0.00245, dec: 18, decimals }); const t0 = Date.now(); b = await vd(BRETT, LIVE, t);
+      ok(same(b, NOAMT) && t.decCalls === calls && t.batches === 0 && Date.now() - t0 < 1200, "[ds amount] decimals() → " + name + ": unknown, no quote, in time, got " + JSON.stringify([b, t.decCalls, t.batches, Date.now() - t0]));
+    }
+
+    // ۴) قیمتِ نامطمئن → no-amount بی‌حتی یک تماسِ زنجیره؛ و مرزها
+    const under = DS_AMT_MIN_LIQ_USD - 1, far = String(0.00245 * (DS_AMT_MAX_RATIO + 0.1)), near = String(0.00245 * (DS_AMT_MAX_RATIO - 0.1));
+    for (const [name, rows] of [["thin best pair", [["uniswap", "0.002450", under]]], ["no liquidity field", [["uniswap", "0.002450"]]], ["no price", [["uniswap", undefined, 5e5]]], ["zero price", [["uniswap", "0", 5e5]]],
+                                ["unreadable price", [["uniswap", "n/a", 5e5]]], ["second pair 3.1x dearer", [LIVE[0], ["aerodrome", far, 5e4]]], ["second pair 3.1x cheaper", [["uniswap", far, 6e5], ["aerodrome", "0.002450", 5e4]]]]) {
+      t = chain({ price: 0.00245, dec: 18 }); b = await vd(BRETT, rows, t);
+      ok(same(b, NOAMT) && t.decCalls === 0 && t.batches === 0, "[ds amount] " + name + " → no amount and no chain call, got " + JSON.stringify([b, t.decCalls, t.batches]));
+    }
+    for (const [name, rows] of [["exactly the floor", [["uniswap", "0.002450", DS_AMT_MIN_LIQ_USD]]], ["a thin pair far off", [LIVE[0], ["x", far, under]]], ["2.9x apart", [LIVE[0], ["aerodrome", near, 5e4]]], ["a second pair without a price", [LIVE[0], ["x", undefined, 5e4], LIVE[2]]]]) {
+      t = chain({ price: 0.00245, dec: 18 }); b = await vd(BRETT, rows, t);
+      ok(same(b, { v: "sell", ret: 99.7 }), "[ds amount] " + name + " is still good enough, got " + JSON.stringify(b));
+    }
+
+    // ۵) هشت رقمِ اعشار: مبلغ = ۱۰۰ دلار از cbBTC
+    t = chain({ price: 48600.94, dec: 8 }); b = await vd(CBBTC, [["uniswap", "48600.94", 28127050.91], ["aero", "48648.013", 6926308.14]], t);
+    ok(same(b, { v: "sell", ret: 99.7 }) && t.amounts[0] === 205757n, "[ds amount] 8 decimals: $100 of cbBTC is 205757 raw units, got " + JSON.stringify([b, String(t.amounts[0])]));
+
+    // ۶) GT سالم → نه DexScreener، نه decimals()
+    t = chain({ price: 1, dec: 6 }); b = await vd(USDC, LIVE, t, { gt: gtBody });
+    ok(same(b, { v: "sell", ret: 99.7 }) && t.decCalls === 0 && log.every((l) => !isDs(l.u)), "[ds amount] a healthy price source changes nothing and adds no call, got " + JSON.stringify([b, t.decCalls, log.map((l) => l.u)]));
+
+    // ۷) گذرِ ساعتی: قیمتِ DexScreener هرگز، صفر تماس
+    _cgKeyDownUntil(0);
+    t = chain({ price: 0.00245, dec: 18 });
+    await withFetch((u, o) => (isDs(u) ? J(dsRows(BRETT, LIVE)) : isRpc(u) ? t.answer(o) : limited()), async () => {
+      const m = await ogFetchMeta(BRETT, { CG_KEY: KEY }); log.length = 0;
+      _paceBegin();
+      try { ok(await ogFetchVerdict(BRETT, m, Date.now() + 2000, {}, { waitUntil() {} }) === null && log.length === 0, "[ds amount] the hourly pass never uses the DexScreener price, got " + log.length + " calls"); } finally { _paceEnd(); }
+      ok(await ogFetchVerdict(BRETT, m, Date.now() + 2000, {}, { waitUntil() {} }) === "sell" && t.decCalls === 1, "[ds amount] control: outside the pass the same meta is enough");
+      // زمانی نمانده → نه decimals، نه کوت
+      t.decCalls = 0; log.length = 0;
+      ok(await ogFetchVerdict(BRETT, m, Date.now() + 300, {}, { waitUntil() {} }) === null && log.length === 0, "[ds amount] no time left: no call at all");
+    });
+
+    // ۸) کنترل با خودِ زنجیره: قیمتِ چند برابر → مبلغِ خیلی کوچک → «برای صد دلار» سنجیده نشده
+    for (const [k, want] of [[1000, NOAMT], [6, NOAMT], [4, { v: "sell", ret: 24.9 }]]) {
+      t = chain({ price: 0.00245, dec: 18 }); b = await vd(BRETT, [["uniswap", String(0.00245 * k), 9e6], ["uniswap", String(0.00245 * k), 8e6]], t);
+      ok(same(b, want) && t.batches === 1, "[ds amount] both DexScreener pairs " + k + "x too dear (sale returns " + (99.7 / k).toFixed(1) + "%, floor " + DS_AMT_MIN_RET_PCT + "%), got " + JSON.stringify(b));
+    }
+
+    // ۹) ابزارِ تشخیص همان مبلغ را می‌گیرد و می‌گوید از کجا آمد یا چرا نشد
+    const probe = async (rows, tt, o) => (await vd(BRETT, rows, tt, { q: "?probe=1", ...o }));
+    b = await probe(LIVE, chain({ price: 0.00245, dec: 18 }));
+    ok(b.v === "sell" && b.amt === "ds" && b.venues.length > 1, "[ds amount] ?probe=1 checks with the same amount, got " + JSON.stringify(b).slice(0, 200));
+    b = await probe([["uniswap", "0.002450", under]], chain({ price: 0.00245, dec: 18 }));
+    ok(b.v === null && b.why === "no-amount" && b.amt === "ds:price", "[ds amount] ?probe=1 names a refused price, got " + JSON.stringify(b).slice(0, 200));
+    b = await probe(LIVE, chain({ price: 0.00245, dec: 18, decimals: () => J({ jsonrpc: "2.0", id: 1, result: "0x" + w(37) }) }));
+    ok(b.v === null && b.amt === "ds:decimals", "[ds amount] ?probe=1 names unusable decimals, got " + JSON.stringify(b).slice(0, 200));
+    b = await probe(LIVE, chain({ price: 1, dec: 6 }), { gt: gtBody });
+    ok(b.v === "sell" && !("amt" in b), "[ds amount] ?probe=1 says nothing about the amount when the price source answered");
+
+    // ۱۰) Robinhood و سولانا دست نخورده‌اند
+    t = chain({ price: 0.00245, dec: 18 }); b = await vd(BRETT, LIVE, t, { q: "?chain=robinhood" });
+    ok(b.v === null && t.decCalls === 0 && log.every((l) => !isDs(l.u)), "[ds amount] Robinhood Chain never asks DexScreener or decimals(), got " + JSON.stringify([b, log.map((l) => l.u)]));
+    ok(pickDsMeta([{ chainId: "solana", baseToken: { address: SOLM, name: "Pump", symbol: "PUMP" }, priceUsd: "0.5", liquidity: { usd: 9e6 } }], SOLM, "solana").amtUsd === null, "[ds amount] Solana needs no amount");
+    _cgKeyDownUntil(0);
+    console.log("[ds amount] price source 429 or 404: /vd quotes $100 worth using the DexScreener price of the deepest pair and the token's own decimals() (8 and 18), one extra call; nosell becomes no-amount and is never cached, "
+      + "a cached sell costs nothing; no usable price (thin, missing, zero, 3.1x apart) makes no chain call; unread decimals (500, throw, revert, 0x, a short word, 37, a silent endpoint, an endless body) stay unknown in time; a sale returning under 20% of the $100 proves nothing; "
+      + "the price is never displayed; healthy source, hourly pass, Robinhood and Solana unchanged; ?probe=1 says where the amount came from");
   }
 
   // ---------- [vd src] ----------

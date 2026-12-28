@@ -786,15 +786,45 @@ async function ogFetchMetaDetail(addr, env, chainKey, asn) {
   /* پشتیبانِ DexScreener — فقط برای کارتِ تک‌توکن (/t/، /og/t، /vd)، هرگز در
      گذرِ گزارش، metaMany، پراکسی یا سایت‌مپ. اعدادِ نقدینگی/حجمِ آن با
      عددِ صفحه (GeckoTerminal) نمی‌خواند (اندازه‌گیری: ۹۹۶k در برابر ۷۲۲k)،
-     پس فقط هویت (نام و نماد) می‌دهد و بقیه null است. وقتی priceUsd و
-     decimals null باشند حکمِ Base صادقانه «نامعلوم» می‌شود؛ حکمِ سولانا
-     هیچ‌کدام را لازم ندارد. تایم‌اوتِ جداگانه؛ بعد از تایم‌اوتِ GT نمی‌رود. */
+     پس فقط هویت (نام و نماد) می‌دهد و بقیه null است؛ حکمِ سولانا
+     هیچ‌کدام را لازم ندارد. تایم‌اوتِ جداگانه؛ بعد از تایم‌اوتِ GT نمی‌رود.
+     ۲۹ دسامبر — چکِ فروشِ Base با همین متا هم اجرا می‌شود: dsAmountMeta. */
   if (!out.meta && out.why !== "meta:timeout") {
     const ds = await dsFetchMeta(addr, ck, env);   // robinhood: dsFetchMeta فقط base/solana را می‌شناسد → null
     if (ds) return { meta: ds, why: null };
   }
   return out;
 }
+
+/* ۲۹ دسامبر — وقتی GeckoTerminal جواب نداده (۴۲۹)، مبلغِ ~۱۰۰ دلاریِ آزمایشِ فروش از دو جای دیگر می‌آید: قیمت از همان جوابِ
+   DexScreener (amtUsd، شرط‌هایش در og.js) و decimals از خودِ توکن با یک eth_call. برمی‌گرداند: همان متا با priceUsd و decimals،
+   فقط برای fetchVerdict؛ خودِ meta که صفحه و کارت نشان می‌دهند دست نمی‌خورد. null = مبلغی نداریم و همه‌چیز مثلِ قبل "no-amount"
+   می‌ماند (قطعی، ریوِرت، "0x"، عددِ بی‌معنا، زمانِ ناکافی). هرگز پرتاب نمی‌کند.
+   در گذرِ ساعتی هرگز: آن‌جا cmcMetaFix هست و بودجه‌ی درخواست تنگ است. */
+const SEL_DECIMALS = "0x313ce567";
+const DS_DECIMALS_TIMEOUT_MS = 400, DS_DECIMALS_CAP_MS = 700; // سقفِ کل جداست: rpcCallBase مهلتش را فقط تا رسیدنِ هدر نگه می‌دارد
+async function dsAmountMeta(addr, meta, env, deadlineAt) {
+  if (!meta || meta.src !== "ds" || meta.amtUsd == null || currentPace()) return null;
+  const left = Math.min(DS_DECIMALS_CAP_MS, deadlineAt == null ? DS_DECIMALS_CAP_MS : deadlineAt - Date.now() - 400); // ۴۰۰: کمترین چیزی که خودِ چک لازم دارد
+  if (left <= 0) return null;
+  let timer;
+  const cap = new Promise((r) => { timer = setTimeout(() => r(null), left); });
+  try {
+    const r = await Promise.race([cap,
+      rpcCallBase("eth_call", [{ to: addr, data: SEL_DECIMALS }, "latest"], DS_DECIMALS_TIMEOUT_MS, undefined, baseRpcsFor(env).slice(0, 2))]);
+    if (!r || !r.ok || typeof r.result !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(r.result)) return null;
+    const decimals = Number(BigInt(r.result));
+    if (sellAmountFrom(meta.amtUsd, decimals) == null) return null; // همان سقفِ ۳۶ رقمِ fetchVerdict
+    return { ...meta, priceUsd: meta.amtUsd, decimals };
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+/* کنترلِ قیمتِ DexScreener با خودِ زنجیره: اگر فروشِ «صد دلار» کمتر از این برگرداند، یا قیمت غلط بوده (مبلغ در اصل خیلی کوچک بوده)
+   یا نمی‌شود فهمید؛ در هر دو حال «برای صد دلار مسیرِ فروش هست» را نسنجیده‌ایم. */
+export const DS_AMT_MIN_RET_PCT = 20;
 
 async function dsFetchMeta(addr, chain, env) {
   if (chain !== "base" && chain !== "solana") return null;
@@ -918,6 +948,10 @@ async function cachedVerdict(cacheKeyPath, computeFn, ctx, out) {
         if (out && body && body.v4Keyed === true) out.v4Keyed = true;
         if (out && body && body.pool === "near-empty") out.pool = "near-empty"; // برچسبِ اندازه‌گیری‌شده کنارِ همان حکمِ کش‌شده می‌ماند
         if (out && body && typeof body.rhRet === "number") out.rhRet = body.rhRet; // فقط مسیرِ Robinhood: ret کنارِ همان sellِ کش‌شده می‌ماند
+        if (out && body && (body.solBasis === "quote" || body.solBasis === "sim")) { // فقط سولانا: این sell کوت بود یا شبیه‌سازی (واژه‌نامه‌ی بسته)
+          out.solBasis = body.solBasis;
+          if (typeof body.solRet === "number") out.solRet = body.solRet;
+        }
         return body && (body.verdict === "sell" || body.verdict === "nosell") ? body.verdict : null;
       }
     }
@@ -933,6 +967,10 @@ async function cachedVerdict(cacheKeyPath, computeFn, ctx, out) {
       if (out && out.v4Keyed === true) stashBody.v4Keyed = true;
       if (out && out.pool === "near-empty") stashBody.pool = "near-empty";
       if (out && typeof out.rhRet === "number") stashBody.rhRet = out.rhRet;
+      if (out && out.solBasis) {
+        stashBody.solBasis = out.solBasis;
+        if (typeof out.solRet === "number") stashBody.solRet = out.solRet;
+      }
       const stash = new Response(JSON.stringify(stashBody), {
         headers: {
           "content-type": "application/json",
@@ -1789,6 +1827,7 @@ async function ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx, metaWhy, m
          ایندکس‌کردن با ctx.waitUntil به پس‌زمینه فرستاده می‌شود تا *همین*
          درخواست هزینه‌اش را نپردازد — فقط درخواستِ بعدیِ همین توکن از
          کلیدهای واقعی بهره می‌برد. */
+      const amtP = dsAmountMeta(addr, meta, env, deadlineAt); // هم‌زمان با خواندنِ KV، تا زمانی اضافه نشود؛ متای عادی → null بی هیچ تماسی
       let v4Keys = [];
       if (env && env.ZX_KV) {
         const entry = await readV4Entry(addr, env);
@@ -1803,9 +1842,16 @@ async function ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx, metaWhy, m
       cacheOut.v4Keyed = v4Keys.length > 0;
       const whyOut = {};
       const retOut = {};
-      const result = await fetchVerdict(addr, meta,
+      const amtMeta = await amtP;
+      const result = await fetchVerdict(addr, amtMeta || meta,
         { deadlineAt, fetchImpl: fetch, rpcs: baseRpcsFor(env), v4Keys, whyOut, retOut });
       baseWhy = whyOut.why;
+      /* 🔴 با مبلغِ DexScreener فقط یک "sell"ِ کنترل‌شده پذیرفته است. قیمتِ غلط یعنی مبلغِ خیلی بزرگ، و مبلغِ خیلی بزرگ یک توکنِ
+         سالم را «غیرقابلِ فروش» نشان می‌دهد؛ پس nosell نامعلوم می‌شود. همین‌جا داخلِ computeFn، تا هرگز در کش ننشیند. */
+      if (amtMeta && (result === "nosell" || (result === "sell" && !(retOut.ret >= DS_AMT_MIN_RET_PCT)))) {
+        baseWhy = "no-amount";
+        return null;
+      }
       ret = retOut.ret;
       if (whyOut.v4Proof === true) cacheOut.v4Proof = true;
       /* ۲۰ نوامبر — برچسبِ «pool: near-empty»: فقط کنارِ یک "sell"ِ تازه‌محاسبه با
@@ -2556,10 +2602,10 @@ async function solNosellVeto(mint, env) {
 
 async function solFetchVerdict(mint, deadlineAt, ctx, env) {
   let why; // فقط computeFn (نه cache hit) آن را پر می‌کند، و فقط وقتی v نهایی null باشد معنا دارد
-  // basis/ret هم فقط از computeFn پر می‌شوند، هرگز از ضربه‌ی کش — همان قاعده‌ی
-  // ret برای Base (بالاتر، ogFetchVerdictDetail): یک "sell"ِ کش‌شده بدونِ
-  // محاسبه‌ی تازه چیزی حدسی برایشان نمی‌گذارد.
-  let basis, ret;
+  /* ۲۹ دسامبر — basis و ret کنارِ خودِ حکم کش می‌شوند (cachedVerdict). پیش از این فقط از محاسبه‌ی تازه می‌آمدند و تا پنج دقیقه
+     بعد هر جوابِ همان mint بی‌نشان بود؛ ربات و صفحه‌ی توکن هم بی‌نشان را «شبیه‌سازی شد» می‌خواندند، در حالی که توکن فقط کوت شده
+     بود (زنده روی BONK، ۲۸ دسامبر). solBasis: "quote" یا "sim"؛ ورودیِ کشِ بی‌نشان → undefined، و ربات برایش ادعای شبیه‌سازی نمی‌کند. */
+  const out = {};
   const v = await cachedVerdict(
     "/v1/solana/" + mint,
     async () => {
@@ -2567,10 +2613,14 @@ async function solFetchVerdict(mint, deadlineAt, ctx, env) {
         { deadlineAt, fetchImpl: fetch, rpcs: solRpcsFor(env), jupBase: VD_SOL_JUP_BASE, payer: VD_SOL_PAYER,
           jupKey: jupKeyFor(env) });
       why = res.why;
-      if (res.basis === "quote") { basis = "quote"; ret = typeof res.ret === "number" ? res.ret : undefined; }
+      if (res.v === "sell") {
+        out.solBasis = res.basis === "quote" ? "quote" : "sim";
+        if (res.basis === "quote" && typeof res.ret === "number") out.solRet = res.ret;
+      }
       return res.v;
     },
     ctx,
+    out,
   );
   /* 🔴 وتو *بعدِ* کش هم اعمال می‌شود — یک "nosell"ِ کش‌شده هم باید همین گیت
      را رد کند، دقیقاً همان انضباطِ گاردِ پوششِ Base بالاتر (ogFetchVerdictDetail).
@@ -2582,7 +2632,7 @@ async function solFetchVerdict(mint, deadlineAt, ctx, env) {
     // ۴ اکتبر — تصمیمِ مالک: nosellِ سولانا (حتی empty-pool) هیچ‌جا منتشر نمی‌شود
     return { v: null, why: "sol:unconfirmed" };
   }
-  return v === null ? { v: null, why: why || "internal" } : { v, basis, ret };
+  return v === null ? { v: null, why: why || "internal" } : { v, basis: out.solBasis, ret: out.solRet };
 }
 
 /* ۱۴ دسامبر — web/index.html یک canonical به /app دارد، ولی Worker همان سند را زیرِ /t/<آدرس>، /exit و
@@ -3385,12 +3435,15 @@ async function diagVerdict(request, url, env, ctx) {
     // ogFetchVerdictDetail بالاتر برای خواندنِ why/v4Proof دارد؛ فیلدهای
     // افزوده‌ی why/errName زیر همان observer را به بیرون قابلِ‌دیدن می‌کنند.
     const whyOut = {};
-    const v = await fetchVerdict(addr, meta,
+    const amtMeta = await dsAmountMeta(addr, meta, env, t0 + OG_BUDGET_MS); // همان مبلغی که مسیرِ واقعی می‌گیرد (ogFetchVerdictDetail)
+    const v = await fetchVerdict(addr, amtMeta || meta,
       { deadlineAt: t0 + OG_BUDGET_MS, fetchImpl: fetch, collect, rpcs: baseRpcsFor(env), v4Keys, whyOut });
     const covered = await baseVenueCovered(addr, env);
     return vdDone(200, {
       v, ms: Date.now() - t0, venues: collect, covered, v4Keys: v4Keys.length,
       why: whyOut.why, errName: whyOut.errName,
+      // فقط وقتی GeckoTerminal جواب نداده: مبلغ از DexScreener ساخته شد ("ds") یا چرا نشد
+      amt: meta && meta.src === "ds" ? (amtMeta ? "ds" : meta.amtUsd == null ? "ds:price" : "ds:decimals") : undefined,
     });
   }
 

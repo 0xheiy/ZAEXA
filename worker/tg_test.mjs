@@ -80,10 +80,15 @@ done("extract");
   ok(!s.includes("nearly empty") && s.startsWith("⚠ No sell route quoted"), "a nosell never takes the label and stays a no");
   s = t("base", { v: null, why: "rpc-down", pool: "near-empty" });
   ok(!s.includes("nearly empty") && s.startsWith("? Could not be checked"), "an unknown verdict never takes the label");
-  s = t("solana", { v: "sell", pool: "near-empty" });
+  s = t("solana", { v: "sell", basis: "sim", pool: "near-empty" });
   ok(!s.includes("nearly empty") && s.startsWith("✓ Passed a simulated buy and sell."), "Solana never takes the label");
-  s = t("solana", { v: "sell" });
-  ok(s.startsWith("✓ Passed a simulated buy and sell."), "sol simulated");
+  s = t("solana", { v: "sell", basis: "sim" });
+  ok(s === "✓ Passed a simulated buy and sell.\n\n" + LAST_LINE, "sol simulated");
+  // ۲۹ دسامبر: بی‌نشان (یا نشانِ ناشناخته) هرگز «شبیه‌سازی شد» نیست — تا دیروز BONKِ کش‌شده همین‌طور خوانده می‌شد
+  for (const basis of [undefined, null, "other"]) {
+    s = t("solana", { v: "sell", basis, ret: 88 });
+    ok(s === "✓ Sell route quoted.\n\n" + LAST_LINE, "a Solana sell without a known mark claims no simulation: " + JSON.stringify(s));
+  }
   s = t("solana", { v: "sell", basis: "quote", ret: 88 });
   ok(!s.includes("simulated buy") && s.startsWith("✓ Sell route quoted, not simulated.") && s.includes("returned 88%"), "sol quote");
   s = t("solana", { v: "sell", basis: "quote", ret: 150 });

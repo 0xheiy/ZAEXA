@@ -113,26 +113,44 @@ export function pickTokenMeta(body) {
    کارت، فقط هویت. اعدادِ نقدینگی و حجمِ DexScreener با عددِ صفحه
    (total_reserve_in_usd در GeckoTerminal) نمی‌خواند (۹۹۶k در برابر ۷۲۲k
    اندازه‌گیری شد)، پس هرگز به‌جای آن عدد نشان داده نمی‌شود: liquidity/vol24/
-   decimals/priceUsd/imageUrl همه null. با priceUsd و decimals برابرِ null حکمِ
-   Base صادقانه «نامعلوم» می‌شود؛ حکمِ سولانا هیچ‌کدام را لازم ندارد.
+   decimals/priceUsd/imageUrl همه null؛ حکمِ سولانا هیچ‌کدام را لازم ندارد.
    فقط جفت‌هایی که chainId و baseToken.address می‌خوانند (Base بدونِ حساسیتِ
-   حروف، سولانا دقیقاً)؛ از بین‌شان بیشترین liquidity.usd. */
+   حروف، سولانا دقیقاً)؛ از بین‌شان بیشترین liquidity.usd.
+   ۲۹ دسامبر — amtUsd (فقط Base): قیمتِ همان جفت، فقط برای ساختنِ مبلغِ ~۱۰۰ دلاریِ آزمایشِ فروش (dsAmountMeta در index.js) و
+   هرگز برای نمایش؛ به همین دلیل نامش priceUsd نیست. پیش از این با هر ۴۲۹ِ GeckoTerminal چکِ فروش اصلاً اجرا نمی‌شد
+   ("no-amount" روی VIRTUAL، BRETT، cbBTC و …). null = قیمتِ قابلِ اعتمادی نیست. */
+export const DS_AMT_MIN_LIQ_USD = 1000; // جفتِ کم‌عمق‌تر از این قیمتِ قابلِ اعتماد نمی‌دهد
+export const DS_AMT_MAX_RATIO = 3;      // همان نسبتِ cmcMetaFix: جفتِ بعدی بیش از این اختلاف داشت → کدام درست است؟ نمی‌دانیم
+function dsAmountPrice(rows) {
+  const priceOf = (p) => { const n = Number(p.priceUsd); return Number.isFinite(n) && n > 0 ? n : null; };
+  const top = priceOf(rows[0].p);
+  if (top === null || rows[0].l < DS_AMT_MIN_LIQ_USD) return null;
+  const next = rows.slice(1).find((r) => r.l >= DS_AMT_MIN_LIQ_USD && priceOf(r.p) !== null);
+  if (next) {
+    const k = priceOf(next.p) / top;
+    if (k > DS_AMT_MAX_RATIO || k < 1 / DS_AMT_MAX_RATIO) return null;
+  }
+  return top;
+}
 export function pickDsMeta(pairs, addr, chain) {
   if (!Array.isArray(pairs) || typeof addr !== "string" || (chain !== "base" && chain !== "solana")) return null;
   const same = (a) => typeof a === "string" &&
     (chain === "base" ? a.toLowerCase() === addr.toLowerCase() : a === addr);
-  let best = null, bestLiq = -1;
+  const rows = [];
   for (const p of pairs) {
     if (!p || p.chainId !== chain || !p.baseToken || !same(p.baseToken.address)) continue;
     const l = p.liquidity && typeof p.liquidity.usd === "number" && Number.isFinite(p.liquidity.usd)
       ? p.liquidity.usd : 0;
-    if (l > bestLiq) { best = p; bestLiq = l; }
+    rows.push({ p, l });
   }
-  if (!best) return null;
+  if (!rows.length) return null;
+  rows.sort((a, b) => b.l - a.l); // پایدار: در تساوی همان اولی
+  const best = rows[0].p;
   const name = ogClean(best.baseToken.name, 48);
   const symbol = ogClean(best.baseToken.symbol, 16);
   if (!name && !symbol) return null;
-  return { name, symbol, liquidity: null, vol24: null, decimals: null, priceUsd: null, imageUrl: null, src: "ds" };
+  return { name, symbol, liquidity: null, vol24: null, decimals: null, priceUsd: null, imageUrl: null, src: "ds",
+    amtUsd: chain === "base" ? dsAmountPrice(rows) : null };
 }
 
 /* ۱۴ اکتبر: متادیتای CoinMarketCap (v1/dex/token) — فقط برای گذرِ ساعتی، وقتی
