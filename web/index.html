@@ -2048,6 +2048,7 @@ footer .fine{max-width:78ch;margin:46px 0 0;font-size:11.5px;color:var(--tx3);li
 .view #srcTx{display:inline!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .view #srcPop{top:42px;width:220px;max-width:calc(100vw - 48px)}
 /* ۲۷ دسامبر، به خواستِ مالک: شبکه‌ی انتخاب‌شده فرورفته است، مثلِ تبِ فعالِ هدر؛ خودِ چیپ هم تا منویش باز است */
+#srcPop .walletAction{border-radius:999px;padding:10px 14px}   /* ۲۸ دسامبر، به خواستِ مالک: قرصی، هم‌شکلِ خودِ دکمه‌ی شبکه */
 #srcPop .walletAction+.walletAction{margin-top:3px}
 #srcPop .walletAction[aria-checked="true"],#srcPop .walletAction[aria-checked="true"]:hover{background:none;color:var(--acc);font-weight:560;box-shadow:inset 2px 2px 5px var(--soft-lo),inset -2px -2px 5px var(--soft-hi)}
 .view #srcMenu #srcChip[aria-expanded="true"]{box-shadow:inset 2px 2px 5px var(--soft-lo),inset -2px -2px 5px var(--soft-hi)}
@@ -9946,7 +9947,7 @@ function paintRouteIdle(){
 /* ۲۶ و ۲۷ دسامبر — سفارشِ لیمیت (CoW) و سفارشِ پیشرفته: حدِ ضرر و حدِ سود (Orbs). کدِ هر کدام در یک فایلِ جداست و فقط با
    اولین کلیک خوانده می‌شود؛ این‌جا فقط لودر و چند قلاب است. تا آن فایل‌ها نیامده‌اند orderUi() همیشه null است، یعنی سواپ
    دست‌نخورده. فایلِ دوم ابزارهایش را از اولی می‌گیرد، پس ترتیبِ فهرست مهم است. */
-const LIMIT_SRC="/limit.0b09b7f8.js",ADV_SRC="/advanced.b3e8cb02.js";
+const LIMIT_SRC="/limit.0b09b7f8.js",ADV_SRC="/advanced.47ae12b6.js";
 const ORDER_MODES={limit:{files:[LIMIT_SRC],name:"Limit orders",ui:()=>window.ZxLimit},adv:{files:[LIMIT_SRC,ADV_SRC],name:"Stop-loss and take-profit orders",ui:()=>window.ZxAdv}};
 const orderUi=()=>window.ZxAdv&&ZxAdv.on()?ZxAdv:window.ZxLimit&&ZxLimit.on()?ZxLimit:null;
 const orderFiles=new Map();
@@ -14152,6 +14153,7 @@ function refreshButton(){
   const b=$("actBtn");b.onclick=null;
   const set=(t,en,fn)=>{b.textContent=t;b.disabled=!en;if(fn)b.onclick=fn;};
   if(!account&&activeChain!=="solana"&&basePendingRestore())return set("Connecting wallet…",false);
+  if(orderUi()&&orderUi().hint&&orderUi().hint(set))return;   // Advanced در جهتِ اشتباه: اول جهت، بعد کیف
   if(!account)return set("Connect wallet",true,connect);
   if(walletChainId!==CHAIN.id)return set("Switch to "+CHAIN.name,true,switchNetwork);
   if(orderUi())return orderUi().button(set);

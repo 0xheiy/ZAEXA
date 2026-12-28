@@ -33195,6 +33195,9 @@ async def check_adv_edges(p, errors):
                 assert "could not be loaded" in st["list"] and "No stop orders" not in st["list"], "[adv edges] an unread list is not an empty one: %s" % st
             await pg.context.close()
 
+        # بی‌کیف، جفتِ پیش‌فرضِ سایت (پرداخت با استیبل): اول جهت گفته می‌شود، بعد «Connect wallet» (زنده دیده شد، ۲۸ دسامبر)
+        pg = await adv_open(b, origin, errs, pair="in=USDC&out=ETH", wallet=False); await pg.click("#modeAdv"); await adv_until(pg, ADV_BTN % "'Switch to sell ETH'", "wrong way round, no wallet"); await pg.click("#actBtn")
+        await adv_until(pg, "() => tokenIn.symbol === 'WETH' && tokenOut.symbol === 'USDC' && $('actBtn').textContent === 'Connect wallet' && !$('actBtn').disabled", "flipped, then the wallet"); await pg.click("#modeSwap"); await pg.click("#flipBtn"); await adv_until(pg, ADV_BTN % "'Connect wallet'", "a plain swap never asks for a direction"); await pg.context.close()
         # خریدن با استیبل حدِ ضرر ندارد: دکمه جهت را برمی‌گرداند
         pg = await adv_open(b, origin, errs, pair="in=USDC&out=ETH"); await pg.click("#modeAdv"); st = await adv_until(pg, ADV_BTN % "'Switch to sell ETH'", "wrong way round"); await pg.click("#actBtn"); st = await adv_until(pg, "() => tokenIn.symbol === 'WETH' && tokenOut.symbol === 'USDC'", "flipped"); assert st["lbl"] == "Sell if 1 WETH is worth", st
         await pg.context.close()
@@ -33256,6 +33259,7 @@ async def check_order_switch(p, errors):
             await pg.click("#modeSwap"); raised = (await pg.evaluate(MENU))["chip"]
             await pg.click("#srcChip"); await pg.mouse.move(2, 2); await pg.wait_for_timeout(260); g = await pg.evaluate(MENU)
             assert g["chip"] == g["ins"] != raised and [x[0] for x in g["opt"] if x[1] == "true"] == ["base"], "[order switch] the network button is pressed in while its menu is open: %s" % g
+            assert await pg.evaluate("() => { const r = (e) => { const b = e.getBoundingClientRect(); return parseFloat(getComputedStyle(e).borderTopLeftRadius) >= b.height / 2; }; return r($('srcChip')) && [...document.querySelectorAll('#srcPop [data-chain]')].every(r); }"), "[order switch] %s: every row of the network menu is a pill like the network button" % scheme
             for ch, on, sh, col in g["opt"]:
                 assert (sh == g["ins"] and col == g["acc"]) if on == "true" else sh == "none", "[order switch] %s: the chosen network is pressed in, the others are flat: %s" % (scheme, g)
             await pg.click('#srcPop [data-chain="robinhood"]'); await pg.wait_for_function("() => activeChain === 'robinhood'", timeout=15000); await pg.click("#srcChip"); await pg.mouse.move(2, 2); await pg.wait_for_timeout(260); g = await pg.evaluate(MENU)

@@ -220,10 +220,12 @@ function sync(){
   S.acct=account;S.orders=null;S.ordersErr=false;S.funds=null;renderOrders();
   if(account){loadOrders();readFunds();}
 }
+// پرداخت با استیبل حدِ ضرر ندارد. این پیش از «Connect wallet» گفته می‌شود: جفتِ پیش‌فرضِ سایت همین جهت است (زنده دیده شد، ۲۸ دسامبر)
+const hint=set=>{if(!tokenIn||!tokenOut||!ready()||selling())return false;set(`Switch to sell ${tokenOut.symbol}`,true,()=>$("flipBtn").click());return true;};
 function button(set){
   if(!tokenIn||!tokenOut)return set("Select tokens",false);
   if(!ready())return set("Pick two different tokens",false);
-  if(!selling())return set(`Switch to sell ${tokenOut.symbol}`,true,()=>$("flipBtn").click());
+  if(hint(set))return;
   const amt=parsedAmountIn();if(amt===null)return set("Enter an amount",false);
   if(S.code[account]==="contract")return set("Smart wallets are not supported yet",false);
   const cfg=cfgOk();if(cfg===false)return set("Paused: Orbs changed its contracts",false);
@@ -409,6 +411,6 @@ function toggle(on){
   if(activeChain!=="solana")scheduleQuote();
   try{poolsFitSoon();}catch{}
 }
-window.ZxAdv={on:()=>S.on,toggle,schedule,sync,button,fromOut:()=>paint(),
+window.ZxAdv={on:()=>S.on,toggle,schedule,sync,button,hint,fromOut:()=>paint(),
   test:{orderOf,typedOrder,digestOf,triggersOf,sameConfig,norm,stateOf,prices,plan,TYPES,REPERMIT,REACTOR,EXECUTOR,ADAPTER,state:S,poll:()=>loadOrders()}};
 })();
