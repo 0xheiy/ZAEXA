@@ -11636,6 +11636,7 @@ async def main():
         await check_chart_extras(p, errors)
         await check_chart_day(p, errors)
         await check_gt_cooldown(p, errors)
+        await check_token_price_source(p, errors)
         await check_rh_swap_live(p, errors)
         await check_rh_exit_check(p, errors)
         await check_rh_token_check(p, errors)
@@ -29829,6 +29830,94 @@ async def check_gt_cooldown(p, errors):
         GT_ROUTE_DEFAULT["on"] = old_route
         await b.close()
     assert not errs, "[gt cooldown] console errors: %s" % errs
+
+
+async def check_token_price_source(p, errors):
+    """[token price source] ۲۸ دسامبر — «PRICE NOW» وقتی قیمتِ GT نمی‌رسد (سهمیه‌ی کوین‌گکو تمام، ۴۲۹) از نمودارِ همان صفحه می‌آید، بی یک درخواستِ
+    تازه. GT هر وقت برسد برنده است؛ نقطه‌ی کهنه‌تر از یک روز، قیمتِ غیرِدلاری و نمودارِ یک توکنِ دیگر هرگز آنجا نمی‌نشیند."""
+    import time as _t
+    AERO, USDC = "0x940181a94a35a4569e4529a3cdfb74e38fd98631", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+    ST = "() => { const x = id => document.getElementById(id), t = x('tk-px'); return {top: t.textContent, src: t.dataset.src || '', chart: x('tk-pxNow').textContent, svg: !!document.querySelector('#tk-plot svg')}; }"
+    DOWN = "window.__STUB_GT_DOWN__ = true;"      # مسیرِ مستقیم هم قطع است؛ پراکسی را env.gt جواب می‌دهد
+
+    def cmc(close=0.0024563376085653533, age=0, status=200):
+        # شکلِ زنده‌ی ۲۸ دسامبر: [t, c, o, h, l, v]
+        t1 = (int(_t.time()) - age) // 900 * 900
+        rows = [[t1 - 900 * (95 - i), close * (1 - (95 - i) * 0.0005), close * 0.999, close * 1.001, close * 0.998, 7.0985] for i in range(96)]
+        return lambda u: (status, {"candles": rows} if status == 200 else {"error": "upstream"})
+    srv, origin = rh_srv()
+    b = await p.chromium.launch()
+    errs = []
+
+    async def page(path, gt, c, extra=None, chart=True, init=(DOWN,)):
+        env = FbEnv(b, origin, errs)
+        env.gt, env.cmc, env.extra = gt, c, extra
+        pg = await env.open(hash_="", path=path, board=False, init=list(init))
+        if chart:
+            await pg.wait_for_selector("#tk-plot svg", timeout=25000)
+        await pg.wait_for_timeout(700)
+        return env, pg
+    busy = lambda path: (429, {"status": {"error_code": 429}})
+    try:
+        env, pg = await page("/t/" + AERO, busy, cmc())
+        st = await pg.evaluate(ST)
+        assert st["top"] == "$0.002456" and st["src"] == "chart" and st["chart"] == "0.002456 USDC", "[token price source] price 429 + a drawn chart: the chart's last price is the price now: %s" % st
+        mine = [u for u in env.cmc_calls if AERO in u.lower()]
+        assert len(mine) == 1 and "tf=1D" in mine[0], "[token price source] the price costs no request of its own: %s" % env.cmc_calls
+        # نمودارِ یک توکنِ دیگر (جفتِ پیش‌فرضِ بوت) هرگز اینجا نمی‌نشیند
+        await pg.evaluate("() => tkPxChart('0x4200000000000000000000000000000000000006', [{t: Date.now() / 1000, c: 1908.85}])")
+        assert (await pg.evaluate(ST))["top"] == "$0.002456", "[token price source] another token's chart must not write this price"
+        await pg.context.close()
+
+        # GT دیر می‌رسد: اول قیمتِ نمودار، بعد قیمتِ GT؛ بارِ بعدیِ نمودار آن را پس نمی‌زند
+        async def late(route, rest, u):
+            if "/tokens/multi/" not in rest:
+                return False
+            await asyncio.sleep(3)
+            await route.fulfill(status=200, content_type="application/json", headers={"x-zaexa-proxy": "t"},
+                                body=_fbj.dumps({"data": [{"attributes": {"address": AERO, "symbol": "AERO", "price_usd": "0.0031", "image_url": "missing.png"}}]}))
+            return True
+        env, pg = await page("/t/" + AERO, lambda path: (404, {}), cmc(), extra=late)
+        await pg.wait_for_function("() => document.getElementById('tk-px').dataset.src === 'gt'", timeout=15000)
+        await pg.evaluate("() => loadChart()")
+        await pg.wait_for_timeout(900)
+        st = await pg.evaluate(ST)
+        assert st["top"] == "$0.003100" and st["src"] == "gt" and st["svg"], "[token price source] GeckoTerminal's own price wins whenever it arrives: %s" % st
+        await pg.context.close()
+
+        for why, path, c, chart in (("a last trade older than a day is not 'now'", "/t/" + AERO, cmc(age=90000), True),
+                                    ("both sources down stays a dash", "/t/" + AERO, cmc(status=502), False),
+                                    ("USDC's chart is priced in ETH, not dollars", "/t/" + USDC, cmc(close=1908.85), True)):
+            env, pg = await page(path, busy, c, chart=chart)
+            if not chart:
+                await pg.wait_for_function("() => /unavailable/.test(document.getElementById('tk-chartMsg').textContent)", timeout=25000)
+            st = await pg.evaluate(ST)
+            assert st["top"] == "—" and st["src"] == "" and st["svg"] == chart, "[token price source] %s: %s" % (why, st)
+            await pg.context.close()
+
+        # سولانا: همان پشتیبان
+        env, pg = await page("/t/" + FB_SOL_WSOL, busy, cmc(close=57.912))
+        st = await pg.evaluate(ST)
+        assert st["top"] == "$57.91" and st["src"] == "chart", "[token price source] the Solana token page falls back the same way: %s" % st
+        await pg.context.close()
+        # Robinhood: فقط GT؛ وقتی خودِ توکن قیمت ندارد ولی نمودار دارد
+        g = rh_gt_token()
+
+        def noprice(path):
+            r = g(path)
+            if path.endswith("/tokens/" + RH_TOK):
+                r[1]["data"]["attributes"]["price_usd"] = None
+            return r
+        env, pg = await page("/t/%s?chain=robinhood" % RH_TOK, noprice, None, init=())
+        st = await pg.evaluate(ST)
+        assert st["top"] == "$0.01950" and st["src"] == "chart", "[token price source] the Robinhood token page falls back the same way: %s" % st
+        await pg.context.close()
+        assert not errs, "[token price source] console errors: %s" % errs
+        print("[token price source] when GeckoTerminal/CoinGecko answers 429 the token page's price now is the last price of its own chart (Base, Solana, Robinhood) with no request of its own; GeckoTerminal's price wins whenever it arrives; "
+              "a point older than a day, a pair priced in ETH, another token's chart, or both sources down stay a dash")
+    finally:
+        await b.close()
+        srv.shutdown()
 
 
 def rh_gt_swap():

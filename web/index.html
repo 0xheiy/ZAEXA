@@ -6188,7 +6188,7 @@ async function loadChart(){
     chartData=data;
     panel("chartMsg").style.display="none";
     if(dated){data.dated=true;data.own=ownMarks();drawChart(data,{tf:rcfg.key,fmt:rcfg.fmt});ownRender();}
-    else{drawChart(data);chartMarks(data,panel("plot"));ownEnsure(data);}
+    else{drawChart(data);chartMarks(data,panel("plot"));ownEnsure(data);if(tokenPage&&priceToken(tokenIn).stable)tkPxChart(tokenOut.address,data);}
     const first=data[0].c,last=data[data.length-1].c;
     panel("pxNow").textContent=fmtPx(last)+" "+tokenIn.symbol;
     const ch=((last-first)/first)*100;
@@ -7160,6 +7160,7 @@ async function solLoadChart(){
     if(!data||data.length<2){chartMsg("Not enough price history for this pair yet.",els);return;}
     els.msgEl.style.display="none";
     drawChart(data,Object.assign({unitSymbol:forTokenPage?null:solInputSymbol(),tf:solTimeframe},els));chartMarks(data,els.plotEl);
+    if(forTokenPage)tkPxChart(mint,data);
     const first=data[0].c,last=data[data.length-1].c;
     if($(tokenPage?"tk-pxNow":"solPxNow"))$(tokenPage?"tk-pxNow":"solPxNow").textContent=fmtPx(last)+(forTokenPage?"":" "+solInputSymbol());
     if($(tokenPage?"tk-pxChg":"solPxChg")){
@@ -10270,6 +10271,21 @@ const VENUE_COLOR={ "uniswap-v2":"#FF007A","uniswap-v3":"#FF007A","uniswap-v4":"
 function fmtRate(r){return r>0&&r<1?r.toLocaleString("en-US",{maximumSignificantDigits:6}):r.toLocaleString("en-US",{maximumFractionDigits:6});}
 /* ۲۱ دسامبر: قیمتِ صفحه‌ی توکن — toPrecision زیرِ ۱e-6 نمایی می‌شد («$1.200e-7») */
 function fmtTkPx(px){return "$"+(px<1?px.toLocaleString("en-US",{minimumSignificantDigits:4,maximumSignificantDigits:4}):px.toLocaleString(undefined,{maximumFractionDigits:2}));}
+/* ۲۸ دسامبر — قیمتِ بالای صفحه‌ی توکن دو منبع دارد: اول price_usdِ GeckoTerminal؛ وقتی نرسید (سهمیه‌ی کوین‌گکو تمام یا ۴۲۹) آخرین نقطه‌ی
+   دلاریِ نمودارِ همین صفحه، که خودش پشتیبانِ CoinMarketCap دارد. درخواستِ تازه‌ای نمی‌رود. قیمتِ GT هر وقت برسد برنده است.
+   نقطه‌ی کهنه‌تر از یک روز «الان» نیست → «—» می‌ماند. فقط برای توکنِ خودِ صفحه: نمودارِ بوت جفتِ پیش‌فرض را می‌کشد. */
+const tkPx={id:"",gt:null,chart:null},tkPxId=a=>/^0x/i.test(String(a))?String(a).toLowerCase():String(a);
+function tkPxPaint(){
+  const src=tkPx.gt!==null?"gt":tkPx.chart!==null?"chart":"",el=$("tk-px");
+  el.textContent=src?fmtTkPx(tkPx[src]):"—";el.dataset.src=src;
+}
+function tkPxOpen(addr){tkPx.id=tkPxId(addr);tkPx.gt=tkPx.chart=null;tkPxPaint();}
+function tkPxPut(src,addr,v){
+  if(!tkPx.id||tkPxId(addr)!==tkPx.id)return;
+  const n=v==null?NaN:Number(v);
+  tkPx[src]=isFinite(n)&&n>0?n:null;tkPxPaint();
+}
+function tkPxChart(addr,data){const p=data[data.length-1];tkPxPut("chart",addr,Date.now()/1000-p.t<86400?p.c:null);}
 function renderPlan(plan,reverse){
   if(!reverse)
     $("amtOut").value=fmtOutField(Number(E.formatUnits(netOfFee(plan.totalOut),tokenOut.decimals)));
@@ -12594,7 +12610,7 @@ async function rhTkChart(addr,seq,sym,pool,side){
     if(seq!==rhTkSeq)return;
     if(data.length<2){chartMsg("Not enough price history for this pair yet.",els);return;}
     els.msgEl.style.display="none";
-    drawChart(data,Object.assign({unitSymbol:null,tf:"1D"},els));chartMarks(data,els.plotEl);
+    drawChart(data,Object.assign({unitSymbol:null,tf:"1D"},els));chartMarks(data,els.plotEl);tkPxChart(addr,data);
     const first=data[0].c,last=data[data.length-1].c,ch=(last-first)/first*100;
     $("tk-pxNow").textContent=fmtPx(last);
     const el=$("tk-pxChg");el.className="chg mono "+(ch>=0?"up":"down");
@@ -12663,7 +12679,7 @@ async function openRhTokenPage(addr){
   paintReportNetwork("robinhood");
   $("tk-trade").hidden=true;$("tk-copy").hidden=true;   // سواپ و لینکِ «بررسی» (حکمِ Base) در فاز ۱ نیستند
   $("tk-chartCard").hidden=false;$("tk-fine").hidden=true;$("tk-grid").style.gridTemplateColumns="";
-  $("tk-sym").textContent="—";$("tk-name").textContent="";$("tk-px").textContent="—";
+  $("tk-sym").textContent="—";$("tk-name").textContent="";tkPxOpen(a);
   $("tk-addr").textContent=shortAddr(a);$("tk-addr").href=RH_EXPLORER+"/token/"+a;
   paintFallbackAvatar($("tk-av"),a,"");
   rhTkCur={address:a,symbol:"",name:""};savedWatchSelection();   // ★ی صفحه‌ی توکن از همین آدرس؛ نماد بعد از GT می‌رسد
@@ -12682,8 +12698,7 @@ async function openRhTokenPage(addr){
   $("tk-sym").textContent=sym;
   $("tk-name").textContent=meta&&typeof meta.name==="string"?meta.name:"";
   if(rhTkCur&&rhTkCur.address===a){rhTkCur={address:a,symbol:sym==="Unknown token"?"":sym,name:meta&&typeof meta.name==="string"?meta.name:""};savedWatchSelection();}
-  const px=meta&&meta.price_usd!=null?Number(meta.price_usd):NaN;
-  $("tk-px").textContent=(isFinite(px)&&px>0)?fmtTkPx(px):"—";
+  tkPxPut("gt",a,meta&&meta.price_usd);
   const av=$("tk-av");av.innerHTML="";paintFallbackAvatar(av,a,sym);
   if(meta&&typeof meta.image_url==="string"&&okLogo(meta.image_url)){
     const img=new Image();img.alt="";img.loading="lazy";img.onload=()=>img.classList.add("on");img.onerror=()=>img.remove();img.src=meta.image_url;av.appendChild(img);
@@ -14427,7 +14442,7 @@ function pageVdReport(token){
   return rep;
 }
 async function openTokenPage(addr){
-  tkFactsSync(addr);
+  tkFactsSync(addr);tkPxOpen(addr);
   const early=pageVdReport({address:addr});if(early)renderSafety(early);
   paintReportNetwork("base");
   activeChain="base";paintSrc();paintSrc2();paintWallet();
@@ -14465,10 +14480,7 @@ async function openTokenPage(addr){
      واقعی معلوم است باید دوباره بخواند، وگرنه سرصفحه‌اش «—» می‌ماند. */
   loadChart();
   renderTokenStats(t);
-  priceUsdOf(t).then(px=>{
-    // قیمت نامعلوم «۰ دلار» نیست. خط تیره یعنی نمی‌دانیم.
-    $("tk-px").textContent=px==null?"—":fmtTkPx(px);
-  }).catch(()=>{});
+  priceUsdOf(t).then(px=>tkPxPut("gt",t.address,px)).catch(()=>{});   // نامعلوم «۰ دلار» نیست: قیمتِ نمودار، وگرنه خط تیره
   runScan(t);
 }
 /* کوت و exit check جدا شدند تا بتوانند *بعد* از دروازه‌ها اجرا شوند بدون
@@ -14676,8 +14688,7 @@ function solPaintTokenMeta(mint,meta){
   const preset=solKnownToken(mint);
   $("tk-sym").textContent=(meta&&meta.symbol)||(preset&&preset.symbol)||"Unknown token";
   $("tk-name").textContent=(meta&&meta.name)||"";
-  const px=meta&&meta.price_usd!=null?Number(meta.price_usd):NaN;
-  $("tk-px").textContent=(isFinite(px)&&px>0)?fmtTkPx(px):"—";
+  tkPxPut("gt",mint,meta&&meta.price_usd);
   paintSolAvatar(meta);
   renderSolStats(meta,undefined,mint);
   if(meta&&Number.isInteger(meta.decimals))solTokenDecimals=meta.decimals;
@@ -14685,7 +14696,7 @@ function solPaintTokenMeta(mint,meta){
   solTokenLogoUrl=(meta&&meta.image_url)||(preset&&preset.logo)||null;
 }
 async function openSolanaTokenPage(mint){
-  tkFactsSync(mint);
+  tkFactsSync(mint);tkPxOpen(mint);
   $("tk-grid").appendChild($("solSafety"));
   $("view-token").appendChild($("solPools"));
   paintReportNetwork("solana");
