@@ -837,7 +837,22 @@ const SHELL_JS = String.raw`
     if (b) b.removeAttribute('aria-busy');
     paintWallet();
   }
+  /* ۲۸ دسامبر — نشستِ کیفِ گوشی، عیناً همان اپ (دلیلش آنجا نوشته): کتابخانه نشست را در IndexedDB نگه می‌دارد، پس رکوردِ
+     کوچکِ خودمان می‌گوید «نشستی هست؟»؛ آدرس را فقط نشستِ واقعی تأیید می‌کند. */
+  var WC_SESSION_KEY = 'zaexa.wc.v1', WC_PEND_MS = 15000;
+  function wcSessionRead(){
+    try{
+      var r = JSON.parse(localStorage.getItem(WC_SESSION_KEY) || 'null');
+      return r && typeof r.address === 'string' && /^0x[0-9a-fA-F]{40}$/.test(r.address) && r.exp * 1000 > Date.now() ? r : null;
+    }catch(e){ return null; }
+  }
+  function wcSessionWrite(address){
+    var e = Number(wcProvider && wcProvider.session && wcProvider.session.expiry);
+    try{ localStorage.setItem(WC_SESSION_KEY, JSON.stringify({ address: address, exp: e > 0 ? e : Math.floor(Date.now() / 1000) + 7 * 86400 })); }catch(e2){}
+  }
+  function wcSessionClear(){ try{ localStorage.removeItem(WC_SESSION_KEY); }catch(e){} }
   function hasWcSession(){
+    if (wcSessionRead()) return true;
     try{
       for (var i = 0; i < localStorage.length; i++){
         var k = localStorage.key(i);
@@ -922,7 +937,7 @@ const SHELL_JS = String.raw`
     return {
       projectId: WC_PROJECT_ID,
       chains: [8453],
-      optionalChains: [8453],
+      optionalChains: [8453, 4663],   // Base و Robinhood در یک تأیید، مثلِ اپ
       showQrModal: showQrModal,
       metadata: {
         name: 'Zaexa',
@@ -932,26 +947,44 @@ const SHELL_JS = String.raw`
       }
     };
   }
+  function wcChains(p){
+    var out = [];
+    try{
+      Object.keys(p.session.namespaces).forEach(function(k){
+        if (k.split(':')[0] !== 'eip155') return;
+        (p.session.namespaces[k].accounts || []).forEach(function(a){ var id = Number(String(a).split(':')[1]); if (id > 0 && out.indexOf(id) < 0) out.push(id); });
+      });
+    }catch(e){}
+    return out;
+  }
+  // شبکه‌ای که در نشست حساب دارد انتخاب می‌شود (محلی، بی‌درخواست به گوشی)؛ وگرنه کتابخانه با «شبکه‌ی پیش‌فرضِ» خودش می‌تواند حسابِ خالی بدهد
+  async function wcSettle(p){
+    var ids = wcChains(p), id = ids.indexOf(8453) >= 0 ? 8453 : ids[0];
+    if (id) try{ await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x' + id.toString(16) }] }); }catch(e){}
+  }
+  var wcHasQr = false;   // نمونه‌ی بازیابی QR ندارد؛ کلیکِ Connect باید نمونه‌ی تازه بسازد وگرنه هیچ پنجره‌ای باز نمی‌شود
   async function restoreWalletConnect(){
     if (!hasWcSession()) return false;
     try{
       var lib = await loadWalletConnect();
-      if (!wcProvider) wcProvider = await lib.EthereumProvider.init(wcInitOptions(false));
-      if (wcProvider.accounts && wcProvider.accounts.length){
+      if (!wcProvider){ wcProvider = await lib.EthereumProvider.init(wcInitOptions(false)); wcHasQr = false; }
+      if (wcChains(wcProvider).length){
         await connectWithProvider(wcProvider, false);
         return !!account;
       }
+      wcSessionClear();   // کتابخانه بالا آمد و نشستی نداشت: از سمتِ کیف بسته شده
     }catch(e){}
     return false;
   }
   async function connectWalletConnect(){
     try{
       var lib = await loadWalletConnect();
-      if (!wcProvider) wcProvider = await lib.EthereumProvider.init(wcInitOptions(true));
-      var accs = await wcProvider.enable();
-      if (!accs || !accs.length) throw new Error('WalletConnect returned no account.');
+      if (!wcProvider || !wcHasQr){ wcProvider = await lib.EthereumProvider.init(wcInitOptions(true)); wcHasQr = true; }
+      await wcProvider.enable();
+      if (!wcChains(wcProvider).length) throw new Error('WalletConnect returned no account.');
+      markDisconnected(false); clearBaseWallet();   // تأیید روی گوشی همان انتخابِ صریح است
       await connectWithProvider(wcProvider, false);
-    }catch(e){ /* بستنِ QR توسط کاربر خطا نیست، انصراف است */ }
+    }catch(e){ /* بستنِ QR توسط کاربر خطا نیست، انصراف است — بی‌صدا نادیده گرفته می‌شود */ }
   }
 
   function paintWallet(){
@@ -997,16 +1030,20 @@ const SHELL_JS = String.raw`
   }
   async function connectWithProvider(provider, requestAccounts, walletKey){
     try{
+      if (provider === wcProvider) await wcSettle(provider);
       var a = await provider.request({ method: requestAccounts ? 'eth_requestAccounts' : 'eth_accounts' });
       if (!a || !a[0]) throw new Error('No wallet account was returned.');
       walletIsRemote = (provider === wcProvider);
-      if (requestAccounts) markDisconnected(false);
+      if (requestAccounts){ markDisconnected(false); wcSessionClear(); }
       walletEip1193 = provider;
       account = a[0];
+      var shown = window.__zxBasePend && window.__zxBasePend.address;   // همان آدرسی که روی دکمه است: حروفِ بزرگ/کوچکش وسطِ کار عوض نشود
+      if (shown && shown.toLowerCase() === String(account).toLowerCase()) account = shown;
       // انتخابِ صریح کلیدِ والت را ذخیره می‌کند (مثل اپ)؛ بازیابیِ بی‌صدا همان کلیدِ ذخیره را پاس می‌دهد؛ WalletConnect کلید ندارد
       if (requestAccounts && walletKey) setBaseWallet(walletKey);
       var sk = provider === wcProvider ? '' : (walletKey || getBaseWallet());
       if (sk) baseSessionWrite(sk, account); else baseSessionClear();
+      if (provider === wcProvider) wcSessionWrite(account);
       baseEndPending();
       paintWallet();
       closeWalletMenu();
@@ -1017,7 +1054,7 @@ const SHELL_JS = String.raw`
   async function connect(){ openWalletPicker(); }
   async function disconnect(){
     markDisconnected(true);
-    clearBaseWallet(); baseSessionClear(); window.__zxBasePend = null;
+    clearBaseWallet(); baseSessionClear(); wcSessionClear(); window.__zxBasePend = null;
     var wasRemote = walletIsRemote, inj = walletEip1193;
     if (wasRemote && wcProvider){ try{ await wcProvider.disconnect(); }catch(e){} wcProvider = null; }
     var revoked = false;
@@ -1131,7 +1168,7 @@ const SHELL_JS = String.raw`
   if (walletOvEl) walletOvEl.onclick = function(e){ if (e.target === walletOvEl) closeWalletPicker(); };
 
   var connectBtnEl = document.getElementById('connectBtn');
-  if (connectBtnEl) connectBtnEl.onclick = function(){ if (!account) connect(); else toggleWalletMenu(); };
+  if (connectBtnEl) connectBtnEl.onclick = function(){ if (!account && window.__zxBasePend) return; if (!account) connect(); else toggleWalletMenu(); };
   var copyAddrBtnEl = document.getElementById('copyAddrBtn');
   if (copyAddrBtnEl) copyAddrBtnEl.onclick = function(e){
     e.stopPropagation();
@@ -1153,7 +1190,7 @@ const SHELL_JS = String.raw`
   // انتخاب کرده (BASE_WALLET_KEY)، بدون حلقه روی همهٔ والت‌ها (ریشهٔ باگِ فانتوم)؛ بعد WalletConnect. ۱۲۰ms صبر برای EIP-6963.
   // اگر کاربر صریحاً قطع کرده بود، هیچ اتصال خودکاری نیست. هر شکست رکوردِ نشست را پاک و چیپ را به «Connect wallet» برمی‌گرداند.
   if (window.__zxBasePend && !window.__zxForceSol){
-    basePendTimer = setTimeout(function(){ basePendTimer = null; if (!account) baseSessionClear(); baseEndPending(); }, BASE_PEND_MS);
+    basePendTimer = setTimeout(function(){ basePendTimer = null; if (!account) baseSessionClear(); baseEndPending(); }, window.__zxBasePend.wc ? WC_PEND_MS : BASE_PEND_MS);
   }
   (async function(){
     if (window.__zxForceSol) return;   // سولانا: نه اسکنِ EIP-6963، نه eth_accounts، نه WalletConnect — بسته‌ی سولانا کارِ خودش را می‌کند
@@ -1268,20 +1305,25 @@ try{(function(){
 })();}catch(e){}
 </script>
 <script>
-/* ۱۱ اکتبر — همتای Base برای اسکریپتِ بالا: رکوردِ تازه‌ی نشستِ Base (zaexa.basesession.v1) + کاربرِ قطع‌نکرده +
-   کلیدِ والتِ ذخیره‌شده (zaexa.base.wallet) برابرِ رکورد + صفحه (گزارش همیشه Base است) ⇒ هدر همان لحظه آدرسِ کوتاه را با aria-busy نشان می‌دهد.
-   فقط نمایش؛ هیچ حسابی از روی رکورد ست نمی‌شود. baseEndPending آن را پایان می‌دهد؛ سقفِ ۴ ثانیه هم دارد. */
+/* ۱۱ اکتبر — همتای EVM برای اسکریپتِ بالا، عیناً همان اپ: رکوردِ تازه‌ی نشستِ کیف (zaexa.basesession.v1) + کاربرِ
+   قطع‌نکرده + کلیدِ والتِ ذخیره‌شده (zaexa.base.wallet) برابرِ رکورد ⇒ هدر همان لحظه آدرسِ کوتاه را با aria-busy
+   نشان می‌دهد. ۲۸ دسامبر: کیفِ گوشی (WalletConnect) کلید ندارد و رکوردِ خودش zaexa.wc.v1 = {address,exp} است.
+   فقط نمایش؛ هیچ حسابی از روی رکورد ست نمی‌شود. baseEndPending آن را پایان می‌دهد؛ سقفِ زمانی هم دارد. */
 try{(function(){
-  if(window.__zxForceSol)return;   // زنجیره‌ی گزارش سولاناست: چیپِ Base هرگز
-  var r=JSON.parse(sessionStorage.getItem("zaexa.basesession.v1")||"null");
-  if(!r||typeof r.key!=="string"||!r.key||typeof r.address!=="string"||typeof r.t!=="number")return;
-  if(!/^0x[0-9a-fA-F]{40}$/.test(r.address))return;
-  var age=Date.now()-r.t;if(!(age<30*60*1000&&age>-60000))return;
-  try{if(localStorage.getItem("zaexa.disconnected")==="1")return;}catch(e){return;}
-  try{if(localStorage.getItem("zaexa.base.wallet")!==r.key)return;}catch(e){return;}
+  if(window.__zxForceSol)return;   // زنجیره‌ی گزارش سولاناست: چیپِ EVM هرگز
+  if(localStorage.getItem("zaexa.disconnected")==="1")return;
+  var ok=function(a){return typeof a==="string"&&/^0x[0-9a-fA-F]{40}$/.test(a);},now=Date.now(),key=localStorage.getItem("zaexa.base.wallet"),p=null;
+  if(key){
+    var r=JSON.parse(sessionStorage.getItem("zaexa.basesession.v1")||"null");
+    if(r&&r.key===key&&ok(r.address)&&typeof r.t==="number"&&now-r.t<30*60*1000&&now-r.t>-60000)p={key:r.key,address:r.address};
+  }else{
+    var w=JSON.parse(localStorage.getItem("zaexa.wc.v1")||"null");
+    if(w&&ok(w.address)&&w.exp*1000>now)p={key:"",address:w.address,wc:1};
+  }
+  if(!p)return;
   var b=document.getElementById("connectBtn");if(!b)return;
-  b.className="chip";b.textContent=r.address.slice(0,6)+"\u2026"+r.address.slice(-4);b.setAttribute("aria-busy","true");
-  window.__zxBasePend={key:r.key,address:r.address};
+  b.className="chip";b.textContent=p.address.slice(0,6)+"\u2026"+p.address.slice(-4);b.setAttribute("aria-busy","true");
+  window.__zxBasePend=p;
 })();}catch(e){}
 </script>
     <div class="pop walletPop" id="walletPop" role="menu" aria-label="Wallet menu">

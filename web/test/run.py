@@ -4668,15 +4668,17 @@ async def check_mobile_compact(p, errors):
             shot = []
             pg = await open_app(origin_new, path, vw=vw, vh=900, scheme=scheme, init=FREEZE, wait=1800)
             await pg.evaluate("window.scrollTo(0,0)")
-            shot.append(await pg.screenshot(full_page=True))
+            # ۲۸ دسامبر: کروم لبه‌ی آیکون‌های هدر را در عکس‌های پشتِ‌سرِهم یکی‌درمیان به دو شکل می‌کشد (روی کامیت‌های قبلی هم)؛ پس دو عکس پیش و دو عکس پس، بی‌ترتیب
+            two = lambda: [pg.screenshot(full_page=True), pg.screenshot(full_page=True)]
+            shot.append(sorted([await x for x in two()]))
             await pg.evaluate(NEUTRAL)
             await pg.wait_for_timeout(150)
-            shot.append(await pg.screenshot(full_page=True))
+            shot.append(sorted([await x for x in two()]))
             await pg.close()
-            compared.append((path, scheme, vw, len(shot[1])))
+            compared.append((path, scheme, vw, len(shot[1][0])))
             assert shot[0] == shot[1], \
                 ("[desktop unchanged] %s %s at %dpx: the mobile tab strip / data-mtab changes the desktop render (%d vs %d bytes)"
-                 % (path, scheme, vw, len(shot[0]), len(shot[1])))
+                 % (path, scheme, vw, len(shot[0][0]), len(shot[1][0])))
     print("[desktop unchanged] /app swap at 1440 and 1000, Base light/dark and Solana, animations off: %d renders byte-identical with and without the mobile tab strip"
           % len(compared))
     srv_new.shutdown()
@@ -9834,10 +9836,10 @@ async def check_ux_dec(p, errors):
         await ctx.close()
         pg = await env.open("#swap?watch=1", vw=390, vh=844, scheme="light", board=False)
         await pg.wait_for_timeout(900)
-        assert await pg.is_visible("#watchPop"), "[ux dec] the star link opens the watchlist"
-        await pg.evaluate("() => { watchPopClose(); watchSurfaceSync(); }")
+        assert await pg.is_visible("#watchPage") and not await pg.is_visible("#watchPop"), "[ux dec] the star link opens the watchlist page on a phone"
+        await pg.evaluate("() => { setView('swap'); watchSurfaceSync(); }")
         await pg.wait_for_timeout(100)
-        assert not await pg.is_visible("#watchPop"), "[ux dec] ...only once"
+        assert not await pg.is_visible("#watchPage"), "[ux dec] ...only once"
         await pg.context.close()
         assert not errs, "[ux dec] console errors: %s" % errs
         print("[ux dec] paste bar opens /t/<address> (EVM, Solana, explorer links, Robinhood) and rejects junk; a token whose $100 sale returns cents is High risk >=90 only when the server check agrees; stocks sort by volume with unknown last and search by name; dead rows on /pairs say See check; the star opens the watchlist from every page; phone footer has two columns with 40px links; no header overlap at 320")
@@ -11654,7 +11656,7 @@ async def main():
         await check_strip_watch_merge(p, errors)
         await check_watch_rail(p, errors)
         await check_watch_popover(p, errors)
-        await check_watch_sheet_mobile(p, errors)
+        await check_watch_page(p, errors)
         await check_watch_single_label(p, errors)
         await check_no_tap_squares(p, errors)
         await check_watch_exit_chips(p, errors)
@@ -11673,6 +11675,8 @@ async def main():
         await check_adv_flow(p, errors)
         await check_adv_edges(p, errors)
         await check_order_switch(p, errors)
+        await check_swap_star_phone(p, errors)
+        await check_wallet_connect(p, errors)
         await check_landing_spacing(p, errors)
         await check_gradient_button_ink(p, errors)
         await check_footer_columns(p, errors)
@@ -12141,8 +12145,8 @@ async def main():
                 const before = p.getBoundingClientRect();
                 const balOutDisplay = getComputedStyle(balOut).display;
                 balOut.textContent = "123.45";
-                const after = p.getBoundingClientRect();
-                return {pillRight: before.right, btnRight: btn.getBoundingClientRect().right,
+                const after = p.getBoundingClientRect(), star = document.getElementById("swapWatch").getBoundingClientRect();
+                return {pillRight: before.right, btnRight: btn.getBoundingClientRect().right, starLeft: star.left, starRight: star.right,
                         balOutDisplay,
                         shift: Math.max(Math.abs(after.left - before.left), Math.abs(after.right - before.right))};
             }""")
@@ -12175,8 +12179,9 @@ async def main():
             "a hidden sell pill must not take space (display=%s)" % sell_pill["hiddenNull"]["display"]
         assert abs(geo1440["pillRight"] - geo1440["btnRight"]) <= 1, \
             "sell pill right edge does not track #tokOutBtn at 1440px: %s" % geo1440
-        assert abs(geo390["pillRight"] - geo390["btnRight"]) <= 1, \
-            "sell pill right edge does not track #tokOutBtn at 390px: %s" % geo390
+        # ۲۸ دسامبر (خواستِ مالک): روی گوشی گوشه‌ی راستِ «You receive» جای ستاره است و پیل چسبیده به چپِ آن می‌نشیند
+        assert abs(geo390["starRight"] - geo390["btnRight"]) <= 1 and abs(geo390["starLeft"] - 8 - geo390["pillRight"]) <= 1, \
+            "the star does not track #tokOutBtn, or the sell pill is not right beside the star, at 390px: %s" % geo390
         assert geo1440["balOutDisplay"] == "none", "#balOut must be display:none at 1440px: %s" % geo1440
         assert geo390["balOutDisplay"] == "none", "#balOut must be display:none at 390px: %s" % geo390
         assert geo1440["shift"] <= 0.5, \
@@ -23465,113 +23470,202 @@ async def check_watch_popover(p, errors):
         srv.shutdown()
 
 
-async def check_watch_sheet_mobile(p, errors):
-    """[watch sheet mobile] ۲۵ اکتبر: تا ۹۴۰px پنلِ #savedWatch همیشه پنهان است؛ دکمه‌ی ★ در هدر جا می‌شود و پاپ‌اوور شیتِ fixed زیرِ هدر است؛ هیچ چیز جابه‌جا نمی‌شود."""
+async def check_watch_page(p, errors):
+    """[watch page] ۲۸ دسامبر (خواستِ مالک): تا ۹۴۰px ★ به‌جای شیت، صفحه‌ی خودِ دیده‌بانی را باز می‌کند — Market watch بالا، فهرست زیرش با اسکرولِ خودِ صفحه،
+    Trade روی هر ردیف. Back به همان فرمِ پُرشده برمی‌گردد، نوارِ پایین پنج تب می‌ماند و هیچ نامِ تازه‌ای به /ev نمی‌رود. دسکتاپ همان پاپ‌اوور است."""
     srv, origin = we_serve()
     b = await p.chromium.launch()
     errs = []
+    AERO, CBBTC, WETH = "0x940181a94a35a4569e4529a3cdfb74e38fd98631", "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf", "0x4200000000000000000000000000000000000006"
+    real = [{"chain": "base", "address": WETH, "symbol": "ETH", "name": "Ether"}, {"chain": "base", "address": AERO, "symbol": "AERO", "name": "Aerodrome"},
+            {"chain": "base", "address": CBBTC, "symbol": "cbBTC", "name": "Coinbase BTC"}, {"chain": "robinhood", "address": RHW_NVDA.lower(), "symbol": "NVDA", "name": "NVIDIA"},
+            {"chain": "solana", "address": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "symbol": "JUP", "name": "Jupiter"}]
+    PAGE = """() => { const q = s => document.querySelector(s), R = e => { const r = e.getBoundingClientRect(); return {l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height}; }, v = q('#view-watch'), card = R(q('#watchPage'));
+        return {view, hash: location.hash, title: document.title, on: getComputedStyle(v).display, swap: getComputedStyle(q('#view-swap')).display, pop: q('#watchPop').hidden, cur: q('#watchBtn').getAttribute('aria-current'), tabs: document.querySelectorAll('#nav .on').length, nav: [...document.querySelectorAll('#nav > *')].filter(e => e.getClientRects().length).length,
+            over: document.documentElement.scrollWidth - innerWidth, side: [card.l - R(q('main')).l, R(q('main')).r - card.r], strip: R(q('#view-watch .watchItems')), card, chain: q('#view-watch .marketWatch').dataset.chain, head: q('#view-watch .watchHeading').textContent,
+            cells: [...document.querySelectorAll('#view-watch .watchPair')].map(e => ({n: e.querySelector('.watchName').firstChild.nodeValue, p: e.querySelector('.watchPrice').textContent, c: e.querySelector('.watchChange').textContent, w: Math.round(R(e).w), cut: e.querySelector('.watchPrice').getBoundingClientRect().right > R(e).r - 3, vis: getComputedStyle(e.querySelector('.av')).display})),
+            rows: [...document.querySelectorAll('#watchPage .wlRow')].map(e => { const st = e.querySelector('.wlRm'), a = e.querySelector('.wlLink'), t = e.querySelector('.wlTrade'), x = e.querySelector('.wlExit'), hit = getComputedStyle(t, '::after');
+                return {sym: e.querySelector('.wlSym').textContent, ch: e.querySelector('.wlChain').textContent, px: e.querySelector('.wlPx').textContent, chg: e.querySelector('.wlChg').textContent, ex: x.textContent, exT: x.title, star: [st.textContent, st.getAttribute('aria-label')], href: a.getAttribute('href'), trade: [t.textContent, t.getAttribute('href'), t.getAttribute('aria-label')],
+                    order: R(st).r <= R(a).l + 7 && R(a).r <= R(t).l && R(t).r <= card.r - 8 && R(st).l >= card.l, sw: R(st).w, sh: R(st).h, th: R(t).h + 12, cutPx: e.querySelector('.wlPx').scrollWidth > e.querySelector('.wlPx').clientWidth + 1}; }),
+            list: getComputedStyle(q('#watchPage .wlList')).overflowY, count: q('#watchPage .savedCount').textContent, badge: q('#watchBadge').textContent, foot: q('footer').getClientRects().length}; }"""
     try:
         env = FbEnv(b, origin, errs)
-        env.gt = wl_gt
-        rows = wl_rows(5)
+        px = {WETH: "1536.79", AERO: "0.3926", CBBTC: "48021.4", RHW_NVDA.lower(): "191.22"}
+
+        def gt(path):
+            if "/tokens/multi/" in path:
+                want = path.split("/tokens/multi/")[1].split("?")[0].split(",")
+                return (200, {"data": [{"id": "x_" + a, "type": "token", "attributes": {"address": a, "symbol": "X", "price_usd": px.get(a.lower(), "0.000008123")}, "relationships": {"top_pools": {"data": [{"id": "p" + a}]}}} for a in want],
+                              "included": [{"id": "p" + a, "type": "pool", "attributes": {"price_change_percentage": {"h24": "-3.2"}}} for a in want]})
+            return None
+        env.gt = gt
         SWAP_TOP = "() => Math.round(document.getElementById('actBtn').closest('.card').getBoundingClientRect().top * 10) / 10"
-        tops = {}
-        for vw in (360, 390, 430):
-            tag = "[watch sheet mobile] %dpx" % vw
-            pg = await env.open("#swap", vw=vw, vh=844, scheme="light", board=False, init=[we_seed(rows, "ws.%d" % vw)])
-            await pg.wait_for_selector("#watchBtn", state="visible", timeout=8000)
-            await pg.wait_for_timeout(1500)
-            g = await pg.evaluate("""() => { const b = document.getElementById('watchBtn'), r = b.getBoundingClientRect(), s = document.getElementById('setBtn').getBoundingClientRect(), h = document.querySelector('header'),
-                logo = document.querySelector('.logo').getBoundingClientRect(), t = document.getElementById('themeBtn').getBoundingClientRect(), c = document.getElementById('connectBtn').getBoundingClientRect();
-                const items = [...document.querySelectorAll('header .hdrRight button, header .hdrRight a')].filter(e => e.getClientRects().length && !e.closest('.pop,.watchPop')).map(e => e.getBoundingClientRect());
-                return {h: r.height, setH: s.height, w: r.width, right: r.right, left: r.left, setLeft: s.left, cy: r.top + r.height / 2, setCy: s.top + s.height / 2, hdrSW: h.scrollWidth, hdrCW: h.clientWidth,
-                        docSW: document.documentElement.scrollWidth, iw: innerWidth, logoR: logo.right, ys: items.map(x => Math.round(x.top + x.height / 2)), hb: h.getBoundingClientRect().bottom, hh: h.getBoundingClientRect().height,
-                        panel: getComputedStyle(document.getElementById('savedWatch')).display, badge: document.getElementById('watchBadge').textContent, label: document.getElementById('watchBtn').getAttribute('aria-label')}; }""")
-            assert g["h"] > 0 and abs(g["h"] - g["setH"]) <= 0.5 and abs(g["cy"] - g["setCy"]) <= 0.5, "%s: the star button is as tall as the other round chips and on the same line: %s" % (tag, g)
-            assert 0 <= g["setLeft"] - g["right"] <= 12 and g["left"] >= g["logoR"], "%s: immediately left of settings, right of the logo: %s" % (tag, g)
-            assert g["hdrSW"] <= g["hdrCW"] and g["docSW"] <= g["iw"], "%s: header and page must not overflow sideways: %s" % (tag, g)
-            assert max(g["ys"]) - min(g["ys"]) <= 1 and g["hh"] < 80, "%s: header items stay on one line: %s" % (tag, g)
-            assert g["panel"] == "none" and g["badge"] == "5" and g["label"] == "Watchlist (5)", "%s: the old in-page panel is hidden, badge and label: %s" % (tag, g)
-            assert await pg.evaluate(WL_COUNT_JS) == 0, "%s: closed -> no visible 'Your watchlist' label" % tag
+        tops, evs = {}, []
+        for vw, scheme in ((360, "dark"), (390, "light"), (430, "light"), (820, "light")):
+            tag = "[watch page] %dpx" % vw
+            env.calls.clear()
+            pg = await env.open("#swap", vw=vw, vh=844, scheme=scheme, board=False, mob=vw < 500, init=[we_seed(real, "wp.%d" % vw)], hook=lambda q: q.on("request", lambda r: evs.append(r.post_data or "") if r.url.endswith("/ev") else None))
+            await pg.wait_for_function("() => savedWatchReady && typeof tokenOut !== 'undefined' && tokenOut", timeout=25000)
+            await pg.wait_for_timeout(1900)
+            g = await pg.evaluate("""() => { const b = document.getElementById('watchBtn'), r = b.getBoundingClientRect(), s = document.getElementById('setBtn').getBoundingClientRect(), h = document.querySelector('header');
+                return {same: r.height === s.height && Math.abs(r.top - s.top) < 1, gap: s.left - r.right, over: h.scrollWidth - h.clientWidth, panel: getComputedStyle(document.getElementById('savedWatch')).display, label: b.getAttribute('aria-label'), strip: document.querySelector('#baseHeroRow > .marketWatch').getClientRects().length}; }""")
+            assert g["same"] and 0 <= g["gap"] <= 12 and g["over"] <= 0 and g["panel"] == "none" and g["label"] == "Watchlist (5)", "%s: the star sits by the settings button: %s" % (tag, g)
+            hidden_strip = [c for c in env.calls if "/tokens/multi/" in c and AERO in c.lower() and "include=top_pools" not in c]
+            assert bool(g["strip"]) == (vw > 720) and bool(hidden_strip) == (vw > 720), "%s: the strip on the swap view is shown above 720px, and only then are its prices asked for: %s %s" % (tag, g, hidden_strip)
             tops[vw] = await pg.evaluate(SWAP_TOP)
-            before = await pg.evaluate(WL_MAIN_RECTS_JS)
+            await pg.fill("#amtIn", "1.5"); before = await pg.evaluate("() => [tokenIn.symbol, tokenOut.symbol, history.length, location.hash]")
             await pg.click("#watchBtn")
-            await pg.wait_for_timeout(700)
-            sh = await pg.evaluate("""() => { const p = document.getElementById('watchPop'), cs = getComputedStyle(p), r = p.getBoundingClientRect(), h = document.querySelector('header').getBoundingClientRect(), x = p.querySelector('.wlClose');
-                const xr = x ? x.getBoundingClientRect() : null, l = p.querySelector('.wlList');
-                return {pos: cs.position, left: r.left, right: document.documentElement.getBoundingClientRect().right - r.right, top: r.top, hb: h.bottom, hgt: r.height, ih: innerHeight, maxH: cs.maxHeight, n: p.querySelectorAll('.wlRow').length, title: p.querySelector('.wlTtl').textContent,
-                        x: !!x, xl: x && x.getAttribute('aria-label'), xw: xr && xr.width, xIn: xr && xr.right <= r.right + 0.5 && xr.left >= r.left, rf: p.querySelector('.wlRefresh').getAttribute('aria-label'), rad: cs.borderRadius, bg: cs.backgroundColor,
-                        exp: document.getElementById('watchBtn').getAttribute('aria-expanded'), exits: p.querySelectorAll('.savedChip').length, rm: p.querySelectorAll('.wlRm').length,
-                        bodyOv: getComputedStyle(document.body).overflow + '/' + getComputedStyle(document.documentElement).overflow, cardBg: getComputedStyle(document.querySelector('#view-swap .card')).backgroundColor}; }""")
-            assert sh["pos"] == "fixed" and abs(sh["top"] - (sh["hb"] + 8)) <= 1, "%s: sheet geometry fixed, top = header bottom + 8: %s" % (tag, sh)
-            ge = await pg.evaluate("""() => { const p = document.getElementById('watchPop').getBoundingClientRect(), c = document.getElementById('actBtn').closest('.card').getBoundingClientRect();
-                return {pl: p.left, pr: p.right, cl: c.left, cr: c.right}; }""")
-            assert abs(ge["pl"] - ge["cl"]) <= 1 and abs(ge["pr"] - ge["cr"]) <= 1, "%s: the sheet's left/right edges equal the swap card's: %s" % (tag, ge)
-            assert sh["hgt"] <= sh["ih"] * 0.7 + 1 and sh["n"] == 5 and sh["title"] == "Your watchlist" and sh["rf"] == "Refresh prices" and sh["exp"] == "true" and sh["exits"] == 5 and sh["rm"] == 5, "%s: sheet content: %s" % (tag, sh)
-            assert sh["x"] and sh["xl"] == "Close watchlist" and sh["xIn"] and sh["xw"] >= 28 and sh["bg"] == sh["cardBg"], "%s: close button in the sheet header, card background: %s" % (tag, sh)
-            assert "hidden" not in sh["bodyOv"], "%s: body scroll is not locked: %s" % (tag, sh["bodyOv"])
-            assert await pg.evaluate(WL_COUNT_JS) == 1, "%s: exactly one visible 'Your watchlist' while open" % tag
-            await pg.evaluate("() => window.scrollTo(0, 150)")
-            await pg.wait_for_timeout(200)
-            assert await pg.evaluate("() => scrollY") > 50, "%s: the page still scrolls while the sheet is open" % tag
-            await pg.evaluate("() => window.scrollTo(0, 0)")
-            await pg.wait_for_timeout(200)
-            after = await pg.evaluate(WL_MAIN_RECTS_JS)
-            assert after["main"] == before["main"] and after["header"] == before["header"], "%s: opening the sheet must not move anything" % tag
-            if vw == 390:
-                await we_shot(pg, "watch-sheet-390-light.png")
-            # بستن: ✕، Escape، لمسِ بیرون
-            await pg.click("#watchPop .wlClose")
-            st = await pg.evaluate("() => [document.getElementById('watchPop').hidden, document.activeElement.id, document.getElementById('watchBtn').getAttribute('aria-expanded')]")
-            assert st == [True, "watchBtn", "false"], "%s: the close button closes and returns focus: %s" % (tag, st)
-            await pg.click("#watchBtn")
-            await pg.keyboard.press("Escape")
-            assert await pg.evaluate("() => document.getElementById('watchPop').hidden"), "%s: Escape closes" % tag
-            await pg.click("#watchBtn")
-            # ۱۵ نوامبر: با ۵ تب، وسطِ نوارِ پایین خودِ تبِ Exit value است — «بیرون» یعنی بالای نوار و زیرِ برگه
-            out_y = await pg.evaluate("() => Math.round(document.getElementById('nav').getBoundingClientRect().top - 24)")
-            assert out_y > (await pg.evaluate("() => document.getElementById('watchPop').getBoundingClientRect().bottom")), "%s: no empty spot between the sheet and the bottom bar" % tag
-            await pg.mouse.click(vw // 2, out_y)
-            assert await pg.evaluate("() => document.getElementById('watchPop').hidden"), "%s: a tap outside closes" % tag
-            await pg.click("#watchBtn")
-            await pg.click('#watchPop .wlRm[aria-label="Remove WA"]')
-            await pg.wait_for_timeout(300)
-            st = await pg.evaluate("() => [document.getElementById('watchPop').hidden, document.querySelectorAll('#watchPop .wlRow').length, document.getElementById('watchBadge').textContent]")
-            assert st == [False, 4, "4"], "%s: removing a row keeps the sheet open: %s" % (tag, st)
+            await pg.wait_for_function("() => [...document.querySelectorAll('#watchPage .wlPx')].every(e => e.textContent !== '—') && [...document.querySelectorAll('#view-watch .watchPrice')].length === 3 && [...document.querySelectorAll('#view-watch .watchPrice')].every(e => e.textContent.startsWith('$'))", timeout=20000)
+            x = await pg.evaluate(PAGE)
+            assert (x["view"], x["hash"], x["on"], x["swap"], x["pop"], x["cur"], x["tabs"], x["nav"], x["title"]) == ("watch", "#watch", "flex", "none", True, "page", 0, 5, "Watchlist — Zaexa"), "%s: the star opens the page, no popover, no tab lit, five tabs: %s" % (tag, x)
+            assert x["over"] <= 0 and abs(x["side"][0] - x["side"][1]) <= 1 and x["strip"]["b"] < x["card"]["t"] and abs(x["strip"]["l"] - x["card"]["l"]) <= 1 and abs(x["strip"]["r"] - x["card"]["r"]) <= 1, "%s: Market watch above the list, same edges, nothing sideways: %s" % (tag, x)
+            assert x["chain"] == "base" and [c["n"] for c in x["cells"]] == ["ETH", "AERO", "cbBTC"] and x["head"] == "Market watch · 24h" and len({c["w"] for c in x["cells"]}) == 1 and not any(c["cut"] for c in x["cells"]) and {c["vis"] for c in x["cells"]} == {"none"}, "%s: three equal cells, prices inside them: %s" % (tag, x["cells"])
+            assert [(r["sym"], r["ch"], r["px"]) for r in x["rows"]] == [("ETH", "Base", "$1,536.79"), ("AERO", "Base", "$0.3926"), ("cbBTC", "Base", "$48,021.4"), ("NVDA", "Robinhood", "$191.22"), ("JUP", "Solana", "$0.000008123")] and {r["chg"] for r in x["rows"]} == {"▼ 3.20%"}, "%s: rows of every network with price and change: %s" % (tag, x["rows"])
+            assert [r["trade"] for r in x["rows"]] == [["Trade", "/app#swap?out=%s&chain=%s" % ("ETH" if r["symbol"] == "ETH" else r["address"], r["chain"]), "Trade " + r["symbol"]] for r in real], "%s: Trade links: %s" % (tag, [r["trade"] for r in x["rows"]])
+            assert x["rows"][3]["href"] == "/t/%s?chain=robinhood" % RHW_NVDA.lower() and {r["ex"] for r in x["rows"]} == {"Not checked yet"} and all(r["star"][0] == "★" and r["star"][1] == "Remove " + r["sym"] for r in x["rows"]), "%s: token links, exit state and the remove star: %s" % (tag, x["rows"])
+            assert all(r["order"] and r["sw"] >= 34 and r["sh"] >= 40 and r["th"] >= 44 and not r["cutPx"] for r in x["rows"]) and x["list"] == "visible" and x["count"] == x["badge"] == "5" and x["foot"], "%s: star, token, Trade in one line with thumb-sized targets: %s" % (tag, x["rows"])
+            assert await pg.evaluate(WL_COUNT_JS) == 1, "%s: one visible 'Your watchlist'" % tag
+            if vw in (360, 390):
+                await we_shot(pg, "watch-page-%d-%s.png" % (vw, scheme))
+            # ★ِ دوباره = Back: همان فرم، همان ورودیِ تاریخچه
+            await pg.click("#watchBtn"); await pg.wait_for_function("() => view === 'swap'", timeout=5000); await pg.wait_for_timeout(150)
+            after = await pg.evaluate("() => [tokenIn.symbol, tokenOut.symbol, history.length, location.hash]")
+            assert after[:2] == before[:2] and after[3] == before[3] and await pg.input_value("#amtIn") == "1.5" and after[2] == before[2] + 1, "%s: pressing the star again goes back to the same filled form: %s %s" % (tag, before, after)
+            await pg.go_forward(); await pg.wait_for_function("() => view === 'watch'", timeout=5000)
+            await pg.go_back(); await pg.wait_for_function("() => view === 'swap'", timeout=5000)
+            assert await pg.input_value("#amtIn") == "1.5" and await pg.get_attribute("#watchBtn", "aria-current") is None, "%s: the phone's Back button does the same" % tag
+            # ستاره‌ی ردیف برمی‌دارد و صفحه می‌ماند
+            await pg.click("#watchBtn"); await pg.click('#watchPage .wlRm[aria-label="Remove JUP"]'); await pg.wait_for_timeout(200)
+            assert await pg.evaluate("() => [view, document.querySelectorAll('#watchPage .wlRow').length, document.getElementById('watchBadge').textContent, document.querySelector('#watchPage .wlStatus').textContent]") == ["watch", 4, "4", "Token removed."], "%s: a row's star removes it and the page stays" % tag
             await pg.context.close()
+        assert not [e for e in evs if "watch" in e] and any("view:swap" in e for e in evs), "[watch page] no new event name reaches /ev: %s" % evs[:6]
+
+        # بدونِ کیف هم Market watch پر است، و قیمتِ بلند در خانه‌ی باریک جا می‌شود
+        pg = await env.open("#watch?chain=solana", vw=360, vh=800, scheme="light", board=False, mob=True, owner=None)
+        await pg.wait_for_function("() => { const p = [...document.querySelectorAll('#view-watch .watchPrice')]; return p.length === 3 && p.every(e => e.textContent.startsWith('$')); }", timeout=20000)
+        x = await pg.evaluate(PAGE)
+        assert [(c["n"], c["p"], c["cut"]) for c in x["cells"]] == [(n, "$0.000008123", False) for n in ("SOL", "JUP", "BONK")] and x["rows"] == [] and x["over"] <= 0, "[watch page] no wallet: Solana's strip still has its prices, long ones inside their cell: %s" % x
+        assert await pg.evaluate("() => [document.querySelector('#watchPage .wlEmpty').textContent, document.querySelector('#watchPage .wlConnect').textContent]") == ["Connect a wallet to use your watchlist.", "Connect wallet"], "[watch page] and the list says what it needs"
+        await pg.context.close()
+        pg = await env.open("#swap", vw=360, vh=800, scheme="light", board=False, mob=True, owner=None)
+        await pg.wait_for_function("() => savedWatchReady && typeof tokenOut !== 'undefined' && tokenOut", timeout=25000); await pg.wait_for_timeout(1900); await pg.click("#watchBtn")
+        await pg.wait_for_function("() => { const p = [...document.querySelectorAll('#view-watch .watchPrice')]; return p.length === 3 && p.every(e => e.textContent.startsWith('$')); }", timeout=6000)
+        await pg.context.close()
+
+        # Trade: همان شبکه درجا، با برگشت به همان جای فهرست
+        many = real[:3] + wl_rows(24)
+        pg = await env.open("#swap?in=ETH&out=USDC", vw=390, vh=700, scheme="light", board=False, mob=True, init=[we_seed(many, "wp.many")])
+        await pg.wait_for_function("() => savedWatchReady && tokenOut && tokenOut.symbol === 'USDC'", timeout=25000); await pg.wait_for_timeout(700)
+        await pg.click("#watchBtn"); await pg.wait_for_timeout(300)
+        tall = await pg.evaluate("() => [document.documentElement.scrollHeight - innerHeight, document.querySelectorAll('#watchPage .wlRow').length, document.querySelector('#watchPage .wlList').scrollHeight - document.querySelector('#watchPage .wlList').clientHeight]")
+        assert tall[0] > 900 and tall[1] == 27 and tall[2] <= 1, "[watch page] a long list scrolls with the page, not inside a box: %s" % tall
+        await pg.evaluate("() => scrollTo(0, 260)"); await pg.wait_for_timeout(120)
+        await pg.click('#watchPage .wlTrade[aria-label="Trade cbBTC"]')
+        await pg.wait_for_function("() => view === 'swap' && tokenOut.symbol === 'cbBTC'", timeout=8000)
+        t = await pg.evaluate("() => [tokenIn.symbol, location.hash, scrollY, document.getElementById('tokOutSym').textContent]")
+        assert t == ["ETH", "#swap", 0, "cbBTC"], "[watch page] Trade puts the token in the form without a reload: %s" % t
+        await pg.go_back(); await pg.wait_for_function("() => view === 'watch'", timeout=5000); await pg.wait_for_timeout(150)
+        assert abs(await pg.evaluate("() => scrollY") - 260) <= 2, "[watch page] Back returns to the same place in the list: %s" % await pg.evaluate("() => scrollY")
+        # توکنی که همین حالا سمتِ «You pay» است: دو سمت جا عوض می‌کنند
+        await pg.click('#watchPage .wlTrade[aria-label="Trade ETH"]')
+        await pg.wait_for_function("() => view === 'swap' && tokenOut.symbol === 'ETH'", timeout=8000)
+        assert await pg.evaluate("() => tokenIn.symbol") == "cbBTC", "[watch page] trading the token you were paying with turns the pair around"
+        # توکنی که خوانده نشد: پیامِ روشن، و فرم همان جفتِ قبلی را نگه می‌دارد. پیش از جواب «Opening…»
+        await pg.wait_for_timeout(700)   # کوتِ معامله‌ی قبلی تمام شود (با مبلغِ خالی اعلان‌ها را پاک می‌کند)
+        await pg.click("#watchBtn"); await pg.evaluate("() => { const real = resolveTokenRef; window.__go = null; resolveTokenRef = async r => { await new Promise(z => { window.__go = z; }); resolveTokenRef = real; return null; }; }")
+        await pg.click('#watchPage .wlTrade[aria-label="Trade WB"]'); await pg.wait_for_timeout(150)
+        o = await pg.evaluate("() => [view, document.getElementById('notices').textContent.trim(), tokenOut.symbol]")
+        await pg.evaluate("() => window.__go()"); await pg.wait_for_timeout(150)
+        o2 = await pg.evaluate("() => [document.getElementById('notices').textContent.trim(), tokenIn.symbol, tokenOut.symbol]")
+        assert o == ["swap", "Opening WB…", "ETH"] and o2[0].startswith("WB could not be opened.") and o2[1:] == ["cbBTC", "ETH"], "[watch page] a token that cannot be read is said so, the form keeps its pair: %s %s" % (o, o2)
+        # خانه‌ی Market watch هم به فرم می‌رود
+        await pg.click("#watchBtn"); await pg.click('#view-watch .watchPair[aria-label="Trade AERO / USDC"]')
+        await pg.wait_for_function("() => view === 'swap' && tokenOut.symbol === 'AERO' && tokenIn.symbol === 'USDC'", timeout=8000)
+        # پیامِ «پر است» و «ذخیره نشد» صفحه را باز می‌کنند
+        await pg.evaluate("(r) => { localStorage.setItem('%s', JSON.stringify(r)); savedWatchRows = savedWatchRead(); savedWatchToggleRow(savedWatchClean({chain: 'base', address: '0x' + 'ab'.repeat(20), symbol: 'NEWX'}), false); }" % WE_KEY, wl_rows(30))
+        await pg.wait_for_timeout(500)
+        full = await pg.evaluate("() => [view, document.querySelector('#watchPage .wlStatus').textContent]")
+        assert full[0] == "watch" and full[1].startswith("Your watchlist is full"), "[watch page] the full-list message is shown on the page: %s" % full
+        await pg.evaluate("() => { setView('swap'); localStorage.setItem('" + WE_KEY + "', JSON.stringify(savedWatchRows.slice(0, 3))); Storage.prototype.setItem = function () { throw new Error('blocked'); }; savedWatchToggleRow(savedWatchClean({chain: 'base', address: '0x' + 'cd'.repeat(20), symbol: 'NEWY'}), false); }")
+        await pg.wait_for_timeout(300)
+        er = await pg.evaluate("() => [view, document.querySelector('#watchPage .wlStatus').textContent]")
+        assert er[0] == "watch" and er[1].startswith("Could not save"), "[watch page] so is the storage error: %s" % er
+        await pg.context.close()
+
+        # رفت‌وبرگشت شبکه و فرم را دست نمی‌زند، حتی اگر هشِ آن صفحه پارامترهای کهنه داشته باشد (سولانا: لینک دوباره اعمال می‌شد)
+        pg = await env.open("#swap?chain=base", vw=390, vh=844, scheme="light", board=False, mob=True, init=[we_seed(real, "wp.back")])
+        await pg.wait_for_function("() => savedWatchReady && typeof tokenOut !== 'undefined' && tokenOut", timeout=25000)
+        await pg.evaluate("() => setChain('solana')"); await pg.wait_for_timeout(300); await pg.fill("#solAmt", "5")
+        await pg.click("#watchBtn"); await pg.wait_for_function("() => view === 'watch'"); await pg.go_back(); await pg.wait_for_function("() => view === 'swap'"); await pg.wait_for_timeout(200)
+        assert await pg.evaluate("() => [activeChain, document.getElementById('solAmt').value]") == ["solana", "5"], "[watch page] coming back keeps the network and the amount: %s" % await pg.evaluate("() => [activeChain, document.getElementById('solAmt').value]")
+        await pg.context.close()
+
+        # Trade روی شبکه‌ی دیگر: بارگذاریِ کامل با همان لینکِ /pairs؛ توکن در فرمِ Robinhood می‌نشیند و Back به فهرست برمی‌گردد
+        env.gt = lambda path: gt(path) or rh_gt_swap()(path)
+        pg = await env.open("#watch", vw=390, vh=844, scheme="light", board=False, mob=True, init=[we_seed(real, "wp.rh")])
+        await pg.wait_for_function("() => view === 'watch' && document.querySelectorAll('#watchPage .wlRow').length === 5", timeout=25000)
+        await pg.click('#watchPage .wlTrade[aria-label="Trade NVDA"]')
+        await pg.wait_for_function("() => typeof activeChain !== 'undefined' && activeChain === 'robinhood' && typeof tokenOut !== 'undefined' && tokenOut && tokenOut.symbol === 'NVDA' && view === 'swap'", timeout=25000)
+        assert await pg.evaluate("() => [tokenIn.symbol, location.pathname + location.hash]") == ["ETH", "/app#swap?out=%s&chain=robinhood" % RHW_NVDA.lower()], "[watch page] a Robinhood row opens Robinhood with the token chosen"
+        await we_connect(pg, WE_OWNER)   # کیفِ آزمایشی در بارگذاریِ تازه از نو وصل می‌شود
+        await pg.go_back(); await pg.wait_for_function("() => view === 'watch'", timeout=8000)
+        env.calls.clear(); await pg.click("#watchPage .wlRefresh"); await pg.wait_for_function("() => document.querySelector('#watchPage .wlStatus').textContent.startsWith('Prices refreshed')", timeout=15000)
+        r = await pg.evaluate(PAGE)
+        assert [x["px"] for x in r["rows"]][:4] == ["$1,536.79", "$0.3926", "$48,021.4", "$191.22"] and r["chain"] == "robinhood" and [c["n"] for c in r["cells"]] == ["ETH", "NVDA", "TSLA"], "[watch page] on Robinhood every row still has its price and the strip is Robinhood's: %s" % r
+        assert not [c for c in env.calls if c.startswith(("networks/base/", "networks/solana/")) and "include=top_pools" not in c], "[watch page] only the list itself may ask another network: %s" % env.calls
+        await pg.context.close()
+        env.gt = gt
+
+        # ورودِ مستقیم: از فریمِ اول همان صفحه؛ ★ به سواپ می‌رود (ورودیِ قبلی ندارد). لینکِ ★ِ /pairs همان‌جا می‌رسد و ★ِ دوباره به /pairs برمی‌گردد
+        FIRST = """window.__v = []; (function raf() { const w = document.getElementById('view-watch'), s = document.getElementById('view-swap'), b = document.getElementById('watchBtn');
+            if (w && s && b) window.__v.push([getComputedStyle(w).display !== 'none', getComputedStyle(s).display !== 'none', getComputedStyle(b).boxShadow.includes('inset') && !getComputedStyle(b).boxShadow.startsWith('none')]); requestAnimationFrame(raf); })();"""
+        for h, name in (("#watch", "direct"), ("#swap?watch=1", "the star link of /pairs"), ("#swap?watch=1&chain=robinhood", "the star link on Robinhood")):
+            if name == "direct":
+                pg = await env.open(h, vw=390, vh=844, scheme="light", board=False, mob=True, init=[FIRST, we_seed(real, "wp.first")])
+            else:
+                pg = await env.open("", vw=390, vh=844, scheme="light", board=False, mob=True, path="/pairs", init=[FIRST, we_seed(real, "wp.first")])
+                await pg.goto(origin + "/app" + h)
+            await pg.wait_for_function("() => typeof view !== 'undefined' && view === 'watch' && savedWatchReady", timeout=25000); await pg.wait_for_timeout(300)
+            v = await pg.evaluate("() => [window.__v.every(x => x[0] && !x[1]), window.__v.length > 3, location.hash]")
+            assert v == [True, True, "#watch?chain=robinhood" if "robinhood" in h else "#watch"], "[watch page] %s: this page from the first frame, never the swap form: %s" % (name, v)
+            await pg.click("#watchBtn")
+            if name == "direct": await pg.wait_for_function("() => view === 'swap'", timeout=25000)
+            else: await pg.wait_for_url(origin + "/pairs", timeout=25000)
+            await pg.context.close()
+        # ★ پیش از رسیدنِ روتر (اینترنتِ کند، ethers هنوز در راه): صفحه بسته می‌شود، نه این‌که خودش را دوباره باز کند
+        pg = await env.open("#watch", vw=390, vh=844, scheme="light", board=False, mob=True, init=[we_seed(real, "wp.slow")])
+        await pg.wait_for_function("() => typeof view !== 'undefined' && view === 'watch' && savedWatchReady", timeout=25000)
+        await pg.evaluate("() => { view = 'swap'; document.documentElement.setAttribute('data-boot-view', 'watch'); }"); await pg.click("#watchBtn"); await pg.wait_for_timeout(200)
+        assert await pg.evaluate("() => [view, location.hash, document.documentElement.hasAttribute('data-boot-view'), getComputedStyle(document.getElementById('view-swap')).display !== 'none', history.state]") == ["swap", "#swap", False, True, None], "[watch page] the star also closes the page while the app is still loading"
+        await pg.context.close()
+        # از صفحه‌ی توکن: ★ می‌رود و ★ِ دوباره به همان صفحه‌ی توکن برمی‌گردد
+        pg = await env.open("", vw=390, vh=844, scheme="light", board=False, mob=True, path="/t/" + AERO, init=[we_seed(real, "wp.tok")])
+        await pg.wait_for_function("() => typeof tokenPage !== 'undefined' && tokenPage && savedWatchReady && view === 'token'", timeout=25000); await pg.wait_for_timeout(500)
+        await pg.click("#watchBtn"); await pg.wait_for_function("() => view === 'watch' && location.pathname + location.hash === '/app#watch'", timeout=8000)
+        await pg.click("#watchBtn"); await pg.wait_for_function("() => location.pathname.startsWith('/t/') && typeof tokenPage !== 'undefined' && tokenPage", timeout=25000)
+        await pg.context.close()
+
+        # دسکتاپ بی‌تغییر: پاپ‌اوور؛ لینکِ ‎#watch همان‌جا پاپ‌اوور را باز می‌کند. تبلتی که وسطِ کار خوابانده شود صفحه را نگه می‌دارد
+        for h in ("#swap?watch=1", "#watch"):
+            pg = await env.open(h, vw=1280, vh=900, scheme="light", board=False, init=[we_seed(real, "wp.desk")])
+            await pg.wait_for_selector("#watchPop .wlRow", state="visible", timeout=25000)
+            d = await pg.evaluate("() => [view, getComputedStyle(document.getElementById('view-watch')).display, getComputedStyle(document.getElementById('view-swap')).display !== 'none', document.querySelectorAll('#watchPop .wlTrade, #watchPop .wlClose').length, document.querySelector('#watchPop .wlRm').textContent, document.getElementById('watchBtn').getAttribute('aria-expanded')]")
+            assert d == ["swap", "none", True, 0, "✕", "true"], "[watch page] desktop %s: the popover over the swap view, as before: %s" % (h, d)
+            await pg.context.close()
+        pg = await env.open("#swap", vw=820, vh=1100, scheme="light", board=False, init=[we_seed(real, "wp.turn")])
+        await pg.wait_for_function("() => savedWatchReady", timeout=25000); await pg.wait_for_timeout(500); await pg.click("#watchBtn")
+        await pg.set_viewport_size({"width": 1180, "height": 820}); await pg.wait_for_timeout(300)
+        assert await pg.evaluate("() => [view, document.getElementById('watchPop').hidden, Math.round(document.getElementById('watchPage').getBoundingClientRect().width)]") == ["watch", True, 640], "[watch page] a turned tablet keeps the page"
+        await pg.click("#watchBtn"); await pg.wait_for_function("() => view === 'swap'", timeout=5000)
+        await pg.context.close()
         # جای کارتِ سواپ با ۰ و ۲۰ توکن یکی است
         for n in (0, 20):
-            pg = await env.open("#swap", vw=390, vh=844, scheme="light", board=False, init=[we_seed(wl_rows(n), "wt.%d" % n)] if n else None)
-            await pg.wait_for_selector("#watchBtn", state="visible", timeout=8000)
-            await pg.wait_for_timeout(1500)
-            tops["n%d" % n] = await pg.evaluate(SWAP_TOP)
-            await pg.context.close()
-        assert tops["n0"] == tops["n20"] == tops[390], "[watch sheet mobile] the swap card top is identical with 0 and 20 watched tokens: %s" % tops
-        # فهرست بلند: سقفِ ۷۰vh و اسکرولِ داخلی
-        pg = await env.open("#swap", vw=390, vh=700, scheme="light", board=False, init=[we_seed(wl_rows(30), "wl.30")])
-        await pg.wait_for_selector("#watchBtn", state="visible", timeout=8000)
-        await pg.click("#watchBtn")
-        await pg.wait_for_timeout(500)
-        mh = await pg.evaluate("() => { const p = document.getElementById('watchPop'), l = p.querySelector('.wlList'); return [p.getBoundingClientRect().height, innerHeight, l.scrollHeight > l.clientHeight + 5, getComputedStyle(l).overflowY]; }")
-        assert mh[0] <= mh[1] * 0.7 + 1 and mh[2] and mh[3] == "auto", "[watch sheet mobile] 30 tokens: max-height 70vh with an internal scroll: %s" % mh
-        await pg.keyboard.press("Escape")
-        # پیامِ پُربودن: شیت را باز می‌کند
-        await pg.evaluate("() => { savedWatchToggleRow(savedWatchClean({chain: 'base', address: '0x' + 'ab'.repeat(20), symbol: 'NEWX'}), false); }")
-        await pg.wait_for_timeout(300)
-        full = await pg.evaluate("() => [document.getElementById('watchPop').hidden, document.querySelector('#watchPop .wlStatus').textContent]")
-        assert full[0] is False and full[1].startswith("Your watchlist is full"), "[watch sheet mobile] the full-list message opens the sheet: %s" % full
-        await pg.context.close()
-        # خطای ذخیره‌سازی: شیت را باز می‌کند
-        pg = await env.open("#swap", vw=390, vh=844, scheme="light", board=False, init=[we_seed(rows, "wb.1")])
-        await pg.wait_for_selector("#watchBtn", state="visible", timeout=8000)
-        await pg.wait_for_timeout(1200)
-        await pg.evaluate("() => { Storage.prototype.setItem = function () { throw new Error('blocked'); }; savedWatchToggleRow(savedWatchClean({chain: 'base', address: '0x' + 'cd'.repeat(20), symbol: 'NEWY'}), false); }")
-        await pg.wait_for_timeout(300)
-        er = await pg.evaluate("() => [document.getElementById('watchPop').hidden, document.querySelector('#watchPop .wlStatus').textContent]")
-        assert er[0] is False and er[1].startswith("Could not save"), "[watch sheet mobile] the storage-error message opens the sheet: %s" % er
-        await pg.context.close()
-        assert not errs, "[watch sheet mobile] console errors: %s" % errs
-        print("[watch sheet mobile] at 360, 390 and 430 the in-page #savedWatch panel is hidden and the header star (same height and line as settings, no header/page overflow) opens a fixed sheet (left/right = the swap card's edges, top = header bottom + 8, <=70vh with internal scroll, card style, 'Close watchlist' button) that closes with the button, Escape and an outside tap, leaves body scroll alone and moves nothing; full-list and storage-error messages open it; swap card top identical with 0 and 20 tokens (%s)" % tops)
+            pg = await env.open("#swap", vw=390, vh=844, scheme="light", board=False, mob=True, init=[we_seed(wl_rows(n), "wt.%d" % n)] if n else None)
+            await pg.wait_for_selector("#watchBtn", state="visible", timeout=8000); await pg.wait_for_timeout(1500)
+            tops["n%d" % n] = await pg.evaluate(SWAP_TOP); await pg.context.close()
+        assert tops["n0"] == tops["n20"] == tops[390], "[watch page] the swap card top is identical with 0 and 20 watched tokens: %s" % tops
+        assert not errs, "[watch page] console errors: %s" % errs
+        print("[watch page] at 360, 390, 430 and 820 the header star opens the watchlist as its own page: Market watch in three equal cells, then every row (all networks) with star, token link, exit state, price, change and Trade; the star again, or Back, returns to the filled swap form; Trade works in place, on another network and for the token being paid; long lists scroll with the page and Back returns to the same place; first frame is right for #watch and the /pairs star link; desktop keeps the popover; no new /ev name")
     finally:
         await b.close()
         srv.shutdown()
@@ -24061,9 +24155,9 @@ async def check_header_star_parity(p, errors):
                 await pg.click("#watchBtn")
                 await pg.mouse.move(2, vh - 2)
                 await pg.wait_for_timeout(450)
-                assert await pg.get_attribute("#watchBtn", "aria-expanded") == "true", "%s: the watchlist did not open" % tag
+                assert (await pg.get_attribute("#watchBtn", "aria-current") == "page") if vw == 390 else (await pg.get_attribute("#watchBtn", "aria-expanded") == "true"), "%s: the watchlist did not open" % tag
                 open_w = await pg.evaluate(LOOK, "watchBtn")
-                assert open_w == open_s, "%s: ★ must stay pressed like #setBtn while the popover/sheet is open:\n  star %s\n  gear %s" % (tag, open_w, open_s)
+                assert open_w == open_s, "%s: ★ must stay pressed like #setBtn while the popover/page is open:\n  star %s\n  gear %s" % (tag, open_w, open_s)
                 assert open_w != closed_w, "%s: the pressed look must differ from the closed look" % tag
                 if vw == 390 and scheme == "light":
                     # تنظیمات هم باز و دیده شود (عکس)
@@ -25090,7 +25184,7 @@ async def check_swap_star_raised(p, errors):
             for theme in ("dark", "light"):
                 tag = "[swap star raised] %d %s" % (width, theme)
                 pg = await env.open("#swap", vw=width, vh=height, scheme=theme, board=False)
-                # ۲۷ دسامبر: در گوشی جای این ستاره را Swap | Limit | Advanced گرفت؛ همان ستاره در کارتِ Exit check است و همان‌جا سنجیده می‌شود
+                # گوشی: این ستاره از ۲۸ دسامبر در کادرِ «You receive» است ([swap star phone])؛ اینجا همتایش در کارتِ Exit check سنجیده می‌شود
                 phone = width <= 430
                 sid = "baseWatch" if phone else "swapWatch"
 
@@ -25101,7 +25195,7 @@ async def check_swap_star_raised(p, errors):
                     if phone:
                         await pg.evaluate("id => document.getElementById(id).scrollIntoView({block: 'center'})", sid); await pg.wait_for_timeout(200)
                 await ready()
-                assert await pg.is_visible("#swapWatch") == (not phone), "%s: the header star is only on wider screens" % tag
+                assert await pg.evaluate("() => [!!swapWatch.closest('.legTop'), !!swapWatch.closest('#swapNetworkBar')]") == [phone, not phone] and await pg.is_visible("#swapWatch"), "%s: the star is in the card's top row, on phones in 'You receive'" % tag
                 star, chip = await pg.evaluate(look, sid), await pg.evaluate(look, "srcChip")
                 assert (star["bg"], star["shadow"]) == (chip["bg"], chip["shadow"]), "%s: raised background/shadow must match srcChip: %s %s" % (tag, star, chip)
                 assert star["w"] == star["h"] == 32 and star["radius"] in ("50%", "16px") and star["glyph"] == "☆", "%s: keep round geometry and icon" % tag
@@ -25403,7 +25497,7 @@ async def check_review_1222(p, errors):
         ti = await pg.evaluate("() => { document.title = 'AERO — x · Zaexa'; setView('swap'); const o = [document.title]; setView('exit'); o.push(document.title); setView('faq'); o.push(document.title); return o; }")
         assert ti == ["Zaexa", "Exit value — Zaexa", "Zaexa"], "[review 1222 title] %s" % ti
         mr = await pg.evaluate("""async () => { const f = fetchSolMeta, tp = tokenPage; let n = 0; const M = 'So11111111111111111111111111111111111111112', id = x => document.getElementById(x).textContent;
-            tokenPage = true; solMintCur = M; $('tk-px').textContent = '—'; fetchSolMeta = async () => { n++; return {symbol: 'SOL', name: 'Wrapped SOL', price_usd: '57.9', decimals: 9}; };
+            tokenPage = true; solMintCur = M; tkPxOpen(M); fetchSolMeta = async () => { n++; return {symbol: 'SOL', name: 'Wrapped SOL', price_usd: '57.9', decimals: 9}; };
             try { solMetaWait = M; gtCoolDone(); await new Promise(r => setTimeout(r, 50)); gtCoolDone(); const o = [id('tk-px'), id('tk-sym'), n, solMetaWait]; solMetaWait = 'other'; gtCoolDone(); await new Promise(r => setTimeout(r, 20)); o.push(n); return o; } finally { fetchSolMeta = f; tokenPage = tp; } }""")
         assert mr == ["$57.9", "SOL", 1, None, 1], "[review 1222 sol meta] a busy price source is asked once more after the back-off: %s" % mr
         await pg.close()
@@ -29626,6 +29720,7 @@ async def check_chart_day(p, errors):
             await cal_pick(pg, a10, b1)
             await pg.evaluate("() => { panel('pxNow').textContent = '—'; panel('pxChg').textContent = ''; chartMsg('Loading price history…'); }")
             await snap("range loading")
+            await pg.evaluate("() => { loadChart(); }")   # نمودارِ واقعی گاهی پیش از پاک‌کردنِ دستیِ بالا می‌رسد و دیگر برنمی‌گشت (۲۸ دسامبر، در ۳۹۰)
             await pg.wait_for_function("() => zxDay && document.querySelector('#plot svg') && chartData.dated", timeout=20000)
             await snap("10-day range")
             await pg.click("#baseHeroRow .zxTools [data-day]")
@@ -31883,11 +31978,12 @@ async def check_watch_robinhood(p, errors):
         env.pairs["body"] = {"store": True, "rows": []}
         await pg.evaluate("() => { savedWatchPairs.clear(); savedWatchRender(); }")
         assert not any(c.startswith(("networks/base/", "networks/solana/")) for c in env.calls), "[watch robinhood] no GT call for another network: %s" % env.calls
-        # روی Robinhood فقط ردیف‌های Robinhood قیمت می‌گیرند؛ ردیفِ Base/Solana خطا نمی‌دهد
+        # ۲۸ دسامبر: ردیف‌های Base و سولانا روی Robinhood هم قیمت می‌گیرند — فقط با درخواستِ خودِ فهرست، نه هیچ کدِ دیگرِ Base
         await pg.evaluate("""() => { const k = 'zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1'; const r = JSON.parse(localStorage.getItem(k)); r.push({chain: 'base', address: '0x%040x', symbol: 'BAS', name: ''}, {chain: 'solana', address: 'So11111111111111111111111111111111111111112', symbol: 'SOL', name: 'Solana'});
             localStorage.setItem(k, JSON.stringify(r)); savedWatchRows = savedWatchRead(); savedWatchRender(); savedWatchRefresh(); }""" % 0xB45)
         await pg.wait_for_function("() => document.querySelector('.wlStatus').textContent.startsWith('Prices refreshed')", timeout=15000)
-        assert not any(c.startswith(("networks/base/", "networks/solana/")) for c in env.calls), "[watch robinhood] on a Robinhood boot the Base/Solana rows are not requested (the wire would drop them): %s" % env.calls
+        other = [c for c in env.calls if c.startswith(("networks/base/", "networks/solana/"))]
+        assert sorted(c.split("/")[1] for c in other) == ["base", "solana"] and all("/tokens/multi/" in c and "include=top_pools" in c for c in other), "[watch robinhood] the Base and Solana rows are asked once each, by the list itself and nothing else: %s" % other
         await pg.evaluate("() => { savedWatchRows = savedWatchRows.filter(r => r.chain === 'robinhood'); localStorage.setItem('zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', JSON.stringify(savedWatchRows)); savedWatchRender(); }")
         # لینکِ ریل → صفحه‌ی توکنِ Robinhood؛ ★ی آنجا از آدرسِ همان صفحه
         await pg.click("#watchRail .wlRow a")
@@ -32173,16 +32269,16 @@ async def check_watch_rail_cap(p, errors):
         assert m["h"] <= m["ih"] and m["canScroll"] and m["headVisible"], "[watch rail cap] 1440x900 popover: capped, scrolls, header row visible: %s" % m
         assert m["bottom"] <= m["footTop"] + 0.5, "[watch rail cap] 1440x900 popover bottom never passes the footer top: %s" % m
         await pg.context.close()
-        # گوشی: بدونِ تغییر — پاپ‌اور بدونِ max-height درونی، ریل پنهان
+        # گوشی: نه ریل، نه پاپ‌اور — صفحه‌ی خودش که با خودِ صفحه اسکرول می‌شود (جزئیات: [watch page])
         pg = await env.open("#swap", vw=390, vh=844, scheme="light", board=False, init=[we_seed(wl_rows(30), "we.cap30m")])
         await pg.wait_for_selector("#watchBtn", state="visible", timeout=8000)
         await pg.click("#watchBtn")
-        await pg.wait_for_selector("#watchPop .wlRow", state="visible", timeout=8000)
-        mob = await pg.evaluate("() => [document.getElementById('watchPop').style.maxHeight, getComputedStyle(document.getElementById('watchPop')).maxHeight, document.getElementById('watchRail').getClientRects().length]")
-        assert mob[0] == "" and mob[2] == 0, "[watch rail cap] 390: the mobile sheet is unchanged (no inline max-height, no rail): %s" % mob
+        await pg.wait_for_selector("#watchPage .wlRow", state="visible", timeout=8000)
+        mob = await pg.evaluate("() => [document.getElementById('watchPop').hidden, document.getElementById('watchRail').getClientRects().length, document.querySelectorAll('#watchPage .wlRow').length]")
+        assert mob == [True, 0, 30], "[watch rail cap] 390: no rail and no popover, the page holds all 30 rows: %s" % mob
         await pg.context.close()
         assert not errs, "[watch rail cap] console errors: %s" % errs
-        print("[watch rail cap] 30 rows: at 1920x900 the rail is <= viewport - header, scrolls inside, keeps its header row and ends above the footer at the page bottom; the 1440x900 popover obeys the same; 390 is unchanged")
+        print("[watch rail cap] 30 rows: at 1920x900 the rail is <= viewport - header, scrolls inside, keeps its header row and ends above the footer at the page bottom; the 1440x900 popover obeys the same; 390 has the page instead")
     finally:
         await b.close()
         srv.shutdown()
@@ -33327,6 +33423,267 @@ async def check_adv_edges(p, errors):
         srv.shutdown()
 
 
+FAKE_WC_LIB = r"""/* بدلِ کتابخانه‌ی WalletConnect: فقط همان رفتارهایی که web/test/wallet-e2e با بسته‌ی واقعی نشان داده است */
+(function(){
+  var KEY='__fakeWc', load=function(){return JSON.parse(localStorage.getItem(KEY)||'null')};   // کتابخانه‌ی واقعی در IndexedDB نگه می‌دارد، نه زیرِ wc@2:
+  window.WCProvider={EthereumProvider:{init:async function(o){
+    (window.__wcInit=window.__wcInit||[]).push([o.chains,o.optionalChains,o.showQrModal]);
+    await new Promise(function(r){setTimeout(r,window.__wcDelay||80)});
+    if(window.__wcDown)throw new Error('relay unreachable');
+    var h={},emit=function(n,v){(h[n]||[]).slice().forEach(function(f){f(v)})},st=load(),def=st&&(st.def||+st.chains[0].split(':')[1]);
+    var p={session:null,accounts:[],chainId:o.chains[0],on:function(n,f){(h[n]=h[n]||[]).push(f)},removeListener:function(n,f){h[n]=(h[n]||[]).filter(function(x){return x!==f})}};
+    var ns=function(c,a){return {eip155:{chains:c,accounts:c.map(function(x){return x+':'+a})}}},acc=function(){return p.session?p.session.namespaces.eip155.accounts.filter(function(x){return +x.split(':')[1]===def}).map(function(x){return x.split(':')[2]}):[]};
+    var pick=function(id){def=id;p.chainId=id;p.accounts=acc();if(st){st.def=id;localStorage.setItem(KEY,JSON.stringify(st))}emit('chainChanged','0x'+id.toString(16))};
+    var start=function(){p.session={expiry:Math.floor(Date.now()/1000)+604800,namespaces:ns(st.chains,st.addr)};p.accounts=acc()};
+    if(st)start();
+    p.request=async function(q){
+      if(!p.session)throw new TypeError("Cannot read properties of undefined (reading 'request')");
+      if(/^eth_(requestA|a)ccounts$/.test(q.method))return acc();
+      if(q.method==='eth_chainId')return def;
+      if(q.method==='wallet_switchEthereumChain'){
+        var c=String(q.params[0].chainId),id=parseInt(c.indexOf('0x')===0?c:'0x'+c,16);
+        if(st.chains.indexOf('eip155:'+id)<0){(window.__phone=window.__phone||[]).push([q.method,id]);var a=window.__phoneSays||{};if(a.code)throw a;if(a.add){st.chains.push('eip155:'+id);start()}}
+        pick(id);return null}
+      (window.__phone=window.__phone||[]).push([q.method]);return null};
+    p.signer={onChainChanged:async function(e){if(p.session)pick(+e.currentCaipChainId.split(':')[1])}};
+    p.switchEthereumChain=function(id){p.request({method:'wallet_switchEthereumChain',params:[{chainId:id.toString(16)}]})};   // مثلِ نسخه‌ی واقعی: بی‌catch
+    p.setChainId=function(c){var id=+c.split(':')[1];p.chainId=id;p.switchEthereumChain(id)};
+    p.__wallet=function(id){p.signer.onChainChanged({currentCaipChainId:'eip155:'+id});p.setChainId('eip155:'+id)};   // «شبکه‌ی فعالِ من این است»
+    p.enable=async function(){
+      if(!p.session){(window.__asked=window.__asked||[]).push([o.chains[0]].concat(o.optionalChains));if(!o.showQrModal)throw new Error('no window to approve in');
+        if(window.__wcEmit)p.__wallet(window.__wcEmit);   // متامسکِ گوشی: پیش از آن‌که نشست آماده شود
+        var asked=o.optionalChains.map(function(c){return 'eip155:'+c});st={addr:window.__wcAddr,chains:(window.__wcKnow||[8453,4663]).map(function(c){return 'eip155:'+c}).filter(function(c){return asked.indexOf(c)>=0})};
+        localStorage.setItem(KEY,JSON.stringify(st));def=+st.chains[0].split(':')[1];start();
+        if(window.__wcEmit)p.__wallet(window.__wcEmit)}
+      return acc()};
+    p.disconnect=async function(){localStorage.removeItem(KEY);p.session=null;p.accounts=[]};
+    p.__end=function(){p.disconnect();emit('disconnect',{})};
+    window.__wcp=p;return p}}};
+})();
+"""
+
+
+async def check_wallet_connect(p, errors):
+    """[wallet connect] ۲۸ دسامبر — کیفِ گوشی روی هر چهار صفحه (اپ، صفحه‌ی توکن، /pairs، /report) و روی Base و Robinhood: یک تأیید برای هر دو شبکه،
+    آدرس از اولین فریم، و خبرِ شبکه‌ی خودِ کیف که اتصال را به هم نمی‌ریزد. با بدلِ کتابخانه؛ همان سناریوها با کتابخانه‌ی واقعی در web/test/wallet-e2e."""
+    import functools, http.server, json as _j, subprocess, threading
+    r = subprocess.run(["node", "--input-type=module", "-e", 'import { renderReportPage } from "./report_page.js"; process.stdout.write(renderReportPage({ date: "2026-12-27", today: "2026-12-27", firstDate: "2026-09-08", rows: [], history: [] }));'],
+                       capture_output=True, text=True, cwd=os.path.join(HERE, "..", "..", "worker"))
+    assert r.returncode == 0, "[wallet connect] could not render /report: %s" % r.stderr[:400]
+    report = r.stdout.encode("utf-8")
+    # سه نامی که wcPin از داخلِ بسته می‌گیرد: اگر نسخه‌ی کتابخانه عوض شد و این‌ها رفتند، همین‌جا معلوم شود
+    lib = open(vendor_path("walletconnect.bundle"), encoding="utf-8").read()
+    for need in ("async onChainChanged({currentCaipChainId", "setChainId(t){if(this.isCompatibleChainId(t))", "switchEthereumChain(t){this.request("):
+        assert need in lib, "[wallet connect] the vendored WalletConnect no longer has %r; wcPin in index.html depends on it" % need
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if self.path.split("?")[0] != "/report":
+                return super().do_GET()
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(report))); self.end_headers(); self.wfile.write(report)
+
+        def translate_path(self, path):
+            clean = path.split("?")[0]
+            if clean in ("/app", "/exit") or clean.startswith("/t/"):
+                return os.path.join(HERE, "harness.html")
+            if clean == "/pairs":
+                return os.path.join(HERE, "..", "pairs.html")
+            if clean == "/stub-ethers.js":
+                return os.path.join(HERE, "stub-ethers.js")
+            return super().translate_path(path)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=os.path.join(HERE, "..")))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    origin = "http://127.0.0.1:%d" % srv.server_address[1]
+    b = await p.chromium.launch()
+    ADDR = "0x2271aabBCcDDeeFf00112233445566778899c2Cb"; SHORT = "0x2271…c2Cb"; TOK = "0x940181a94A35A4569E4529A3CDfB74e38FD98631"
+    INIT = """try{localStorage.setItem('zaexa.tour.v1','done')}catch(e){} window.__zxXmas = 0; window.__wcAddr = '%s';
+        (function(){ var _e; Object.defineProperty(window, 'ethers', { configurable: true, get: function(){ return _e; }, set: function(v){ _e = v; if (v && v.BrowserProvider) v.BrowserProvider = function(p){ this.getNetwork = async function(){ return { chainId: BigInt(await p.request({method: 'eth_chainId'})) }; }; }; } }); })();
+        window.__chip = []; (function raf(){ var b = document.getElementById('connectBtn'); if (b) { var t = b.textContent.trim(), z = window.__chip[window.__chip.length - 1]; if (z !== t) window.__chip.push(t); } requestAnimationFrame(raf); })();""" % ADDR
+    errs = []
+
+    async def ctx(extra=""):
+        c = await b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        await c.add_init_script(INIT + extra)
+
+        async def h(route):
+            u = route.request.url
+            if "/walletconnect.bundle." in u:
+                return await route.fulfill(status=200, content_type="application/javascript", body=FAKE_WC_LIB) if not c.zx_block else await route.abort()
+            if u.startswith(origin) and not any(x in u for x in ("/gt/", "/vd/", "/pairs.json", "/ev", "/sol/", "/cmc/")):
+                return await route.continue_()
+            if "/ev" in u:
+                c.zx_ev.append(route.request.post_data or ""); return await route.fulfill(status=204, body="")
+            return await (route.fulfill(status=200, content_type="application/json", body='{"data":[],"rows":[],"store":true}') if u.startswith(origin) else route.abort())
+        c.zx_block, c.zx_ev = False, []
+        await c.route("**/*", h)
+        return c
+
+    async def go(c, path, sink=errs):
+        pg = await c.new_page(); pg.on("pageerror", lambda e: sink.append("%s: %s" % (path, e)))
+        await pg.goto(origin + path)
+        if path.startswith(("/app", "/t/", "/exit")):
+            await pg.wait_for_function("() => typeof savedWatchReady !== 'undefined' && savedWatchReady && typeof tokenOut !== 'undefined' && !!E", timeout=25000)
+        return pg
+
+    settled = lambda pg, t=SHORT: pg.wait_for_function("(t) => { const e = document.getElementById('connectBtn'); return e.textContent.trim() === t && !e.hasAttribute('aria-busy'); }", arg=t, timeout=12000)
+    pair = lambda pg: pg.evaluate("() => { document.getElementById('connectBtn').click(); [...document.querySelectorAll('#walList .walRow')].find(e => /WalletConnect/.test(e.textContent)).click(); }")
+    rec = lambda pg: pg.evaluate("() => JSON.parse(localStorage.getItem('zaexa.wc.v1') || 'null')")
+    banner = lambda pg: pg.evaluate("() => { const e = document.getElementById('errBanner'); return !!e && !e.hidden; }")
+    try:
+        # ۱) اتصال روی Base با کیفی که همان لحظه «شبکه‌ی فعالِ من اتریوم است» می‌گوید
+        c = await ctx("window.__wcEmit = 1;"); pg = await go(c, "/app#swap")
+        await pair(pg); await settled(pg)
+        st = await pg.evaluate("() => [window.__asked, walletChainId, account, document.getElementById('notices').textContent.trim(), (window.__phone || []).length, location.hash]")
+        assert st == [[[8453, 8453, 4663]], 8453, ADDR, "", 0, "#swap"], "[wallet connect] one approval asks for Base and Robinhood; the wallet's own network changes nothing: %s" % st
+        got = await rec(pg)
+        assert got["address"] == ADDR and 6 * 86400 < got["exp"] - __import__("time").time() < 8 * 86400 and not await banner(pg), "[wallet connect] the session is remembered until it ends, no red banner: %s" % got
+        # خبرِ دوباره‌ی کیف وقتی صفحه باز است: نه بارگیریِ دوباره، نه تغییر
+        await pg.evaluate("() => { window.__here = 1; __wcp.__wallet(1); __wcp.__wallet(8453); }"); await pg.wait_for_timeout(500)
+        assert await pg.evaluate("() => [window.__here, walletChainId, document.getElementById('connectBtn').textContent.trim()]") == [1, 8453, SHORT], "[wallet connect] later network news from the wallet neither reloads the page nor changes it"
+        await pg.close()
+        # ۲) هر صفحه‌ی دیگر: از اولین فریم تا آخر فقط آدرس، بی‌هیچ درخواستی به گوشی
+        for path in ("/app#swap", "/app#watch", "/app#flow", "/exit", "/t/" + TOK, "/pairs", "/report", "/app#swap?chain=robinhood", "/t/%s?chain=robinhood" % TOK):
+            pg = await go(c, path); await settled(pg)
+            x = await pg.evaluate("() => [window.__chip, (window.__phone || []).length, (window.__asked || []).length, typeof walletChainId === 'undefined' ? null : walletChainId === CHAIN.id]")
+            assert x[0] == [SHORT] and x[1:3] == [0, 0] and x[3] in (None, True), "[wallet connect] %s: the address from the first frame to the last, on the right network, nothing asked: %s" % (path, x)
+            if path == "/app#watch":
+                assert await pg.evaluate("() => savedWatchOwner") == ADDR.lower(), "[wallet connect] the watchlist belongs to that wallet"
+            await pg.close()
+        # سولانا: دکمه‌ی خودش را دارد، ولی فهرستِ همان کیف دیده می‌شود
+        pg = await go(c, "/app#swap?chain=solana"); await pg.wait_for_timeout(300)
+        assert await pg.evaluate("() => [document.getElementById('connectBtn').textContent.trim(), savedWatchOwner]") == ["Connect wallet", ADDR.lower()], "[wallet connect] Solana keeps its own connect button; the watchlist stays"
+        await pg.close()
+        # ۳) در انتظار: دکمه مرده نیست ولی پنجره‌ی «وصل شو» باز نمی‌کند، فهرست همان لحظه باز است
+        pg = await c.new_page(); await pg.add_init_script("window.__wcDelay = 2500"); await pg.goto(origin + "/app#watch")
+        await pg.wait_for_function("() => typeof savedWatchOwner !== 'undefined' && savedWatchOwner && typeof basePendingRestore === 'function' && basePendingRestore()", timeout=15000)
+        await pg.click("#connectBtn"); await pg.wait_for_timeout(100)
+        w = await pg.evaluate("() => [document.getElementById('walletOv').classList.contains('on'), document.querySelector('#watchPage .wlConnect') === null, account, document.getElementById('connectBtn').getAttribute('aria-busy')]")
+        assert w == [False, True, None, "true"], "[wallet connect] while it reconnects: no connect window, the list is open, and no account is claimed yet: %s" % w
+        await settled(pg); await pg.close()
+        # پورتفولیو هم در این چند ثانیه «Connect a wallet» نمی‌گوید؛ اگر کیف برنگشت، بعد از آن می‌گوید
+        SEEN = "window.__intro = []; (function raf(){ var e = document.querySelector('#folioBody > .intro'); if (e && e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden') window.__intro.push(document.getElementById('connectBtn').textContent.trim()); requestAnimationFrame(raf); })();"
+        pg = await c.new_page(); await pg.add_init_script("window.__wcDelay = 1500;" + SEEN); await pg.goto(origin + "/app#folio"); await settled(pg)
+        assert await pg.evaluate("() => window.__intro") == [], "[wallet connect] Portfolio never invites to connect a wallet that is coming back"
+        await pg.close(); c.zx_block = True; pg = await c.new_page(); await pg.add_init_script(SEEN); await pg.goto(origin + "/app#folio"); await settled(pg, "Connect wallet"); await pg.wait_for_timeout(300)
+        assert await pg.evaluate("() => [document.querySelector('#folioBody .eTtl').textContent, window.__intro.length > 0 && window.__intro.every(x => x === 'Connect wallet')]") == ["Connect a wallet to see what you hold", True], "[wallet connect] ...and does once it is clear it did not"
+        await pg.close(); c.zx_block = False
+        # ۴) کتابخانه نرسید: «نامعلوم» است نه «قطع» — رکورد می‌ماند و صفحه‌ی بعد دوباره وصل می‌شود
+        c.zx_block = True; pg = await go(c, "/app#swap"); await settled(pg, "Connect wallet")
+        assert (await rec(pg))["address"] == ADDR, "[wallet connect] a failed download does not forget the wallet"
+        await pg.close(); c.zx_block = False; pg = await go(c, "/app#swap"); await settled(pg)
+        # ۵) کیف از گوشی قطع کرد (صفحه باز است)، و قطعِ خودِ کاربر
+        await pg.evaluate("() => __wcp.__end()"); await settled(pg, "Connect wallet")
+        assert await rec(pg) is None, "[wallet connect] ended on the phone: forgotten"
+        await pair(pg); await settled(pg); await pg.click("#connectBtn"); await pg.click("#disconnectBtn"); await settled(pg, "Connect wallet")
+        assert await pg.evaluate("() => [localStorage.getItem('zaexa.wc.v1'), localStorage.getItem('zaexa.disconnected'), localStorage.getItem('__fakeWc')]") == [None, "1", None], "[wallet connect] Disconnect closes the session on both sides"
+        await pair(pg); await settled(pg)
+        assert await pg.evaluate("() => localStorage.getItem('zaexa.disconnected')") is None, "[wallet connect] approving again on the phone undoes 'disconnected', so the next page reconnects"
+        # ۶) نشست رفته ولی رکورد مانده: آدرس چند لحظه دیده می‌شود، هیچ حسابی وصل نمی‌شود و رکورد پاک می‌شود
+        await pg.evaluate("() => localStorage.removeItem('__fakeWc')"); await pg.close(); pg = await go(c, "/app#swap"); await settled(pg, "Connect wallet")
+        assert await pg.evaluate("() => [account, localStorage.getItem('zaexa.wc.v1')]") == [None, None], "[wallet connect] no session behind the record: nothing pretends to be connected"
+        await pg.close(); await c.close()
+
+        # ۷) کیفی که فقط Base را می‌شناسد، روی Robinhood: «Switch to…» و سه جوابِ ممکنِ گوشی
+        for says, end in (("{add: 1}", [SHORT, 4663, 0]), ("{code: 4001, message: 'User rejected'}", ["Switch to Robinhood Chain", 8453, 0]), ("{}", [SHORT, 4663, 1])):
+            c = await ctx("window.__wcKnow = sessionStorage.getItem('knows') ? [8453, 4663] : [8453]; window.__phoneSays = %s;" % says); pg = await go(c, "/app#swap"); await pair(pg); await settled(pg); await pg.close()
+            pg = await go(c, "/app#swap?chain=robinhood"); await settled(pg, "Switch to Robinhood Chain")
+            await pg.evaluate("() => { sessionStorage.setItem('knows', '1'); window.__wcKnow = [8453, 4663]; document.getElementById('connectBtn').click(); }")
+            if says.startswith("{code"):
+                await pg.wait_for_function("() => /cancelled in your wallet/.test(document.getElementById('notices').textContent)", timeout=8000)
+            await settled(pg, end[0]); x = await pg.evaluate("() => [document.getElementById('connectBtn').textContent.trim(), walletChainId, (window.__asked || []).length]")
+            assert x == end, "[wallet connect] wallet that knows Base only, phone says %s: %s, want %s" % (says, x, end)
+            await pg.close(); await c.close()
+
+        # ۸) افزونه و گوشی: آخرین انتخابِ صریح برنده است
+        EXT = """(function(){ const pr = {request: async q => q.method === 'eth_chainId' ? '0x2105' : /ccounts$/.test(q.method) ? ['0x9999999999999999999999999999999999999999'] : null, on(){}, removeListener(){}};
+            const say = () => dispatchEvent(new CustomEvent('eip6963:announceProvider', {detail: {info: {rdns: 'test.ext', uuid: 'u', name: 'Test extension'}, provider: pr}})); addEventListener('eip6963:requestProvider', say); say(); })();"""
+        c = await ctx(EXT); pg = await go(c, "/app#swap"); await pair(pg); await settled(pg)
+        await pg.evaluate("() => { const o = walletOptions()[0]; return connectWithProvider(o.provider, true, o.key); }"); await settled(pg, "0x9999…9999")
+        assert await pg.evaluate("() => [localStorage.getItem('zaexa.wc.v1'), localStorage.getItem('zaexa.base.wallet')]") == [None, "test.ext"], "[wallet connect] choosing the extension stops the phone session from coming back"
+        await pg.evaluate("() => connectWalletConnect()"); await settled(pg)
+        assert await pg.evaluate("() => localStorage.getItem('zaexa.base.wallet')") is None and (await rec(pg))["address"] == ADDR, "[wallet connect] and the other way round"
+        await pg.close(); pg = await go(c, "/pairs"); await settled(pg); await pg.close(); await c.close()
+        # افزونه‌ای که دیر جواب می‌دهد: فهرستِ همان آدرس منتظر نمی‌ماند (بدونِ رکوردِ WalletConnect)
+        c = await ctx(EXT.replace("async q => q", "async q => (await new Promise(z => setTimeout(z, 1200)), 0) || q") + "try{localStorage.setItem('zaexa.base.wallet','test.ext');sessionStorage.setItem('zaexa.basesession.v1',JSON.stringify({key:'test.ext',address:'0x9999999999999999999999999999999999999999',t:Date.now()}))}catch(e){}")
+        pg = await go(c, "/app#swap?chain=robinhood")
+        assert await pg.evaluate("() => [account, savedWatchOwner, document.getElementById('connectBtn').textContent.trim()]") == [None, "0x" + "99" * 20, "0x9999…9999"], "[wallet connect] an extension that is still answering: its address and its list are already there, on Robinhood too"
+        await pg.close(); await c.close()
+
+        # ۹) بنرِ قرمز: ردی که همه‌ی پشته‌اش داخلِ بسته‌ی WalletConnect است فقط شمرده می‌شود؛ همان با یک قابِ ما بنر می‌آورد
+        LIB = "at a.b (https://zaexa.com/walletconnect.bundle.9d119cbe.js:3:44)"
+        for stack, want in (("TypeError: Failed to fetch\\n    %s\\n    at new Promise (<anonymous>)\\n    %s" % (LIB, LIB), False), ("TypeError: x\\n    %s\\n    at connect (https://zaexa.com/app:9:1)" % LIB, True), ("TypeError: x\\n    at fake (https://evil.test/walletconnect.bundle.9d119cbe.js.x:1:1)", True), ("Error: no frames", True)):
+            c = await ctx(); sink = []; pg = await go(c, "/app#swap", sink); c.zx_ev.clear()
+            await pg.evaluate("(s) => { const e = new Error('boom'); e.stack = s; Promise.reject(e); }", stack.replace("\\n", "\n")); await pg.wait_for_timeout(400)
+            assert await banner(pg) == want and any("err:promise" in x for x in c.zx_ev), "[wallet connect] rejection %r: banner %s, counted either way: %s" % (stack[:60], want, c.zx_ev)
+            await pg.close(); await c.close()
+        assert not errs, "[wallet connect] page errors: %s" % errs[:5]
+        print("[wallet connect] phone wallet on /app, /exit, /t/, /pairs and /report, Base and Robinhood: one approval covers both networks, the address is there from the first frame, the wallet's own network news changes nothing, a dead session or a failed download is told apart, a wallet that does not add the network gets a new pairing, the last chosen wallet wins, background errors inside the library are counted without the red banner")
+    finally:
+        await b.close()
+        srv.shutdown()
+
+
+async def check_swap_star_phone(p, errors):
+    """[swap star phone] ۲۸ دسامبر (خواستِ مالک): روی گوشی ستاره کنارِ توکنی است که می‌خری («You receive»)، روی هر سه شبکه و از اولین فریم؛
+    ردیف یک پیکسل بلندتر نمی‌شود و دکمه‌ی سواپ جابه‌جا نمی‌شود. از ۴۳۱px به بالا همان‌جای قبلی در ردیفِ بالای کارت."""
+    srv, origin = we_serve()
+    b = await p.chromium.launch()
+    errs = []
+    M = """() => { const R = e => { const r = e.getBoundingClientRect(); return {l: r.left, r: r.right, t: r.top, b: r.bottom, h: r.height, w: r.width}; }, w = $('swapWatch'), card = w.closest('.card'), top = w.closest('.legTop');
+        if (!top) return {row: [...$('swapNetworkBar').children].map(e => e.id || e.className.split(' ').pop()), vis: w.getClientRects().length};
+        const leg = top.closest('.leg'), legs = [...card.querySelectorAll('.leg')], tok = R(leg.querySelector('.tokbtn')), s = R(w), pill = top.querySelector('.sellPill'), lab = R(top.firstElementChild), cta = card.querySelector('.cta');
+        const geo = () => [R(top).h, Math.round(R(cta).t * 100) / 100], a = geo(); w.style.display = 'none'; const z = geo(); w.style.display = '';
+        const texts = [['exit', {state: 'blocked', lossPct: 3}], ['exit', {state: 'verified', lossPct: 0}], ['exit', {state: 'estimated', lossPct: 12.3}]].map(([k, x]) => { paintSellPill(k, x, pill.id); const q = R(pill), y = R(w);
+            return [Math.round(y.r - tok.r), y.l - q.r >= 7, q.l >= lab.r - 0.5, Math.round(R(top).h)]; });
+        paintSellPill('hidden', null, pill.id);
+        return {second: legs.indexOf(leg) === 1, label: top.firstElementChild.textContent, size: [s.w, s.h], right: Math.round(s.r - tok.r), inside: s.t >= R(leg).t && s.r <= R(leg).r, gap: tok.t - s.b, same: a.join() === z.join(), payH: R(legs[0].querySelector('.legTop')).h, h: a[0], texts, over: document.documentElement.scrollWidth - innerWidth,
+            raised: getComputedStyle(w).boxShadow === getComputedStyle($('srcChip')).boxShadow, on: !w.disabled, lab: w.getAttribute('aria-label')}; }"""
+    FIRST = """window.__s = []; (function raf() { const w = document.getElementById('swapWatch'); if (w && document.getElementById('actBtn')) window.__s.push(!!w.closest('.legTop')); requestAnimationFrame(raf); })();"""
+    try:
+        for vw in (320, 360, 390, 430, 431):
+            for ch in ("base", "solana", "robinhood"):
+                env = FbEnv(b, origin, errs); env.gt = rh_gt_swap()
+                pg = await env.open("#swap", vw=vw, vh=844, scheme="light", board=False, mob=True, init=[FIRST, "try{localStorage.setItem('zaexa.chain.v1','%s')}catch(e){}" % ch])
+                await pg.wait_for_function("(c) => activeChain === c && savedWatchReady && $('swapWatch') && !$('swapWatch').disabled", arg=ch, timeout=25000); await pg.wait_for_timeout(400)
+                tag = "[swap star phone] %s at %dpx" % (ch, vw); x = await pg.evaluate(M)
+                if vw > 430:
+                    assert x == {"row": ["swapModes", "grow", "swapWatch", "srcMenu"], "vis": 1}, "%s: wider than a phone the star is in the card's top row: %s" % (tag, x)
+                else:
+                    assert x["second"] and x["label"] == "You receive" and x["size"] == [30, 30] and x["right"] == 0 and x["inside"] and x["gap"] >= 8 and x["raised"] and x["on"], "%s: the star sits in the corner of the box you receive in: %s" % (tag, x)
+                    assert x["same"] and x["h"] == x["payH"] and x["over"] <= 0, "%s: it adds no height and moves nothing: %s" % (tag, x)
+                    assert all(t[0] == 0 and t[1] and t[2] and t[3] == x["h"] for t in x["texts"]), "%s: with every exit verdict beside it: %s" % (tag, x["texts"])
+                    seen = await pg.evaluate("() => [window.__s.length > 2, window.__s.every(Boolean)]") if ch != "solana" else [True, True]
+                    assert seen == [True, True], "%s: in place from the first frame: %s" % (tag, seen)
+                if vw == 390 and ch != "solana":
+                    before = await pg.evaluate("() => savedWatchReceived(activeChain)"); await pg.click("#swapWatch"); await pg.wait_for_timeout(150)
+                    st = await pg.evaluate("() => [savedWatchRows, $('swapWatch').textContent, $('swapWatch').getAttribute('aria-pressed'), view]")
+                    assert st == [[before], "★", "true", "swap"], "%s: one tap saves the token you receive and leaves the form open: %s" % (tag, st)
+                    await pg.evaluate("() => $('flipBtn').click()"); await pg.wait_for_timeout(150)
+                    assert await pg.evaluate("() => [$('swapWatch').textContent, savedWatchReceived(activeChain).address !== savedWatchRows[0].address]") == ["☆", True], "%s: turning the pair around shows the other token's state" % tag
+                    # پهن شد ← ردیفِ بالا، باریک شد ← دوباره همان کادر
+                    await pg.set_viewport_size({"width": 700, "height": 844}); await pg.wait_for_timeout(200)
+                    assert (await pg.evaluate(M))["row"] == ["swapModes", "grow", "swapWatch", "srcMenu"], "%s: a wider window puts it back before the network button" % tag
+                    await pg.set_viewport_size({"width": 390, "height": 844}); await pg.wait_for_timeout(200)
+                    assert (await pg.evaluate(M))["second"], "%s: and a narrow one brings it here again" % tag
+                await pg.context.close()
+        # شبکه درجا عوض می‌شود (Base ← سولانا): ستاره با کادرِ همان شبکه می‌رود
+        env = FbEnv(b, origin, errs); pg = await env.open("#swap", vw=390, vh=844, scheme="light", board=False, mob=True)
+        await pg.wait_for_function("() => savedWatchReady && typeof tokenOut !== 'undefined' && tokenOut", timeout=25000)
+        for ch, leg in (("solana", "solBotLabel"), ("base", "balOut")):
+            await pg.evaluate("(c) => setChain(c)", ch); await pg.wait_for_timeout(300)
+            assert await pg.evaluate("(l) => $('swapWatch').parentElement === $(l).parentElement && $('swapWatch').getClientRects().length > 0", leg), "[swap star phone] after switching to %s the star is in that card" % ch
+        await pg.context.close()
+        assert not errs, "[swap star phone] console errors: %s" % errs
+        print("[swap star phone] 320 to 430px on Base, Solana and Robinhood: the star is in the corner of 'You receive' from the first frame, lined up with the token button, adds no height, stays clear of every exit verdict, saves the token you receive; from 431px it is in the card's top row")
+    finally:
+        await b.close()
+        srv.shutdown()
+
+
 async def check_order_switch(p, errors):
     """[order switch] Swap | Limit | Advanced برآمده و انتخاب‌شده فرورفته، مثلِ نوارِ هدر؛ شبکه‌ی انتخاب‌شده هم، در هر سه صفحه.
     سرِ کارت برای هر سه شبکه در همه‌ی پهناها در یک ردیف جا می‌شود و کارت را پهن نمی‌کند."""
@@ -33365,7 +33722,7 @@ async def check_order_switch(p, errors):
         # جا شدن: هر سه شبکه، هر سه حالت، از ۳۲۰ تا ۱۴۴۰
         HEAD = """() => { const c = document.querySelector('#swapNetworkBar').closest('.card').getBoundingClientRect(), k = [...document.querySelectorAll('#swapNetworkBar > *')].map(e => e.getBoundingClientRect()).filter(r => r.width), t = $('srcTx');
           return {w: Math.round(c.width), over: document.documentElement.scrollWidth - innerWidth, out: k.filter(r => r.left < c.left + 9 || r.right > c.right - 9).length, rows: new Set(k.map(r => Math.round((r.top + r.bottom) / 2 / 6))).size, clash: k.some((r, i) => i && r.left < k[i - 1].right + 3),
-            cut: [...document.querySelectorAll('.swapModes button'), t].filter(e => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1).map(e => e.textContent), seen: t.getClientRects().length ? t.innerText.trim() : '', star: $('swapWatch').getClientRects().length > 0,
+            cut: [...document.querySelectorAll('.swapModes button'), t].filter(e => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1).map(e => e.textContent), seen: t.getClientRects().length ? t.innerText.trim() : '', star: $('swapWatch').getClientRects().length > 0 && ($('swapWatch').closest('.legTop') ? 'leg' : 'row'),
             order: [...document.querySelectorAll('.swapModes button')].map(e => e.textContent).join()}; }"""
         name = {"base": "Base", "solana": "Solana", "robinhood": "Robinhood"}
         for vw in (1440, 1000, 430, 390, 375, 360, 320):
@@ -33380,10 +33737,8 @@ async def check_order_switch(p, errors):
                         await pg.click(m); await pg.wait_for_function("(u) => window[u] && orderUi() === window[u]", arg=u, timeout=15000); await pg.wait_for_timeout(150); g.append(await pg.evaluate(HEAD))
                 for x in g:
                     assert x["over"] <= 0 and not x["out"] and x["rows"] == 1 and not x["clash"] and not x["cut"] and x["order"] == "Swap,Limit,Advanced" and x["w"] == g[0]["w"], "[order switch] %s at %dpx: %s" % (ch, vw, x)
-                    assert x["seen"] == (name[ch] if vw > 340 else "") and x["star"] == (vw > 430), "[order switch] %s at %dpx keeps the network name, the star leaves only on phones: %s" % (ch, vw, x)
+                    assert x["seen"] == (name[ch] if vw > 340 else "") and x["star"] == ("row" if vw > 430 else "leg"), "[order switch] %s at %dpx keeps the network name; on phones the star sits in 'You receive': %s" % (ch, vw, x)
                 wide[ch] = g[0]["w"]
-                if vw == 390 and ch == "base":
-                    assert await pg.evaluate("() => $('srcTx').parentElement.getAttribute('aria-label').startsWith('Select network: Base') && !!$('baseWatch')"), "the same star is in the Exit check card"
                 await pg.context.close()
             assert len(set(wide.values())) == 1, "[order switch] %dpx: the card is as wide on every network: %s" % (vw, wide)
         # تنگ‌تر از هر گوشیِ واقعی (پنجره‌ی ۳۴۵): کارت همان پهناست و فقط نامِ شبکه با … کوتاه می‌شود

@@ -88,6 +88,15 @@ if(/^\/t\/[^/]+\/?$/.test(location.pathname)||/^\/exit\/[^/]+\/?$/.test(location
     var r=location.hash.slice(1);
     try{r=decodeURIComponent(r);}catch(e){}
     var i=r.indexOf("?"),n=(i<0?r:r.slice(0,i)).trim();
+    /* ۲۸ دسامبر — تا ۹۴۰px دیده‌بانی صفحه‌ی خودش است (#watch) و ★ِ /pairs و /report (‎#swap?watch=1) همان‌جا می‌رود. نشانه‌ی
+       zxWatch یعنی این ورودیِ تاریخچه از داخلِ سایت آمده، پس فشارِ دوباره‌ی ★ همان Back است. */
+    if(matchMedia("(max-width:940px)").matches){
+      if(n==="swap"&&/[?&]watch=1(&|$)/.test(r)){
+        var c=/[?&]chain=(base|solana|robinhood)(&|$)/.exec(r);
+        history.replaceState({zxWatch:1},"","#watch"+(c?"?chain="+c[1]:""));n="watch";
+      }
+      if(n==="watch")document.documentElement.setAttribute("data-boot-view",n);
+    }
     if(n==="folio"||n==="flow"||n==="token"||n==="faq"||n==="stocks")
       document.documentElement.setAttribute("data-boot-view",n);
   }catch(e){}
@@ -210,6 +219,13 @@ if(/^\/t\/[^/]+\/?$/.test(location.pathname)||/^\/exit\/[^/]+\/?$/.test(location
   function foreign(s){
     return /(^|\s|\()(chrome|moz|safari-web|safari|ms-browser)-extension:\/\//.test(String(s||""));
   }
+  /* ۲۸ دسامبر — ردِ گرفته‌نشده‌ای که همه‌ی قاب‌های پشته‌اش داخلِ خودِ بسته‌ی WalletConnect است صفحه را نشکسته: پنجره‌ی QR
+     فهرستِ کیف‌ها و لوگوها را پشتِ صحنه از سرورِ خودش می‌گیرد و شکستِ آن‌ها را هیچ‌کس نمی‌گیرد (در آزمایش با کتابخانه‌ی واقعی،
+     E-PR-08C9 وسطِ یک اتصالِ سالم). تشخیص با منشأ است نه با متن، و فقط شمرده می‌شود. یک قابِ ما در پشته کافی است تا بنر بیاید. */
+  function wcOnly(stack){
+    var f=String(stack||"").split("\n").filter(function(l){return /:\d+:\d+\)?\s*$/.test(l);});
+    return f.length>0&&f.every(function(l){return /\/walletconnect\.bundle\.[0-9a-f]+\.js:\d+:\d+\)?\s*$/.test(l);});
+  }
   function tag(kind,seed){
     var h=2166136261;
     for(var i=0;i<seed.length;i++){h^=seed.charCodeAt(i);h=Math.imul(h,16777619);}
@@ -328,6 +344,7 @@ if(/^\/t\/[^/]+\/?$/.test(location.pathname)||/^\/exit\/[^/]+\/?$/.test(location
     /* برای rejection، فایل جدا نداریم؛ منشأ فقط از پشته درمی‌آید. همان
        خطای `isZerion` از این راه شناخته می‌شود. */
     if(foreign(stack))return;
+    if(wcOnly(r&&r.stack)){countOnly("PR","err:promise",msg);return;}
     /* ۶ اکتبر: مالک روی /app با فانتومِ افزونه‌ای متصل به Base بنر E-PR-87AD دید با پیامِ
        «the method wallet_getCapabilities does not exist/is not available»، بدون هیچ خطِ
        پشته. کدِ ما این متد را هرگز صدا نمی‌زند (فقط باندل‌های WalletConnect دارندش و آن‌ها
@@ -690,7 +707,8 @@ html,body{overflow-x:hidden;overflow-x:clip;max-width:100%}
 /* فلاشِ نمای غلط — قاعده‌ی کامل در اسکریپتِ data-boot-view بالای صفحه. */
 html[data-boot-view] #view-swap.view.on{display:none}
 html[data-boot-view="folio"] #view-folio,html[data-boot-view="flow"] #view-flow,
-html[data-boot-view="token"] #view-token,html[data-boot-view="faq"] #view-faq,html[data-boot-view="stocks"] #view-stocks{display:flex;flex-direction:column;gap:18px}
+html[data-boot-view="token"] #view-token,html[data-boot-view="faq"] #view-faq,html[data-boot-view="stocks"] #view-stocks,
+html[data-boot-view="watch"] #view-watch{display:flex;flex-direction:column;gap:18px}
 html[data-boot-view] .nav button[data-view="swap"].on{background:none;color:var(--tx2);font-weight:inherit;box-shadow:none}
 /* ۱۳ اکتبر: بوتِ سولانا — تا main سولانا را نچیده، نواحیِ Base پنهان می‌مانند (چیدمان نمی‌پرد؛ هرگز display:none).
    attribute را اسکریپتِ سرِ صفحه می‌گذارد و main برمی‌دارد. */
@@ -1531,6 +1549,7 @@ section.card.isDone #actBtn,section.card.isDone #solStatusSlot,section.card.isDo
 /* حالت خالیِ Portfolio و Flow تنها چیزِ روی صفحه است — بقیه‌ی صفحه واقعاً
    خالی است. پس این بلوک باید بگوید صفحه چه نشان می‌دهد و یک راه ورود بدهد،
    نه اینکه یک جمله وسط ۷۰۰ پیکسل خالی بگذارد. کاوشگر [empty intro]. */
+body:has(#connectBtn[aria-busy="true"]) #folioBody>.intro{visibility:hidden}   /* ۲۸ دسامبر: کیف در حالِ برگشتن است؛ دعوتِ «Connect a wallet» از فریمِ اول دیده نمی‌شود */
 .empty.intro{min-height:min(52vh,400px);display:flex;flex-direction:column;
   align-items:center;justify-content:center;padding:40px 22px}
 .empty.intro .eTtl{color:var(--tx);font-size:16px;font-weight:640;letter-spacing:-.2px}
@@ -1962,7 +1981,8 @@ footer .fine{max-width:78ch;margin:46px 0 0;font-size:11.5px;color:var(--tx3);li
 @media(max-width:720px){
   .marketWatch{display:none}
   main:has(>#view-swap.on){padding-bottom:28px}
-  html:not([data-boot-view]) main:has(>#view-swap.on)>#solConnectionNotices:empty{display:none}
+  html:not([data-boot-view]) main:has(>#view-swap.on)>#solConnectionNotices:empty,
+  html[data-boot-view="watch"] main>#solConnectionNotices:empty,main:has(>#view-watch.on)>#solConnectionNotices:empty{display:none}
   /* بوت: HTML کلاسِ on را روی swap دارد؛ نمای دیگر نباید با فاصله‌ی swap شروع و بعد ۲۸px بلند شود */
   html[data-boot-view] main:has(>#view-swap.on){padding-bottom:56px}
 }
@@ -2063,7 +2083,7 @@ footer .fine{max-width:78ch;margin:46px 0 0;font-size:11.5px;color:var(--tx3);li
 }
 .swapCard:has(#swapNetworkBar){overflow:visible}
 /* سه گزینه + ستاره + چیپِ شبکه باید برای هر سه شبکه در یک ردیفِ ۳۶۴ پیکسلی جا شوند: کلمه‌ی Chain این‌جا پنهان است (نامِ کامل
-   در منو و aria-label می‌ماند) و چیپ جمع‌تر. روی گوشی ستاره هم این‌جا نیست؛ همان ستاره در کارتِ Exit check هست. */
+   در منو و aria-label می‌ماند) و چیپ جمع‌تر. روی گوشی ستاره هم این‌جا جا نمی‌شود؛ به گوشه‌ی «You receive» می‌رود (پایین). */
 #swapNetworkBar{gap:7px;width:0;min-width:100%}   /* پهنای این ردیف هرگز کارت را هُل نمی‌دهد */
 #swapNetworkBar>.grow,#swapNetworkBar .netWord{display:none}
 #swapNetworkBar>.swapModes{margin-right:auto}
@@ -2072,6 +2092,13 @@ footer .fine{max-width:78ch;margin:46px 0 0;font-size:11.5px;color:var(--tx3);li
 @media(max-width:430px){
   #swapNetworkBar{gap:8px;padding:14px 14px 12px}
   #swapNetworkBar>#swapWatch{display:none}
+  /* ۲۸ دسامبر (خواستِ مالک) — ستاره کنارِ توکنی که می‌خری. همان یک دکمه است که swapStarPlace جابه‌جایش می‌کند؛ حاشیه‌ی منفی یعنی بلندیِ
+     کادر و جای دکمه‌ی سواپ یک پیکسل هم عوض نمی‌شود. پیلِ خروج (یا موجودیِ سولانا) چسبیده به ستاره می‌نشیند؛ در ۳۲۰px پیل بریده می‌شود، نه ستاره. */
+  .legTop>#swapWatch{width:30px;height:30px;margin:-7px 0 -3px 8px;font-size:15px}
+  .legTop:has(>#swapWatch){width:0;min-width:100%}   /* پیلِ بلند کارت را هُل نمی‌دهد (همان ترفندِ #swapNetworkBar) */
+  .legTop:has(>#swapWatch)>span:first-child{flex:none}
+  .legTop:has(>#swapWatch)>.sellPill{min-width:0;overflow:hidden}
+  .legTop:has(>#swapWatch)>b{margin-left:auto}
   #swapNetworkBar>.swapModes{flex:1 1 auto;margin-right:0}
   .swapModes button{flex:1 1 auto;padding:7px 4px;text-align:center}
   .view #swapNetworkBar #srcChip{padding:8px 9px;font-size:13px}
@@ -2387,7 +2414,7 @@ html:not(.ctaReady) #actBtn:disabled,html:not(.ctaReady) #solSwapBtn:disabled{ba
 .watchBtn,#watchBtn{position:relative}
 /* ★ هدر دقیقاً مثلِ #setBtn: همان زمینه/لبه/سایه/رنگ، و تا وقتی پاپ‌اور/شیت باز است همان فرورفتگی */
 #watchBtn{display:inline-grid;place-items:center;padding:0;background:var(--bg);border:1px solid var(--line)}
-#watchBtn.chip.round:active,#watchBtn.chip.round[aria-expanded="true"]{transform:none;color:var(--acc);box-shadow:inset 2px 2px 5px var(--soft-lo),inset -2px -2px 5px var(--soft-hi)}
+#watchBtn.chip.round:active,#watchBtn.chip.round[aria-expanded="true"],#watchBtn.chip.round[aria-current="page"],html[data-boot-view="watch"] #watchBtn.chip.round{transform:none;color:var(--acc);box-shadow:inset 2px 2px 5px var(--soft-lo),inset -2px -2px 5px var(--soft-hi)}
 #watchBtn .watchStar{color:inherit;font-size:17px;line-height:1}
 .watchBadge{position:absolute;top:-3px;right:-3px;min-width:17px;height:17px;padding:0 4px;box-sizing:border-box;border-radius:9px;background:var(--acc);color:var(--on-acc);font-size:10px;font-weight:700;line-height:17px;text-align:center}
 .watchPop{position:fixed;left:var(--wlLeft,12px);top:var(--wlTop,64px);width:var(--wlW,calc(100vw - 24px));max-width:none;max-height:70vh;box-sizing:border-box;z-index:50;display:flex;flex-direction:column;cursor:auto;white-space:normal}
@@ -2396,9 +2423,6 @@ html:not(.ctaReady) #actBtn:disabled,html:not(.ctaReady) #solSwapBtn:disabled{ba
 .wlHead .savedCount{flex:none}
 .wlHead .iconBtn{margin-left:auto;width:30px;height:30px}
 .wlHead .iconBtn:disabled{opacity:.45;cursor:default}
-.wlHead .wlClose{display:none;margin-left:0;font-size:14px;line-height:1}
-/* گوشی (≤۹۴۰): همان پاپ‌اوور به شکل شیتِ fixed زیرِ هدر؛ اسکرولِ بدنه قفل نمی‌شود */
-@media(max-width:940px){.wlHead .wlClose{display:inline-grid}}
 .wlList{overflow-y:auto;min-height:0;padding:0 14px 6px;overscroll-behavior:contain;scrollbar-width:thin}
 .wlConnect{margin:0 0 14px;min-height:36px}
 .wlEmpty{margin:0;padding:6px 0 14px;font-size:12.5px;line-height:1.6;color:var(--tx3)}
@@ -2420,6 +2444,49 @@ html:not(.ctaReady) #actBtn:disabled,html:not(.ctaReady) #solSwapBtn:disabled{ba
 .watchRail a:focus-visible,.watchRail button:focus-visible,.watchPop a:focus-visible,.watchPop button:focus-visible,#watchBtn:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 /* ۲۵ اکتبر — دکمه‌ی جابه‌جاییِ ریلِ دیده‌بانی (چپ/راستِ محتوا)، فقط در ریل */
 .wlHead .wlMove{width:28px;height:28px;margin-left:0;font-size:14px;line-height:1}
+/* ۲۸ دسامبر — صفحه‌ی دیده‌بانیِ گوشی (#view-watch، تا ۹۴۰px): Market watch بالا، فهرست زیرش، اسکرول مالِ خودِ صفحه.
+   پهنای بیشینه برای وقتی است که تبلتِ ایستاده وسطِ کار خوابانده شود. */
+#view-watch{width:100%;max-width:640px;margin-inline:auto}
+#view-watch .marketWatch{display:block;order:0;padding:0;border:0;border-radius:0;background:none;box-shadow:none}
+#view-watch .watchHeading{margin:0 4px 8px;padding:0;font-size:12.5px;color:var(--tx2)}
+#view-watch .watchItems{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:10px;overflow:visible;background:var(--card);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shs)}
+#view-watch :is(.watchPair,.watchCell){display:block;min-height:66px;box-sizing:border-box;padding:9px 10px;border-radius:14px;background:var(--card2)}
+#view-watch .watchPair .av,#view-watch .watchSpark,#view-watch .watchName span{display:none}
+#view-watch .watchName{font-size:12px;font-weight:600;color:var(--tx2)}
+#view-watch .watchNumbers{display:flex;flex-direction:column;align-items:flex-start;gap:3px;margin-top:2px;font-size:13.5px}
+#view-watch .watchPrice{color:var(--tx)}
+#view-watch .watchPrice.long{font-size:11.5px;line-height:18px}
+#view-watch .watchChange{font-size:11.5px}
+.watchPage{padding:0;overflow:hidden}
+.watchPage .wlHead{padding:14px 14px 12px 16px}
+.watchPage .wlTtl{font-size:12.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--tx2)}
+.watchPage .wlHead .iconBtn{width:34px;height:34px;border:0;border-radius:50%;background:var(--card);box-shadow:3px 3px 7px var(--soft-lo),-2px -2px 6px var(--soft-hi),inset 0 1px 1px var(--soft-hi)}
+.watchPage .wlHead .iconBtn:active{box-shadow:inset 2px 2px 5px var(--soft-lo),inset -2px -2px 5px var(--soft-hi)}
+.watchPage .wlList{overflow:visible;padding:0}
+.watchPage .wlRow{display:flex;align-items:center;gap:10px;padding:11px 14px 11px 6px}
+.watchPage .wlRm{position:static;flex:none;width:34px;height:40px;margin-right:-6px;font-size:17px;color:var(--acc)}
+.watchPage .wlLink{flex:1 1 auto;grid-template-columns:32px minmax(0,1fr);gap:3px 10px;padding:0}
+.watchPage .wlAv{width:32px;height:32px;grid-row:1/3}
+.wlLine{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.watchPage .wlSym{font-size:14px;font-weight:640}
+.watchPage .wlChain{flex:0 50 auto;min-width:22px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 5px}   /* جا تنگ شد: اول نامِ شبکه کوتاه می‌شود، بعد نماد */
+.watchPage .wlPx{flex:none;font-size:13.5px;font-weight:600;font-variant-numeric:tabular-nums}
+.watchPage .wlChg{flex:none;font-size:11.5px;font-variant-numeric:tabular-nums}
+.watchPage .savedChip{display:block;min-width:0;padding:0;background:none;color:var(--tx2);font-size:11.5px;font-weight:450}
+.watchPage .savedChip::before{content:"";display:inline-block;width:6px;height:6px;margin-right:5px;border-radius:50%;vertical-align:1px;background:var(--tx3)}
+.watchPage .savedChip.p::before{background:var(--pos)}.watchPage .savedChip.n::before{background:var(--neg)}.watchPage .savedChip.w::before,.watchPage .savedChip.u::before{background:var(--warn)}
+.wlTrade{position:relative;flex:none;padding:8px 13px;border-radius:999px;background:var(--grad);color:var(--on-acc);font-size:12.5px;font-weight:640;line-height:1.5;text-decoration:none}
+.wlTrade::after{content:"";position:absolute;inset:-6px -4px}
+.watchPage .wlEmpty{padding:4px 16px 18px;font-size:13px}
+.watchPage .wlConnect{margin:0 16px 16px}
+.watchPage .wlStatus{padding:12px 16px 14px;border-top:1px solid var(--line)}
+.watchPage :is(a,button):focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+@media(max-width:380px){
+  #view-watch .watchItems{gap:6px;padding:8px}#view-watch :is(.watchPair,.watchCell){padding:8px 7px}
+  .watchPage .wlRow{gap:8px;padding:10px 10px 10px 2px}
+  .watchPage .wlLink{grid-template-columns:28px minmax(0,1fr);gap:3px 8px}.watchPage .wlAv{width:28px;height:28px}
+  .watchPage .savedChip,.watchPage .wlChg{font-size:11px}.wlTrade{padding:8px 11px;font-size:12px}
+}
 </style>
 </head>
 <body>
@@ -2577,28 +2644,35 @@ try{(function(){
 })();}catch(e){}
 </script>
 <script>
-/* ۱۱ اکتبر — همتای Base برای اسکریپتِ بالا: اگر رکوردِ تازه‌ی نشستِ Base هست (zaexa.basesession.v1)،
-   کاربر قطع نکرده، کلیدِ والتِ ذخیره‌شده (zaexa.base.wallet) با رکورد یکی است و صفحه روی Base است،
-   هدر همان لحظه آدرسِ کوتاه را با aria-busy نشان می‌دهد تا «Connect wallet» برای نیم‌ثانیه چشمک نزند.
+/* ۱۱ اکتبر — همتای EVM برای اسکریپتِ بالا: اگر رکوردِ تازه‌ی نشستِ کیف هست (zaexa.basesession.v1)، کاربر قطع
+   نکرده و کلیدِ والتِ ذخیره‌شده (zaexa.base.wallet) با رکورد یکی است، هدر همان لحظه آدرسِ کوتاه را با aria-busy
+   نشان می‌دهد تا «Connect wallet» برای نیم‌ثانیه چشمک نزند.
+   ۲۸ دسامبر — دو گسترش: (۱) کیفِ گوشی (WalletConnect) کلید ندارد؛ رکوردِ خودش zaexa.wc.v1 = {address,exp} است و
+   بازیابی‌اش ۲ تا ۶ ثانیه طول می‌کشد، پس بدونِ این هر صفحه با «Connect wallet» شروع می‌شد. (۲) Robinhood هم مثلِ
+   Base است (همان بازیابیِ بی‌صدا آنجا هم اجرا می‌شود)؛ فقط سولانا بیرون است.
    فقط نمایش؛ هیچ حسابی از روی رکورد ست نمی‌شود (account را فقط بازیابیِ واقعی می‌گذارد).
-   main (baseEndPending) آن را پایان می‌دهد؛ سقفِ ۴ ثانیه هم دارد. */
+   main (baseEndPending) آن را پایان می‌دهد؛ سقفِ زمانی هم دارد (BASE_PEND_MS / WC_PEND_MS). */
 try{(function(){
-  var r=JSON.parse(sessionStorage.getItem("zaexa.basesession.v1")||"null");
-  if(!r||typeof r.key!=="string"||!r.key||typeof r.address!=="string"||typeof r.t!=="number")return;
-  if(!/^0x[0-9a-fA-F]{40}$/.test(r.address))return;
-  var age=Date.now()-r.t;if(!(age<30*60*1000&&age>-60000))return;
-  try{if(localStorage.getItem("zaexa.disconnected")==="1")return;}catch(e){return;}
-  try{if(localStorage.getItem("zaexa.base.wallet")!==r.key)return;}catch(e){return;}
+  if(localStorage.getItem("zaexa.disconnected")==="1")return;
+  var ok=function(a){return typeof a==="string"&&/^0x[0-9a-fA-F]{40}$/.test(a);},now=Date.now(),key=localStorage.getItem("zaexa.base.wallet"),p=null;
+  if(key){
+    var r=JSON.parse(sessionStorage.getItem("zaexa.basesession.v1")||"null");
+    if(r&&r.key===key&&ok(r.address)&&typeof r.t==="number"&&now-r.t<30*60*1000&&now-r.t>-60000)p={key:r.key,address:r.address};
+  }else{
+    var w=JSON.parse(localStorage.getItem("zaexa.wc.v1")||"null");
+    if(w&&ok(w.address)&&w.exp*1000>now)p={key:"",address:w.address,wc:1};
+  }
+  if(!p)return;
   var raw=location.hash.slice(1);try{raw=decodeURIComponent(raw);}catch(e){}
   var i=raw.indexOf("?"),q="";try{q=new URLSearchParams(i<0?"":raw.slice(i+1)).get("chain");}catch(e){}
   var c=(q==="solana"||q==="base"||q==="robinhood")?q:null;
-  if(!c){try{var v=localStorage.getItem("zaexa.chain.v1");c=(v==="solana"||v==="base"||v==="robinhood")?v:null;}catch(e){}}
-  if(/^\/t\/0x[0-9a-fA-F]{40}\/?$/.test(location.pathname))c=/(^|[?&])chain=robinhood(&|$)/.test(location.search)?"robinhood":"base";   // صفحه‌ی توکنِ Robinhood Chain: بازیابیِ Base اصلاً اجرا نمی‌شود
-  if((c||"base")!=="base")return;
-  if(/^\/t\/[1-9A-HJ-NP-Za-km-z]{32,44}\/?$/.test(location.pathname))return;   // صفحه‌ی توکنِ سولانا: بازیابیِ Base اصلاً اجرا نمی‌شود
+  if(!c)c=localStorage.getItem("zaexa.chain.v1");
+  if(/^\/t\/0x[0-9a-fA-F]{40}\/?$/.test(location.pathname))c="base";   // صفحه‌ی توکنِ 0x همیشه EVM است، با انتخابِ ذخیره‌شده‌ی سولانا هم
+  if(c==="solana")return;
+  if(/^\/t\/[1-9A-HJ-NP-Za-km-z]{32,44}\/?$/.test(location.pathname))return;   // صفحه‌ی توکنِ سولانا: بازیابیِ EVM اصلاً اجرا نمی‌شود
   var b=document.getElementById("connectBtn");if(!b)return;
-  b.className="chip";b.textContent=r.address.slice(0,6)+"…"+r.address.slice(-4);b.setAttribute("aria-busy","true");
-  globalThis.__zxBasePend={key:r.key,address:r.address};
+  b.className="chip";b.textContent=p.address.slice(0,6)+"…"+p.address.slice(-4);b.setAttribute("aria-busy","true");
+  globalThis.__zxBasePend=p;
 })();}catch(e){}
 </script>
     <div class="pop walletPop" id="walletPop" role="menu" aria-label="Wallet menu">
@@ -2707,6 +2781,8 @@ try{(function(){
       <div class="mid"><button id="flipBtn">⇅</button></div>
       <div class="leg">
         <div class="legTop"><span>You receive</span><b id="balOut"></b><span class="sellPill" id="sellPill" hidden></span></div>
+        <!-- گوشی: ستاره پیش از اولین رنگ سرِ جایش (بعداً swapStarPlace با شبکه و پهنا نگهش می‌دارد) -->
+        <script>if(matchMedia("(max-width:430px)").matches)document.getElementById("sellPill").after(document.getElementById("swapWatch"))</script>
         <div class="legRow">
           <input class="amt mono" id="amtOut" placeholder="0" inputmode="decimal" autocomplete="off">
           <button class="tokbtn" id="tokOutBtn"><span class="av" id="tokOutAv">?</span><span id="tokOutSym">—</span></button>
@@ -2861,6 +2937,12 @@ try{(function(){
   </div>
 </div><!-- /view-swap -->
 
+<!-- ۲۸ دسامبر — دیده‌بانیِ گوشی (تا ۹۴۰px). پوسته‌اش اینجاست تا صفحه از فریمِ اول خالی نباشد؛ ردیف‌ها را watchPanelFill و نوار را
+     paintMarketWatch می‌سازد. مقصدِ ★ هدر است، نه تب: نوارِ پایین همان پنج دکمه می‌ماند. -->
+<div class="view" id="view-watch">
+  <section class="marketWatch" aria-label="Market watch"><span class="watchHeading">Market watch · 24h</span><div class="watchItems"><span class="watchCell"></span><span class="watchCell"></span><span class="watchCell"></span></div></section>
+  <section class="card watchPage" id="watchPage" aria-label="Watchlist"><div class="wlHead"><h2 class="wlTtl">Your watchlist</h2></div></section>
+</div>
 <div class="view" id="view-folio">
   <section class="rhNa rhCard" data-rhna role="status">
     <div class="rhNaHead"><span class="rhNaTtl">Your portfolio</span><span class="grow"></span><div data-rhslot></div></div>
@@ -3478,7 +3560,7 @@ const ETHERS_SRI="sha384-6Zl0Pc8zjSz8KvmNeXRvUQgY4ryFb+BwDvKCmLYcBME0joAaru491tQ
    zxLoadParts هر تکه را با مهلت و تلاشِ دوباره می‌گیرد (مثلِ ZX-CHUNK-LOADER)، طولِ هر تکه و sha384ِ کل را
    *پیش از اجرا* می‌سنجد (همان ETHERS_SRI — تضمینِ زنجیره‌ی تأمین ضعیف نمی‌شود) و متن را درون‌خطی اجرا می‌کند
    (CSP: 'unsafe-inline' از قبل لازم بود). بی __zxParts (سوییت، file://، توسعه) همان مسیرِ قدیمی. */
-function zxLoadParts(spec){return new Promise((res,rej)=>{
+function zxLoadParts(spec,file){return new Promise((res,rej)=>{
   const P=spec.p,L=spec.l,parts=new Array(P.length),TIMEOUT=8000,TRIES=6,CONC=2;let got=0,next=0,dead=false;
   const fail=e=>{if(dead)return;dead=true;rej(e);};
   const get=(i,k)=>{const ac=new AbortController(),t=setTimeout(()=>ac.abort(),TIMEOUT);
@@ -3491,7 +3573,8 @@ function zxLoadParts(spec){return new Promise((res,rej)=>{
     try{const d=new Uint8Array(await crypto.subtle.digest("SHA-384",new TextEncoder().encode(code)));
       let b="";for(const x of d)b+=String.fromCharCode(x);ok="sha384-"+btoa(b)===spec.sri;}catch{}
     if(!ok)return fail(new Error("integrity check failed for "+P[0]));
-    const s=document.createElement("script");s.textContent=code;document.head.appendChild(s);res();};
+    // file: نامِ واقعیِ بسته در پشته‌ی خطا (وگرنه همه‌ی قاب‌ها <anonymous> اند و گیرنده‌ی خطا نمی‌داند خطا از کجاست)
+    const s=document.createElement("script");s.textContent=file?code+"\n//# sourceURL="+location.origin+"/"+file:code;document.head.appendChild(s);res();};
   pump();});}
 function zxPartsFor(name){const p=window.__zxParts;return p&&p[name]&&/^https?:$/.test(location.protocol)&&window.crypto&&crypto.subtle?p[name]:null;}
 function loadEthers(){
@@ -5844,10 +5927,11 @@ function gtBackoffError(msg){
 function rateLimited(e){return !!(e&&e.gtBackoff);}
 /* یک «تلاش» روی سیم، با ترتیبِ مسیر (توضیحِ بالای GT_PROXY_ENABLED).
    → {r:Response, via:"direct"|"proxy"}؛ فقط وقتی هر دو مسیر پرتاب کنند پرتاب می‌کند. */
-async function gtFetch(url,noProxy){
+async function gtFetch(url,noProxy,anyNet){
   /* Robinhood: درخواستِ GT که پیش از سوییچ در صف مانده (شبکه‌ی base/solana) هرگز روی سیم نمی‌رود.
-     این شمارنده‌ی rhBlocked را بالا نمی‌برد: کدِ Base اجرا نشده، فقط یک درخواستِ کهنه بوده. */
-  if(activeChain==="robinhood"&&/\/networks\//.test(url)&&!/\/networks\/robinhood\//.test(url)){const e=new Error("gt: stale non-Robinhood request dropped");e.gtPermanent=true;throw e;}
+     این شمارنده‌ی rhBlocked را بالا نمی‌برد: کدِ Base اجرا نشده، فقط یک درخواستِ کهنه بوده.
+     anyNet: تنها استثنا، قیمتِ خودِ فهرستِ دیده‌بانی — آن فهرست عمداً مالِ همه‌ی شبکه‌هاست. */
+  if(!anyNet&&activeChain==="robinhood"&&/\/networks\//.test(url)&&!/\/networks\/robinhood\//.test(url)){const e=new Error("gt: stale non-Robinhood request dropped");e.gtPermanent=true;throw e;}
   const init={headers:{accept:"application/json"}};
   const direct=()=>withTimeout(fetch(url,init),9000);
   const proxy=()=>withTimeout(fetch(gtWire(url),init),9000);
@@ -5892,7 +5976,7 @@ function gtJson(url,opts){
       if(wait)await new Promise(r=>setTimeout(r,wait));
       gtLast=Date.now();
       try{
-        let {r,via}=await gtFetch(url,np);
+        let {r,via}=await gtFetch(url,np,!!(opts&&opts.anyNet));
         /* ۴۰۴ *بدون* نشان پراکسی یعنی مسیر /gt روی این استقرار وجود ندارد
            (پاسخِ خود GeckoTerminal همیشه با نشان می‌آید، چون از پراکسی رد
            شده). همان‌جا یک بار مستقیم می‌پرسیم و از این به بعد سراغ پراکسی
@@ -7850,9 +7934,20 @@ const SOL_MINT_ADDR="So11111111111111111111111111111111111111112";
 const SOL_APP_TOKENS={USDC:"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
   USDT:"Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"};
 const SOL_MINT_RE=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+/* ۲۸ دسامبر — ستاره‌ی کارتِ سواپ: تا ۴۳۰px در کادرِ «You receive»ِ همین شبکه، پهن‌تر از آن همان‌جای قبلی در ردیفِ بالای کارت */
+const SWAP_STAR_MQ=matchMedia("(max-width:430px)");
+function swapStarPlace(){
+  const b=$("swapWatch"),bar=$("swapNetworkBar"),menu=$("srcMenu");
+  if(SWAP_STAR_MQ.matches){
+    const leg=$(activeChain==="solana"?"solBotLabel":"balOut").closest(".legTop");
+    if(b.parentElement!==leg)leg.append(b);
+  }else if(b.parentElement!==bar)bar.insertBefore(b,menu.parentElement===bar?menu:null);
+}
+SWAP_STAR_MQ.addEventListener("change",()=>{try{swapStarPlace();}catch{}});
 function placeNetworkControl(){
   const menu=$("srcMenu"),bar=$("swapNetworkBar");
   if(!menu||!bar)return;
+  swapStarPlace();
   const inSwap=!tokenPage&&view==="swap";
   let destination;
   /* Robinhood: Portfolio/Exit فقط اعلان دارند (Stocks از ۲۵ نوامبر کارتِ واقعی دارد و از #stocksNetworkSlot می‌گیرد)؛ انتخابگر داخلِ همان کارتِ اعلان می‌نشیند تا راهِ برگشت بسته نشود.
@@ -7867,7 +7962,7 @@ function placeNetworkControl(){
     const slot=$(activeChain==="solana"?"solSwapNetworkSlot":"baseSwapNetworkSlot");
     if(bar.parentElement!==slot)slot.appendChild(bar);
     destination=bar;
-  }else if(tokenPage||view==="token"||view==="exit")destination=$("networkControlParking");   // exit: فقط Base، انتخابگر شبکه جایی ندارد
+  }else if(tokenPage||view==="token"||view==="exit"||view==="watch")destination=$("networkControlParking");   // exit: فقط Base؛ watch: فهرست مالِ همه‌ی شبکه‌هاست
   else if(view==="folio")destination=$("folioNetworkSlot");
   else if(view==="flow")destination=$(fbOn&&$("fbNetSlot")?"fbNetSlot":"flowNetworkSlot");
   else if(view==="stocks")destination=$("stocksNetworkSlot");
@@ -8877,8 +8972,8 @@ function paintWatchAvatar(el,t,logo){
 }
 /* ۱۱ اکتبر: نوار یک بار ساخته می‌شود و با هر به‌روزرسانی فقط متن/کلاس/اسپارک عوض می‌شود — دکمه‌ها و
    آواتارها هرگز از نو ساخته نمی‌شوند (قبلاً هر به‌روزرسانی innerHTML می‌ریخت و لوگوها حرف↔لوگو می‌پریدند). */
-function paintMarketWatch(chain){
-  const wrap=document.querySelector(`.marketWatch[data-chain="${chain}"]`),box=wrap&&wrap.querySelector(".watchItems");if(!box)return;
+function paintMarketWatch(chain){for(const wrap of document.querySelectorAll(`.marketWatch[data-chain="${chain}"]`))paintMarketBox(chain,wrap.querySelector(".watchItems"));}   // نمای سواپ، و صفحه‌ی دیده‌بانیِ گوشی
+function paintMarketBox(chain,box){
   const cached=marketWatchCache.get(chain),data=cached?.rows||[],dkeys=cached?.keys||[];
   const tokens=marketWatchTokens(chain),keys=tokens.map(t=>watchAddr(chain,t));
   const cur=[...box.querySelectorAll(":scope > .watchPair")];
@@ -8905,7 +9000,7 @@ function paintMarketWatch(chain){
     // هنوز نرسیده (کش نیست، یا این نماد در بارگیریِ در جریان است) = اسکلت؛ بعد از شکستِ قطعی همان «—»
     const pend=di<0&&(!cached||marketWatchInflight.has(chain)),skP=pend&&row.price==null,skC=change==null&&(pend||row.chgPending===true);
     const pt=skP?"":watchPrice(row.price);if(price.textContent!==pt)price.textContent=pt;
-    const pc="watchPrice mono"+(skP?" mwSk":"");if(price.className!==pc)price.className=pc;
+    const pc="watchPrice mono"+(skP?" mwSk":pt.length>10?" long":"");if(price.className!==pc)price.className=pc;   // long: «$0.000008123» در خانه‌ی باریکِ گوشی
     const ct=skC?"":change==null?"—":(change>=0?"▲ ":"▼ ")+Math.abs(change).toFixed(2)+"%";
     if(chg.textContent!==ct)chg.textContent=ct;
     const cc=`watchChange ${cls} mono${skC?" mwSk":""}`;if(chg.className!==cc)chg.className=cc;
@@ -8965,19 +9060,25 @@ async function loadMarketWatch(chain){
     }));
     // فهرستِ دیده‌بانی وسطِ بارگیری عوض شده؟ یک بار دیگر برای ترکیبِ تازه
     const nowKeys=marketWatchTokens(chain).map(t=>watchAddr(chain,t));
-    if(nowKeys.join()!==loadedKeys.join())setTimeout(()=>{if(activeChain===chain&&view==="swap"&&!tokenPage)loadMarketWatch(chain).catch(()=>{});},0);
+    if(nowKeys.join()!==loadedKeys.join())setTimeout(()=>{if(activeChain===chain&&marketWatchOn())loadMarketWatch(chain).catch(()=>{});},0);
   })().finally(()=>marketWatchInflight.delete(chain));
   marketWatchInflight.set(chain,task);return task;
 }
+/* ۲۸ دسامبر: نوار در نمای سواپ فقط بالای ۷۲۰px دیده می‌شود و روی گوشی جایش صفحه‌ی دیده‌بانی است. جایی که دیده نمی‌شود چیزی هم
+   خوانده نمی‌شود — تا دیروز گوشی برای نوارِ پنهان هفت درخواست از سهمیه‌ی تنگِ قیمت می‌سوزاند. */
+const MW_HIDDEN_MQ=matchMedia("(max-width:720px)");
+const marketWatchOn=()=>!tokenPage&&(view==="watch"||(view==="swap"&&!MW_HIDDEN_MQ.matches));
+MW_HIDDEN_MQ.addEventListener("change",()=>{try{refreshMarketWatch();}catch{}});
 function refreshMarketWatch(){
-  if(tokenPage||view!=="swap"||document.hidden)return;
+  if(!marketWatchOn()||document.hidden)return;
   const chain=activeChain,seq=++marketWatchSeq;paintMarketWatch(chain);
   const mc=marketWatchCache.get(chain),mkeys=marketWatchTokens(chain).map(t=>watchAddr(chain,t));
   if(Date.now()-(mc?.t||0)<60000&&mkeys.every(k=>(mc.keys||[]).includes(k)))return;
-  setTimeout(()=>{if(seq===marketWatchSeq&&activeChain===chain&&view==="swap"&&!tokenPage)loadMarketWatch(chain);},1200);
+  setTimeout(()=>{if(seq===marketWatchSeq&&activeChain===chain&&marketWatchOn())loadMarketWatch(chain);},view==="watch"?0:1200);   // در سواپ نوبت با خودِ فرم است
 }
 async function chooseMarketPair(chain,t){
   if(activeChain!==chain||tokenPage)return;
+  if(view==="watch")setView("swap");
   const seq=++marketPairSeq;
   if(chain==="solana"){
     $("solAmt").value="";$("solOutRead").value="";solMode="exactIn";
@@ -9333,6 +9434,10 @@ const SAVED_WATCH_WETH={base:'0x4200000000000000000000000000000000000006',robinh
 const savedWatchChainName=chain=>chain==='base'?'Base':chain==='robinhood'?'Robinhood':'Solana';
 // Base: /t/<آدرس>؛ Solana: همان رفتارِ قبلی (/t/<mint>)؛ Robinhood: صفحه‌ی توکنِ Robinhood با پرچمِ chain (قالبِ موجودِ /t/0x…?chain=robinhood)
 const savedWatchHref=row=>'/t/'+encodeURIComponent(row.address)+(row.chain==='robinhood'?'?chain=robinhood':'');
+/* «Trade» همان قالبِ لینکِ /pairs است. ETH بومی با نمادش (ردیفش آدرسِ WETH دارد)؛ chain همیشه گفته می‌شود، چون فهرست مالِ همه‌ی
+   شبکه‌هاست و انتخابِ ذخیره‌شده می‌تواند شبکه‌ی دیگری باشد. */
+const savedWatchRef=row=>row.symbol==='ETH'&&row.address===SAVED_WATCH_WETH[row.chain]?'ETH':row.address;
+const savedWatchTradeHref=row=>'/app#swap?out='+encodeURIComponent(savedWatchRef(row))+'&chain='+row.chain;
 function savedWatchRead(){
   const sk=savedWatchStoreKey();
   if(!sk)return [];                    // بدونِ کیف‌پول: هیچ فهرستی خوانده نمی‌شود
@@ -9412,7 +9517,14 @@ function savedWatchSelection(){
 function savedWatchOwnerNow(){
   // let-هایی که ممکن است هنوز مقداردهی نشده باشند (paintWallet پیش از پایانِ اسکریپت صدا می‌خورد) → try
   try{if(typeof account==='string'&&account)return account.toLowerCase();}catch{}
+  /* ۲۸ دسامبر: کیف هنوز در حالِ برگشتن است (روی گوشی چند ثانیه). فهرست مالِ همین مرورگر و همین آدرس است، پس همان لحظه
+     دیده می‌شود؛ اگر بازیابی شکست بخورد paintWallet دوباره صدا می‌زند و فهرست بسته می‌شود. */
+  const pend=(p,low)=>p&&typeof p.address==='string'&&p.address?(low?p.address.toLowerCase():p.address):null;
+  try{const a=pend(globalThis.__zxBasePend,true);if(a)return a;}catch{}
   try{if(solAccount&&typeof solAccount.address==='string'&&solAccount.address)return solAccount.address;}catch{}
+  try{const a=pend(globalThis.__zxSolPend,false);if(a)return a;}catch{}
+  // روی سولانا هدر کیفِ سولانا را نشان می‌دهد، ولی نشستِ زنده‌ی کیفِ گوشی همان صاحبِ فهرست است که روی Base دیده می‌شد
+  try{if(!userDisconnected()&&!getBaseWallet())return pend(wcSessionRead(),true);}catch{}
   return null;
 }
 /* v1 → اولین مالک. ادغام: ردیف‌های فعلیِ مالک اول، بعد v1؛ تکراری (زنجیره+نشانی) حذف، سقفِ ۳۰ ردیفِ معتبر،
@@ -9534,7 +9646,7 @@ function savedWatchRender(){
   try{watchSurfacesRender();}catch{}
   try{if(typeof fbStarSync==='function')fbStarSync();}catch{}
   try{if(typeof stkStarSync==='function')stkStarSync();}catch{}
-  try{if(typeof initMarketWatch==='function'&&document.querySelector('.marketWatch')){paintMarketWatch('base');paintMarketWatch('solana');paintMarketWatch('robinhood');if(view==='swap'&&!tokenPage)refreshMarketWatch();}}catch{}
+  try{if(typeof initMarketWatch==='function'&&document.querySelector('.marketWatch')){paintMarketWatch('base');paintMarketWatch('solana');paintMarketWatch('robinhood');refreshMarketWatch();}}catch{}
 }
 /* ۲۴ اکتبر: چیپِ وضعیتِ خروج برای هر ردیف. اول نتیجه‌ی همین نشست (exitCache / solExitSeen)، بعد /pairs.json
    (هم‌مبدأ، یک بار در هر بازشدنِ پنل، کش ۶۰ ثانیه)، وگرنه «Not checked yet». هرگز حکمِ کهنه‌تر از ۶ ساعت. */
@@ -9550,10 +9662,11 @@ const savedWatchPairs=new Map();
 function savedWatchAgo(at,now){const m=Math.max(0,Math.floor((now-at)/60000));return m<60?m+'m ago':Math.floor(m/60)+'h ago';}
 function savedWatchExit(row){
   const now=Date.now(),fresh=at=>Number.isFinite(at)&&now-at<=SAVED_EXIT_MAX_AGE&&at-now<=300000;
+  // short: همان حکم در ردیفِ باریکِ گوشی («Sell quoted · 12m»)؛ متنِ کامل در title می‌ماند
   const mk=(v,at,gone)=>{
-    if(gone)return {cls:'w',text:gone+' · '+savedWatchAgo(at,now)};   // ۲۳ دسامبر: استخرِ خالی‌شده هرگز سبز نیست
-    const t=v==='sell'?'Sell route quoted':v==='nosell'?'No sell route':'Unknown';
-    return {cls:v==='sell'?'p':v==='nosell'?'n':'u',text:t+' · '+savedWatchAgo(at,now)};
+    const ago=savedWatchAgo(at,now),out=(cls,t,s)=>({cls,text:t+' · '+ago,short:(s||t)+' · '+ago.replace(' ago','')});
+    if(gone)return out('w',gone);   // ۲۳ دسامبر: استخرِ خالی‌شده هرگز سبز نیست
+    return v==='sell'?out('p','Sell route quoted','Sell quoted'):v==='nosell'?out('n','No sell route'):out('u','Unknown');
   };
   let s=null;
   if(row.chain==='base'||row.chain==='robinhood'){
@@ -9578,7 +9691,7 @@ function savedWatchExit(row){
       return mk(v,Number.isFinite(fa)?fa:at,g?g.text:'');
     }
   }
-  return {cls:'',text:'Not checked yet'};
+  return {cls:'',text:'Not checked yet',short:'Not checked yet'};
 }
 async function savedWatchPairsLoad(){
   if(!/^https?:$/.test(location.protocol))return;
@@ -9612,12 +9725,11 @@ async function savedWatchRefresh(){
   $('savedRefresh').disabled=true;document.querySelectorAll('.wlRefresh').forEach(b=>{b.disabled=true;});savedWatchStatus('Updating prices…');
   const results=await Promise.all(['base','solana','robinhood'].map(async chain=>{
     const selected=rows.filter(r=>r.chain===chain);if(!selected.length)return {ok:true,prices:[]};
-    // روی بوتِ Robinhood درخواستِ GTِ شبکه‌ی دیگر عمداً هرگز روی سیم نمی‌رود (gtFetch)؛ قیمتِ آن ردیف‌ها «—» می‌ماند، نه خطا
-    if(activeChain==='robinhood'&&chain!=='robinhood')return {ok:true,prices:[]};
     try{
       // شناسه‌ی شبکه‌ی GT عیناً (نه CHAIN.gtNetwork: زنجیره‌ی فعال ممکن است فرق کند)
       const requestUrl=GT+'/networks/'+chain+'/tokens/multi/'+selected.map(r=>r.address).join(',')+'?include=top_pools';
-      const j=await gtJson(requestUrl),sampledAt=gtCache.get(requestUrl)?.t||Date.now();
+      // anyNet (۲۸ دسامبر): روی Robinhood هم ردیف‌های Base و سولانا قیمت می‌گیرند؛ تا امروز آنجا «—» می‌ماندند
+      const j=await gtJson(requestUrl,{anyNet:true}),sampledAt=gtCache.get(requestUrl)?.t||Date.now();
       if(!Array.isArray(j?.data))return {ok:false,prices:[]};
       const prices=[],poolOf=new Map();
       if(Array.isArray(j.included))for(const x of j.included)if(x&&typeof x.id==='string')poolOf.set(x.id,x);
@@ -9643,9 +9755,47 @@ async function savedWatchRefresh(){
   savedWatchStatus(results.every(r=>r.ok)?'Prices refreshed where available. Open a token for a fresh exit check.':'Some prices could not be loaded. Try refreshing again.');
 }
 
-/* ۲۵ اکتبر — سطوحِ دیده‌بانی. یک سازنده‌ی مشترک، دو نمایش: ریلِ ثابت (≥۱۷۸۰px) و پاپ‌اوورِ هدر (۹۴۱ تا ۱۷۷۹).
-   زیر ۹۴۱ پاپ‌اوور شیتِ fixed است (زیرِ هدر، ۱۲px از دو لبه). فقط در نمای swap و صفحه‌ی توکن. هیچ عنصرِ دیگری جابه‌جا نمی‌شود (ریل fixed، پاپ‌اوور absolute). */
-const WATCH_RAIL_MQ=matchMedia("(min-width:1780px)");
+/* ۲۵ اکتبر — سطوحِ دیده‌بانی. یک سازنده‌ی مشترک، سه نمایش: ریلِ ثابت (≥۱۷۸۰px)، پاپ‌اوورِ هدر (۹۴۱ تا ۱۷۷۹) و، از ۲۸ دسامبر
+   به خواستِ مالک، صفحه‌ی خودش تا ۹۴۰px (#view-watch). شیتِ قبلیِ گوشی روی فرمِ سواپ می‌افتاد و با چند توکن از صفحه بلندتر می‌شد.
+   صفحه ورودیِ تاریخچه دارد: Backِ گوشی به همان نمای قبلی برمی‌گردد و فرم همان‌طور که بود می‌ماند. */
+const WATCH_RAIL_MQ=matchMedia("(min-width:1780px)"),WATCH_PAGE_MQ=matchMedia("(max-width:940px)");
+let watchScroll=0,watchEarly=false,watchTradeSeq=0;
+// صفحه‌ی فهرست باز است؟ (پیش از اجرای روتر view هنوز «swap» است؛ همان نشانه‌ی فریمِ اول کافی است)
+const watchPageOn=()=>view==="watch"||document.documentElement.getAttribute("data-boot-view")==="watch";
+function watchPageOpen(){
+  if(watchPageOn())return;
+  const at=location.href;
+  setView("watch");
+  if(location.href!==at)try{history.replaceState({zxWatch:1},"");}catch{}   // این ورودی از داخلِ سایت باز شد؛ ★ِ دوباره = Back
+}
+function watchPageClose(){
+  let back=false;try{back=!!(history.state&&history.state.zxWatch)&&history.length>1;}catch{}
+  if(back)history.back();else setView("swap");   // لینکِ مستقیمِ ‎#watch ورودیِ قبلی ندارد
+}
+/* setView صدا می‌زند: entered = همین الان وارد شدیم، traversed = با Back/Forward یا بوت (نه با ★، که خودش قیمت‌ها را تازه می‌کند) */
+function watchPageShow(entered,traversed){
+  const box=$("view-watch").querySelector(".marketWatch");
+  if(box.dataset.chain!==activeChain){box.dataset.chain=activeChain;box.setAttribute("aria-label",marketWatchName(activeChain)+" market watch");}
+  if(!entered)return;
+  refreshMarketWatch();
+  if(traversed&&!watchEarly)savedWatchRefresh();
+  watchEarly=false;
+}
+/* «Trade» روی یک ردیف. همین شبکه: درجا، مثلِ انتخاب از فهرستِ توکن‌ها، و ورودیِ تاریخچه می‌ماند تا Back به فهرست برگردد.
+   شبکه‌ی دیگر: همان لینکِ «Trade»ِ /pairs با بارگذاریِ کامل. */
+async function watchTrade(row){
+  if(row.chain!==activeChain||(row.chain!=="solana"&&!E)){history.pushState(null,"",savedWatchTradeHref(row));location.reload();return;}
+  const seq=++watchTradeSeq,sym=esc(row.symbol||shortAddr(row.address));
+  setView("swap");
+  if(row.chain==="solana"){await solApplyShare(new URLSearchParams({out:row.address}));return;}
+  setNotice(note("warn","<b>Opening "+sym+"…</b>"));   // توکنِ بیرون از فهرست از زنجیره خوانده می‌شود؛ تا آن لحظه فرم هنوز جفتِ قبلی را نشان می‌دهد
+  const t=await resolveTokenRef(savedWatchRef(row));
+  if(seq!==watchTradeSeq)return;
+  setNotice("");
+  if(view!=="swap"||tokenPage||activeChain!==row.chain)return;   // کاربر در این فاصله جای دیگری رفته
+  if(!t){setNotice(note("warn","<b>"+sym+" could not be opened.</b> The network did not answer, or it is not a standard ERC-20 on "+esc(CHAIN.name)+"."));return;}
+  flowPicking=false;pickerTarget="out";pickToken(t);
+}
 let watchStatusText="";
 // ۲۵ اکتبر: ریل چپِ محتوا یا راستِ آن — zaexa.layout.v1 {rail:"left"|"right"}؛ کلیدِ قدیمیِ swap نادیده گرفته می‌شود
 const WATCH_LK="zaexa.layout.v1";
@@ -9659,7 +9809,7 @@ function watchDeskView(){
   if(bv&&bv!=="swap"&&bv!=="token")return false;
   return tokenPage||view==="token"||view==="swap";
 }
-function watchSurfaceOpen(){const r=$("watchRail"),p=$("watchPop");return !!(r&&!r.hidden)||!!(p&&!p.hidden);}
+function watchSurfaceOpen(){const r=$("watchRail"),p=$("watchPop");return watchPageOn()||!!(r&&!r.hidden)||!!(p&&!p.hidden);}
 function watchRailPlace(){
   const r=$("watchRail");if(!r||r.hidden)return;
   const m=document.querySelector("main"),h=document.querySelector("header");if(!m||!h)return;
@@ -9682,8 +9832,7 @@ function watchRailFit(){
   r.style.maxHeight=h+"px";
   r.style.visibility=h<96?"hidden":"";   // جایی برای سرتیتر نمانده (فوتر تا زیرِ ریل بالا آمده)
 }
-// روی گوشی پاپ‌اوور شیتِ fixed است؛ بالایش = پایینِ هدر + ۸
-// پاپ‌اوور/شیت همیشه fixed است: بالا = پایینِ هدر + ۸؛ چپ/راست = لبه‌های کارتِ سواپ (اگر نبود، اجتماعِ کارت‌های محتوا)
+// پاپ‌اوور همیشه fixed است: بالا = پایینِ هدر + ۸؛ چپ/راست = لبه‌های کارتِ سواپ (اگر نبود، اجتماعِ کارت‌های محتوا)
 function watchPopPlace(){
   const p=$("watchPop"),h=document.querySelector("header");if(!p||!h)return;
   p.style.setProperty("--wlTop",Math.round(h.getBoundingClientRect().bottom+8)+"px");
@@ -9695,17 +9844,16 @@ function watchPopPlace(){
   const l=Math.min(...rs.map(r=>r.left)),r=Math.max(...rs.map(r=>r.right));
   p.style.setProperty("--wlLeft",l+"px");p.style.setProperty("--wlW",(r-l)+"px");
 }
-/* ۲۷ نوامبر — روی دسکتاپ (۹۴۱+) پاپ‌اوور هم هرگز روی فوتر نمی‌افتد: بلندی = min(۷۰vh، پایینِ نما − ۲۴، بالای فوتر − ۱۲) − بالای پاپ‌اوور.
-   گوشی (≤۹۴۰) دست‌نخورده می‌ماند (شیتِ fixed با max-height خودِ CSS). */
+/* ۲۷ نوامبر — پاپ‌اوور هم هرگز روی فوتر نمی‌افتد: بلندی = min(۷۰vh، پایینِ نما − ۲۴، بالای فوتر − ۱۲) − بالای پاپ‌اوور. */
 function watchPopFit(){
   const p=$("watchPop");if(!p||p.hidden)return;
-  if(innerWidth<=940){p.style.removeProperty("max-height");return;}
   const top=p.getBoundingClientRect().top,ft=document.querySelector("footer");
   let bottom=innerHeight-24;
   if(ft){const fr=ft.getBoundingClientRect();if(fr.height>0)bottom=Math.min(bottom,fr.top-12);}
   p.style.maxHeight=Math.max(0,Math.floor(Math.min(innerHeight*0.7,bottom-top)))+"px";
 }
 function watchPopOpen(){
+  if(WATCH_PAGE_MQ.matches){watchPageOpen();return;}
   const w=$("watchWrap"),p=$("watchPop");if(!w||w.hidden||!p||!p.hidden)return;
   watchPopPlace();p.hidden=false;$("watchBtn").setAttribute("aria-expanded","true");watchPopFit();
 }
@@ -9720,7 +9868,9 @@ function watchSurfaceSync(){
   rail.hidden=!railOn;wrap.hidden=!btnOn;
   if(!btnOn)watchPopClose(false);
   if(railOn){watchRailPlace();if(!was)savedWatchRefresh();}
-  // ★ در /pairs و /report به /app#swap?watch=1 می‌آید: پنل یک بار باز می‌شود (ریل خودش باز است)
+  if(WATCH_PAGE_MQ.matches)watchPopClose(false);   // پنجره وسطِ کار باریک شد: پاپ‌اوور آنجا جایی ندارد
+  const wb=$("watchBtn");if(view==="watch")wb.setAttribute("aria-current","page");else wb.removeAttribute("aria-current");
+  // ★ در /pairs و /report به /app#swap?watch=1 می‌آید: پنل یک بار باز می‌شود (ریل خودش باز است). روی گوشی اسکریپتِ سرِ صفحه پیش‌تر به #watch برده
   if(!watchDeepDone&&parseHash().params.get("watch")==="1"){
     watchDeepDone=true;
     if(btnOn)setTimeout(()=>{watchPopOpen();savedWatchRefresh();},0);
@@ -9728,7 +9878,7 @@ function watchSurfaceSync(){
 }
 function watchPanelFill(root){
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;};
-  const n=savedWatchRows.length,head=el("div","wlHead");
+  const n=savedWatchRows.length,head=el("div","wlHead"),page=root.id==="watchPage";
   /* ۲۲ دسامبر — درجا: ردیفِ موجود همان عنصر می‌ماند (لوگو سوسو نمی‌زند، فوکوس نمی‌پرد)؛ فقط قیمت/تغییر/چیپِ خروج و شمار عوض می‌شود. */
   const ol=root.querySelector(".wlList"),had=ol&&savedWatchOwner&&n&&root._zxo===savedWatchOwner?new Map([...ol.querySelectorAll(".wlRow")].map(r=>[r.dataset.k,r])):new Map();
   const focus=root.contains(document.activeElement)?document.activeElement:null;
@@ -9738,11 +9888,6 @@ function watchPanelFill(root){
   rf.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/></svg>';
   rf.onclick=()=>{savedWatchRefresh();};
   head.append(el("h2","wlTtl","Your watchlist"),el("span","savedCount",String(n)),rf);
-  if(root.id==="watchPop"){
-    const cl=el("button","iconBtn wlClose","✕");cl.type="button";cl.setAttribute("aria-label","Close watchlist");cl.title="Close watchlist";
-    cl.onclick=()=>{watchPopClose(true);};
-    head.append(cl);
-  }
   if(root.id==="watchRail"){
     const mv=el("button","iconBtn wlMove","⇄");mv.type="button";mv.setAttribute("aria-label",watchMoveLabel());mv.title=watchMoveLabel();
     mv.onclick=()=>{
@@ -9775,26 +9920,33 @@ function watchPanelFill(root){
     const keep=had.get(key),same=keep&&keep.dataset.s===sym+"|"+a.href&&keep;
     if(!same)try{paintWatchAvatar(av,tk,watchLogoGet(row.chain,tk));}catch{}
     const id=el("span","wlId");id.append(el("b","wlSym",sym),el("span","wlChain",savedWatchChainName(row.chain)));
-    const q=savedWatchPrices.get(key),num=el("span","wlNum"),px=el("span","wlPx mono",q?watchPrice(q.price):"—");
+    const q=savedWatchPrices.get(key),px=el("span","wlPx mono",q?watchPrice(q.price):"—");
     const cg=q&&q.chg!=null&&Number.isFinite(q.chg)?q.chg:null;
-    num.append(px,el("span","wlChg mono"+(cg===null?"":cg>=0?" up":" down"),cg===null?"—":(cg>=0?"▲ ":"▼ ")+Math.abs(cg).toFixed(2)+"%"));
+    const chg=el("span","wlChg mono"+(cg===null?"":cg>=0?" up":" down"),cg===null?"—":(cg>=0?"▲ ":"▼ ")+Math.abs(cg).toFixed(2)+"%");
     const xs=savedWatchExit(row);
-    const chip=el("span","savedChip wlExit "+xs.cls,xs.text);
+    const chip=el("span","savedChip wlExit "+xs.cls,page?xs.short:xs.text);if(page)chip.title=xs.text;
     if(same){
-      for(const [q0,nw] of [[".wlNum",num],[".wlExit",chip]]){const o=same.querySelector(q0);if(o.outerHTML!==nw.outerHTML)o.replaceWith(nw);}
+      for(const [q0,nw] of [[".wlPx",px],[".wlChg",chg],[".wlExit",chip]]){const o=same.querySelector(q0);if(o.outerHTML!==nw.outerHTML)o.replaceWith(nw);}
       same.querySelector(".wlLink").title=a.title;
       list.append(same.cloneNode(false));list.lastChild._zx=same;continue;
     }
     wrap.dataset.k=key;wrap.dataset.s=sym+"|"+a.href;
-    a.append(av,id,num,chip);
-    const rm=el("button","wlRm","✕");rm.type="button";rm.setAttribute("aria-label","Remove "+sym);rm.title="Remove "+sym;
+    if(page){   // گوشی: دو خط — نماد و قیمت، زیرش وضعیتِ خروج و تغییرِ ۲۴ساعته
+      const l1=el("span","wlLine"),l2=el("span","wlLine");l1.append(id,px);l2.append(chip,chg);a.append(av,l1,l2);
+    }else{const num=el("span","wlNum");num.append(px,chg);a.append(av,id,num,chip);}
+    const rm=el("button","wlRm",page?"★":"✕");rm.type="button";rm.setAttribute("aria-label","Remove "+sym);rm.title="Remove "+sym;
     rm.onclick=()=>{
       try{savedWatchRows=savedWatchRead();}catch{}
       if(savedWatchCommit(savedWatchRows.filter(r=>savedWatchKey(r)!==key),"Token removed.")){
         const nx=root.querySelector(".wlRm");if(nx)nx.focus();else{const b=root.querySelector(".wlRefresh");if(b&&!b.disabled)b.focus();}
       }
     };
-    wrap.append(a,rm);list.append(wrap);
+    if(page){
+      const tr=el("a","wlTrade","Trade");tr.href=savedWatchTradeHref(row);tr.setAttribute("aria-label","Trade "+sym);
+      tr.onclick=e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;e.preventDefault();watchTrade(row).catch(()=>{});};
+      wrap.append(rm,a,tr);
+    }else wrap.append(a,rm);
+    list.append(wrap);
   }
   const st=el("p","wlStatus",watchStatusText);st.setAttribute("role","status");st.setAttribute("aria-live","polite");
   if(!had.size){root.append(head,list,st);return;}
@@ -9808,7 +9960,7 @@ function watchPanelFill(root){
 function watchSurfacesRender(){
   const b=$("watchBadge");if(b){b.textContent=String(savedWatchRows.length);b.hidden=savedWatchRows.length===0;}
   const bt=$("watchBtn");if(bt){const l="Watchlist"+(savedWatchRows.length?" ("+savedWatchRows.length+")":"");bt.setAttribute("aria-label",l);bt.title=l;}
-  for(const id of ["watchRail","watchPop"]){const r=$(id);if(r)watchPanelFill(r);}
+  for(const id of ["watchRail","watchPop","watchPage"]){const r=$(id);if(r)watchPanelFill(r);}
   watchRailPlace();
 }
 /* ۲۳ دسامبر — کادرِ «Paste a token address»: از متنِ چسبانده (آدرس، لینکِ اکسپلورر یا دکس) آدرس را برمی‌دارد.
@@ -9832,6 +9984,7 @@ function initPasteBar(){
 }
 function initWatchSurfaces(){
   $("watchBtn").onclick=()=>{
+    if(watchPageOn()){watchPageClose();return;}
     const p=$("watchPop");
     if(p.hidden){watchPopOpen();savedWatchRefresh();}
     else watchPopClose(false);
@@ -9861,6 +10014,7 @@ function initSavedWatch(){
   });
   initWatchSurfaces();
   savedWatchRender();
+  if(watchPageOn()){watchEarly=true;savedWatchRefresh();}   // بازشدنِ مستقیمِ #watch: قیمت‌ها منتظرِ ethers و روتر نمی‌مانند
 }
 function paintToken(side,t){
   savedWatchSelection();
@@ -10796,7 +10950,8 @@ async function renderFolio(){
   if(activeChain==="solana")return solRunView("folio",renderSolFolio);
   const seq=++folioSeq;
   const body=$("folioBody");
-  if(!account){body.innerHTML=EMPTY_FOLIO;
+  // ۲۸ دسامبر: کیف هنوز در حالِ برگشتن است؛ «Connect a wallet» کنارِ آدرسِ توی هدر تناقض بود (baseEndPending دوباره صدا می‌زند)
+  if(!account){body.innerHTML=basePendingRestore()?'<div class="empty"><span class="spin"></span>Reading your balances…</div>':EMPTY_FOLIO;
     $("folioTotal").textContent="";return;}
 
   const held=allTokens().filter(t=>{
@@ -12968,15 +13123,16 @@ const WC_ICON="data:image/svg+xml;utf8,"+encodeURIComponent(
  '<rect width="32" height="32" rx="9" fill="#3b99fc"/>'+
  '<path d="M9.6 12.6a9 9 0 0 1 12.8 0l.4.4a.4.4 0 0 1 0 .6l-1.4 1.4a.2.2 0 0 1-.3 0l-.6-.6a6.3 6.3 0 0 0-8.9 0l-.6.6a.2.2 0 0 1-.3 0L9.3 13.6a.4.4 0 0 1 0-.6z" fill="#fff"/>'+
  '<path d="M24.6 14.9l1.2 1.2a.4.4 0 0 1 0 .6l-5.5 5.4a.4.4 0 0 1-.6 0l-3.9-3.8a.1.1 0 0 0-.2 0l-3.9 3.8a.4.4 0 0 1-.6 0l-5.5-5.4a.4.4 0 0 1 0-.6l1.2-1.2a.4.4 0 0 1 .6 0l3.9 3.8a.1.1 0 0 0 .2 0l3.9-3.8a.4.4 0 0 1 .6 0l3.9 3.8a.1.1 0 0 0 .2 0l3.9-3.8a.4.4 0 0 1 .6 0z" fill="#fff"/></svg>');
+const WC_FILE="walletconnect.bundle.9d119cbe.js";
 let wcProvider=null,wcLoading=null;
 function loadWalletConnect(){
   if(window.WCProvider)return Promise.resolve(window.WCProvider);
   if(wcLoading)return wcLoading;
   const sp=zxPartsFor("walletconnect");
-  if(sp)wcLoading=zxLoadParts(sp).then(()=>{if(!window.WCProvider)throw new Error("WalletConnect loaded but did not register.");return window.WCProvider;});
+  if(sp)wcLoading=zxLoadParts(sp,WC_FILE).then(()=>{if(!window.WCProvider)throw new Error("WalletConnect loaded but did not register.");return window.WCProvider;});
   else wcLoading=new Promise((res,rej)=>{
     const s=document.createElement("script");
-    s.src="./walletconnect.bundle.9d119cbe.js";      // محلی — عمداً بدون CDN
+    s.src="./walletconnect.bundle.9d119cbe.js";      // محلی — عمداً بدون CDN (همان WC_FILE؛ متنِ صریح را build_site و run.py می‌خوانند)
     s.onload=()=>window.WCProvider?res(window.WCProvider)
       :rej(new Error("WalletConnect loaded but did not register."));
     s.onerror=()=>rej(new Error("WalletConnect could not be loaded."));
@@ -12985,11 +13141,14 @@ function loadWalletConnect(){
   wcLoading.catch(()=>{wcLoading=null;});   // شکست نباید برای همیشه کش شود
   return wcLoading;
 }
+/* ۲۸ دسامبر: هر دو شبکه‌ی EVMِ سایت در یک تأیید (Base و Robinhood)؛ شبکه‌ی همین صفحه اول. کیفی که یکی را نمی‌شناسد
+   فقط دیگری را تأیید می‌کند. پیش‌تر فقط شبکه‌ی همان لحظه خواسته می‌شد و با عوض کردنِ شبکه باید از نو وصل می‌شدی. */
+const WC_CHAINS=[8453,4663];
 function wcInitOptions(showQrModal){
   return{
     projectId:WC_PROJECT_ID,
     chains:[CHAIN.id],
-    optionalChains:[CHAIN.id],
+    optionalChains:[CHAIN.id,...WC_CHAINS.filter(c=>c!==CHAIN.id)],
     showQrModal,
     metadata:{
       name:BRAND,
@@ -13003,12 +13162,27 @@ function wcInitOptions(showQrModal){
     },
   };
 }
-/* روی گوشی، رفتن به اپ والت و برگشتن معمولاً یعنی مرورگر صفحه را از نو بار
-   کرده. نشست WalletConnect خودش در localStorage می‌ماند، ولی ما هیچ‌وقت
-   بازیابی‌اش نمی‌کردیم — پس هر تأیید، کاربر را به «والت قطع شده» برمی‌گرداند
-   و باید از اول همه‌چیز را انتخاب می‌کرد. */
-function hasWcSession(){
+/* روی گوشی، رفتن به اپ والت و برگشتن معمولاً یعنی مرورگر صفحه را از نو بار کرده؛ پس نشستِ زنده باید بی‌سؤال برگردد.
+   ۲۸ دسامبر — چرا برنمی‌گشت: کتابخانه نشست را در IndexedDB نگه می‌دارد، نه localStorage، و نگهبانِ قبلی فقط دنبالِ
+   کلیدهای wc@2: در localStorage می‌گشت؛ برای اتصالِ تازه همیشه «نشستی نیست» بود (سنجیده با خودِ کتابخانه و یک کیفِ
+   آزمایشی: web/test/wallet-e2e). پایگاهِ کتابخانه را خودمان باز نمی‌کنیم — ساختنِ نسخه‌ی خالی‌اش آن را می‌شکند. به‌جایش
+   یک رکوردِ کوچک از خودمان: {address, exp}. فقط می‌گوید «ارزشِ بار کردنِ کتابخانه را دارد» و چیپِ لحظه‌ی اول را پُر می‌کند؛
+   account را فقط نشستِ واقعی می‌گذارد. /pairs و /report همین کلید را می‌خوانند و می‌نویسند. */
+const WC_SESSION_KEY="zaexa.wc.v1";
+function wcSessionRead(){
   try{
+    const r=JSON.parse(localStorage.getItem(WC_SESSION_KEY)||"null");
+    return r&&typeof r.address==="string"&&/^0x[0-9a-fA-F]{40}$/.test(r.address)&&r.exp*1000>Date.now()?r:null;
+  }catch{return null;}
+}
+function wcSessionWrite(address){
+  const e=Number(wcProvider&&wcProvider.session&&wcProvider.session.expiry);
+  try{localStorage.setItem(WC_SESSION_KEY,JSON.stringify({address,exp:e>0?e:Math.floor(Date.now()/1000)+7*86400}));}catch{}
+}
+function wcSessionClear(){try{localStorage.removeItem(WC_SESSION_KEY);}catch{}}
+function hasWcSession(){
+  if(wcSessionRead())return true;
+  try{   // نشستِ نسخه‌های قدیمیِ کتابخانه، یا مرورگری که IndexedDB ندارد
     for(let i=0;i<localStorage.length;i++){
       const k=localStorage.key(i);
       if(k&&k.indexOf("wc@2:")===0&&/session/i.test(k)){
@@ -13019,15 +13193,44 @@ function hasWcSession(){
   }catch{}
   return false;
 }
+// شبکه‌هایی که کیف در همین نشست برایشان حساب داده (شماره‌ی زنجیره، به ترتیبِ خودِ نشست)
+function wcChains(p){
+  const out=[];
+  try{
+    for(const [k,ns] of Object.entries(p.session.namespaces))if(k.split(":")[0]==="eip155")
+      for(const a of ns.accounts||[]){const id=Number(String(a).split(":")[1]);if(id>0&&!out.includes(id))out.push(id);}
+  }catch{}
+  return out;
+}
+/* کتابخانه یکی از شبکه‌های تأییدشده را خودش «پیش‌فرض» می‌گیرد (اولینِ نشست، یا آخرین صفحه‌ای که باز بود) و حساب‌ها را با همان
+   فیلتر می‌کند. پیش از خواندنِ حساب، شبکه‌ی همین صفحه را انتخاب می‌کنیم؛ برای شبکه‌ی تأییدشده کاری محلی است و هیچ
+   درخواستی به گوشی نمی‌رود. شبکه‌ی این صفحه در نشست نیست؟ یکی از همان‌ها که هست، تا آدرس دیده شود و دکمه «Switch…» بگوید. */
+async function wcSettle(p){
+  const ids=wcChains(p),id=ids.includes(CHAIN.id)?CHAIN.id:ids[0];
+  if(id)try{await p.request({method:"wallet_switchEthereumChain",params:[{chainId:"0x"+id.toString(16)}]});}catch{}
+}
+/* کیف شبکه‌ی فعالِ *خودش* را هم خبر می‌دهد (متامسکِ گوشی همان لحظه‌ی تأیید) و کتابخانه بی‌پرسش روی همان می‌رفت: نتیجه‌اش
+   «WalletConnect returned no account»، «Switch to Base» روی شبکه‌ی درست، یا یک خطای گرفته‌نشده و بنرِ قرمز بود (فیلمِ مالک،
+   ۲۸ دسامبر؛ بازساخته‌شده در wallet-e2e). ما با هر درخواست شبکه را صریح می‌فرستیم، پس از کیف فقط خبرِ شبکه‌ی همین صفحه
+   به کار می‌آید (مثلاً وقتی همان‌جا اضافه‌اش کرده). رویدادِ internal از انتخابِ خودِ ماست و همیشه رد می‌شود.
+   ⚠️ این سه نام از داخلِ بسته‌ی قفل‌شده است؛ کاوشگرِ [wallet connect] بودنشان را می‌سنجد. */
+function wcPin(p){
+  const own=c=>Number(String(c).split(":")[1])===CHAIN.id,uni=p.signer,onChain=uni.onChainChanged,setChain=p.setChainId;
+  uni.onChainChanged=async e=>{if(e&&(e.internal||own(e.currentCaipChainId)))try{await onChain.call(uni,e);}catch{}};
+  p.setChainId=c=>{if(own(c))setChain.call(p,c);};
+  p.switchEthereumChain=id=>{if(wcChains(p).includes(Number(id)))p.request({method:"wallet_switchEthereumChain",params:[{chainId:"0x"+Number(id).toString(16)}]}).catch(()=>{});};
+  return p;
+}
 async function restoreWalletConnect(){
   if(!hasWcSession())return false;
   try{
     const lib=await loadWalletConnect();
-    if(!wcProvider){wcProvider=await lib.EthereumProvider.init(wcInitOptions(false));wcHasQr=false;}
-    if(wcProvider.accounts&&wcProvider.accounts.length){
+    if(!wcProvider){wcProvider=wcPin(await lib.EthereumProvider.init(wcInitOptions(false)));wcHasQr=false;}
+    if(wcChains(wcProvider).length){
       await connectWithProvider(wcProvider,false);
       return !!account;
     }
+    wcSessionClear();   // کتابخانه بالا آمد و نشستی نداشت: از سمتِ کیف بسته شده. شکستِ بارگیری اینجا نمی‌رسد و رکورد می‌ماند
   }catch{}
   return false;
 }
@@ -13036,12 +13239,15 @@ async function connectWalletConnect(){
   try{
     setNotice(note("warn","<b>Opening WalletConnect…</b> Loading it now — this happens once."));
     const lib=await loadWalletConnect();
-    if(!wcProvider||!wcHasQr){wcProvider=await lib.EthereumProvider.init(wcInitOptions(true));wcHasQr=true;}
+    if(!wcProvider||!wcHasQr){wcProvider=wcPin(await lib.EthereumProvider.init(wcInitOptions(true)));wcHasQr=true;}
     setNotice("");
     // enable() هم اتصال را باز می‌کند و هم حساب‌ها را برمی‌گرداند، پس بعدش
     // دوباره eth_requestAccounts نمی‌زنیم تا از کاربر دو بار پرسیده نشود.
-    const accs=await wcProvider.enable();
-    if(!accs||!accs.length)throw new Error("WalletConnect returned no account.");
+    // جوابش را هم معیار نمی‌گیریم: حساب‌های شبکه‌ی «پیش‌فرضِ» کتابخانه است و پیش از wcSettle می‌تواند خالی باشد.
+    await wcProvider.enable();
+    if(!wcChains(wcProvider).length)throw new Error("WalletConnect returned no account.");
+    // تأیید روی گوشی همان «انتخابِ صریح» است: «قطع کردم» را باطل می‌کند و جای والتِ قبلی را در بازیابیِ بعدی می‌گیرد
+    markDisconnected(false);clearBaseWallet();
     await connectWithProvider(wcProvider,false);
   }catch(e){
     // بستن پنجره‌ی QR توسط کاربر خطا نیست، انصراف است
@@ -13049,6 +13255,13 @@ async function connectWalletConnect(){
     if(/user rejected|closed modal|user closed|modal closed/i.test(m)){setNotice("");return;}
     setNotice(note("err","<b>WalletConnect did not connect.</b> "+esc(m||"Unknown error")));
   }
+}
+/* کیفِ گوشی «باشه» گفت ولی شبکه‌ی این صفحه را به نشست اضافه نکرد: با این نشست نمی‌شود روی این شبکه امضا گرفت و دکمه‌ی
+   «Switch to…» برای همیشه تکرار می‌شد. نشستِ قبلی بسته و یک اتصالِ تازه، با همین شبکه، باز می‌شود. */
+async function wcReconnect(){
+  const p=wcProvider;wcProvider=null;wcSessionClear();clearWalletState();
+  try{await p.disconnect();}catch{}
+  await connectWalletConnect();
 }
 
 function renderWalletList(){
@@ -13157,7 +13370,7 @@ async function requestWalletAccounts(provider,requestAccounts,waitMs=30000,stepM
 }
 async function handleAccountsChanged(accounts){
   if(!accounts||!accounts[0]){
-    baseSessionClear();
+    baseSessionClear();if(walletIsRemote)wcSessionClear();
     clearWalletState();
     if(view==="folio")renderFolio();
     setNotice(note("ok","<b>Wallet disconnected.</b>"));
@@ -13165,7 +13378,7 @@ async function handleAccountsChanged(accounts){
   }
   try{
     account=E.getAddress(accounts[0]);
-    {const sk=getBaseWallet();if(sk)baseSessionWrite(sk,account);}
+    {const sk=getBaseWallet();if(walletIsRemote)wcSessionWrite(account);else if(sk)baseSessionWrite(sk,account);}
     signer=await makeSigner(walletProvider,account);
     balances={};allowance=0n;allowanceKnown=false;
     paintWallet();await Promise.all([refreshBalances(),refreshAllowance()]);refreshButton();
@@ -13178,7 +13391,8 @@ function attachWalletEvents(provider){
   detachWalletEvents();walletEip1193=provider;
   walletEventHandlers={
     accountsChanged:handleAccountsChanged,
-    chainChanged:()=>location.reload(),
+    // کیفِ گوشی: خبرِ تکراریِ همان شبکه، یا شبکه‌ای که در نشست نیست (switchNetwork خودش پیگیری می‌کند)، بارگیریِ دوباره نمی‌خواهد
+    chainChanged:id=>{if(provider===wcProvider&&(Number(id)===walletChainId||!wcChains(provider).includes(Number(id))))return;location.reload();},
     /* ۲۲ دسامبر: قطعِ نشست از خودِ گوشی. فقط WalletConnect — در والت‌های تزریقی «disconnect» یعنی قطعیِ شبکه، نه حساب */
     disconnect:()=>{wcProvider=null;return handleAccountsChanged([]);},
   };
@@ -13190,22 +13404,24 @@ function attachWalletEvents(provider){
 }
 async function connectWithProvider(provider,requestAccounts,walletKey){
   try{
+    if(provider===wcProvider)await wcSettle(provider);
     const a=await requestWalletAccounts(provider,requestAccounts);
     if(!a||!a[0])throw new Error("No wallet account was returned.");
     // «راه دور» یعنی هر درخواست باید تا گوشی برود و برگردد → برای خواندن
     // استفاده نمی‌شود. wcProvider تنها چیزی است که این‌طور است.
     walletIsRemote=(provider===wcProvider);
     // فقط انتخاب صریح خودِ کاربر «قطع کردم» را باطل می‌کند، نه یک اتصال خودکار
-    if(requestAccounts)markDisconnected(false);
+    if(requestAccounts){markDisconnected(false);wcSessionClear();}   // افزونه را انتخاب کرد: صفحه‌ی بعد نشستِ گوشی را برنمی‌گرداند
     detachWalletEvents();walletEip1193=provider;
     account=E.getAddress(a[0]);
     walletProvider=new E.BrowserProvider(provider,"any");
     signer=await makeSigner(walletProvider,account);
     walletChainId=Number((await walletProvider.getNetwork()).chainId);
     attachWalletEvents(provider);
-    // کلیدِ والت: انتخابِ صریح همان walletKey؛ بازیابیِ بی‌صدا هم کلیدِ ذخیره را پاس می‌دهد؛ WalletConnect کلید ندارد
+    // کلیدِ والت: انتخابِ صریح همان walletKey؛ بازیابیِ بی‌صدا هم کلیدِ ذخیره را پاس می‌دهد؛ WalletConnect کلید ندارد، رکوردِ خودش را دارد
     const sk=provider===wcProvider?"":((typeof walletKey==="string"&&walletKey)||getBaseWallet());
     if(sk)baseSessionWrite(sk,account);else baseSessionClear();
+    if(provider===wcProvider)wcSessionWrite(account);
     baseEndPending();paintWallet();
     await Promise.all([refreshBalances(),readFee()]);
     await refreshAllowance();refreshButton();setNotice("");startBalanceWatch();closeWalletMenu();
@@ -13338,10 +13554,14 @@ async function switchNetwork(){
         chainId:CHAIN.hexId,chainName:CHAIN.name,nativeCurrency:CHAIN.nativeCurrency||{name:"Ether",symbol:"ETH",decimals:18},
         rpcUrls:[CHAIN.rpcUrl||"https://mainnet.base.org"],blockExplorerUrls:[CHAIN.explorer]}]});
       else throw e;}
+    if(inj===wcProvider){
+      for(let i=0;i<12&&inj===wcProvider&&!wcChains(inj).includes(CHAIN.id);i++)await new Promise(r=>setTimeout(r,250));   // خبرِ نشستِ تازه جدا از جواب می‌رسد
+      if(inj===wcProvider){if(wcChains(inj).includes(CHAIN.id))location.reload();else await wcReconnect();}
+    }
   }catch(e){
     setNotice(isUserRejection(e)
       ? note("warn","<b>Network switch cancelled in your wallet.</b>")
-      : note("err",esc((e&&e.message)||"Could not switch the network.")));
+      : note("err",esc((e&&e.message)||"Could not switch the network.")+(walletIsRemote?" You can also end the connection in your wallet app and connect again on this page.":"")));
   }
 }
 function paintWallet(){
@@ -13413,7 +13633,7 @@ function clearBaseWallet(){
 /* ۱۱ اکتبر: رکوردِ نشستِ Base (sessionStorage، فقط برای نمایشِ خوش‌بینانهٔ چیپ بین صفحه‌ها).
    {key,address,t} — در هر اتصالِ موفق نوشته و در قطع/شکستِ بازیابی/accountsChanged خالی پاک می‌شود.
    اسکریپتِ درون‌خطیِ کنارِ #connectBtn آن را می‌خواند؛ هرگز account را ست نمی‌کند. */
-const BASE_SESSION_KEY="zaexa.basesession.v1",BASE_PEND_MS=4000;
+const BASE_SESSION_KEY="zaexa.basesession.v1",BASE_PEND_MS=4000,WC_PEND_MS=15000;   // کیفِ گوشی: بسته‌ی ۲ مگابایتی + رله
 let basePendTimer=null;
 function baseSessionWrite(key,address){
   try{sessionStorage.setItem(BASE_SESSION_KEY,JSON.stringify({key,address,t:Date.now()}));}catch{}
@@ -13428,12 +13648,14 @@ function baseEndPending(){
   clearTimeout(basePendTimer);basePendTimer=null;
   const b=$("connectBtn");if(b&&activeChain!=="solana")b.removeAttribute("aria-busy");
   paintWallet();refreshButton();
+  if(!account&&view==="folio")renderFolio();   // برنگشت: حالا دعوت به اتصال
 }
-// سقفِ ۴ ثانیه: اگر بازیابی تمام نشد، شکست حساب می‌شود (رکورد پاک، «Connect wallet»)
+// سقفِ ۴ ثانیه: اگر بازیابی تمام نشد، شکست حساب می‌شود (رکورد پاک، «Connect wallet»). رکوردِ کیفِ گوشی با تأخیر پاک نمی‌شود: «نرسید» یعنی نامعلوم، نه قطع
 function baseArmPendingTimeout(){
-  if(!globalThis.__zxBasePend)return;
+  const p=globalThis.__zxBasePend;
+  if(!p)return;
   clearTimeout(basePendTimer);
-  basePendTimer=setTimeout(()=>{basePendTimer=null;if(!account)baseSessionClear();baseEndPending();},BASE_PEND_MS);
+  basePendTimer=setTimeout(()=>{basePendTimer=null;if(!account)baseSessionClear();baseEndPending();},p.wc?WC_PEND_MS:BASE_PEND_MS);
 }
 /* ۲۴ سپتامبر: حسام دید متامسک بعد از Disconnect هنوز سایت را «وصل» می‌داند
    و دفعه‌ی بعد خودبه‌خود وصل است. متامسک (و هر والتی که EIP-2255 را کامل دارد)
@@ -13448,7 +13670,7 @@ async function revokeInjected(provider){
   }catch{return false;}
 }
 async function disconnect(){
-  markDisconnected(true);clearBaseWallet();baseSessionClear();globalThis.__zxBasePend=null;
+  markDisconnected(true);clearBaseWallet();baseSessionClear();wcSessionClear();globalThis.__zxBasePend=null;
   /* WalletConnect برخلاف افزونه‌ها قطع اتصال *واقعی* دارد: نشست را می‌بندد
      و گوشی هم آن را می‌بیند. پس آنجا واقعاً دسترسی برداشته می‌شود. */
   const wasRemote=walletIsRemote,inj=walletEip1193;
@@ -16562,7 +16784,8 @@ function restorePair(){
      باشد. عمداً خوانده نمی‌شود — بالای این فایل نوشته چرا. */
 }
 async function applyShareParams(){
-  if(activeChain==="robinhood")return;   // لینکِ اشتراکِ سواپ روی Robinhood معنا ندارد (سواپ نیست)
+  // ۲۸ دسامبر: سواپِ Robinhood از ۲۳ نوامبر واقعی است ولی اینجا هنوز بیرون می‌زد، پس «Trade»ِ همان شبکه در /pairs فرم را با جفتِ پیش‌فرض باز می‌کرد
+  if(activeChain==="robinhood"&&!E)return;
   const {params}=parseHash();
   if(params.get("chain")==="solana"){await solApplyShare(params);return;}
   if(!params.has("in")&&!params.has("out")&&!params.has("amt"))return;
@@ -16576,12 +16799,17 @@ async function applyShareParams(){
     params.has("out")?resolveTokenRef(params.get("out")):Promise.resolve(null)]);
   if(params.has("in")){ if(a)tokenIn=a;  else missed.push(params.get("in")); }
   if(params.has("out")){if(b)tokenOut=b; else missed.push(params.get("out"));}
+  // لینکِ یک‌طرفه («Trade») برای توکنی که سمتِ دیگرِ جفتِ ذخیره‌شده است: توکن به خودش نه، سمتِ دیگر عوض می‌شود
+  if(params.has("in")!==params.has("out")&&tokenIn&&tokenOut&&tokenIn.address.toLowerCase()===tokenOut.address.toLowerCase()){
+    const alt=[BASE_TOKENS.find(t=>t.native),tokenBySymbol(CHAIN.reference)].find(t=>t&&t.address.toLowerCase()!==tokenIn.address.toLowerCase());
+    if(params.has("out"))tokenIn=alt;else tokenOut=alt;
+  }
   paintToken("in",tokenIn);paintToken("out",tokenOut);
   const amt=params.get("amt");
   if(amt&&/^[0-9]*\.?[0-9]+$/.test(amt)&&parseFloat(amt)>0){mode="exactIn";$("amtIn").value=amt;}
   if(missed.length)
     setNotice(note("warn","<b>Part of that link could not be opened.</b> "+
-      esc(missed.join(", "))+" is not a standard ERC-20 on Base, or the network did not answer."));
+      esc(missed.join(", "))+" is not a standard ERC-20 on "+esc(CHAIN.name)+", or the network did not answer."));
   // نمودار و موجودی‌ها هم باید با جفت جدید بخوانند، وگرنه لینک اشتراکی
   // کوت یک توکن را کنار نمودار توکن دیگری نشان می‌دهد.
   loadChart();paintBalances();paintFlowToken();
@@ -17271,7 +17499,12 @@ function setView(v,push){
   if(v&&v.indexOf("?")>=0)v=v.slice(0,v.indexOf("?"));
   // بوتِ صفحه‌ی توکنِ Robinhood ethers ندارد؛ سواپ به بوتِ کامل نیاز دارد
   if(v==="swap"&&BOOT_RH&&!E&&activeChain==="robinhood"){location.assign("/app#swap?chain=robinhood");return;}
-  if(!["swap","folio","flow","token","faq","stocks","exit"].includes(v))v="swap";
+  if(!["swap","folio","flow","token","faq","stocks","exit","watch"].includes(v))v="swap";
+  const was=view;
+  if(v==="watch"&&was!=="watch"&&!WATCH_PAGE_MQ.matches){   // دسکتاپ صفحه‌ی جدا ندارد: سواپ با همان پنلِ ★ (watchSurfaceSync بازش می‌کند)
+    v="swap";try{history.replaceState(null,"","#swap?watch=1");}catch{}
+  }
+  if(was==="watch"&&v!=="watch")watchScroll=scrollY;
   /* اگر از صفحه‌ی توکن بیرون می‌رویم، آدرس را خودِ leaveTokenPage عوض
      می‌کند، پس دیگر hash نباید دوباره نوشته شود. */
   const leaving=tokenPage&&v!=="token";
@@ -17282,6 +17515,7 @@ function setView(v,push){
   else if(v!=="exit"&&exitPath()&&!leaving){exitLeave(v);push=false;}
   view=v;flowPicking=false;
   if(v==='exit'){if(document.title===BRAND)document.title='Exit value — '+BRAND;}
+  else if(v==='watch')document.title='Watchlist — '+BRAND;
   else if(v!=='token'&&!tokenPage)document.title=BRAND;
   savedWatchPlace();
   placeNetworkControl();paintSrc();
@@ -17300,14 +17534,16 @@ function setView(v,push){
   if(v==="flow"){paintFlowToken();renderFlow();}
   // ۷ اکتبر — Stocks: تازه‌سازیِ ۶۰ثانیه‌ای فقط تا وقتی نما باز است؛ با رفتن به نمای دیگر قطع می‌شود.
   if(v==="stocks")stocksStart();else stocksStop();
+  if(v==="watch")watchPageShow(was!=="watch",push===false);
   if(v==="swap"&&!tokenPage)updateSwapViewForChain();
   else liveStripStop();
   // سه نما در یک صفحه‌اند و با hash عوض می‌شوند، پس آمار معمولیِ «بازدید
   // صفحه» آن‌ها را از هم تفکیک نمی‌کند. اینجا تنها نقطه‌ی ورود هر سه است.
   // نامِ رویدادِ تازه نمی‌سازیم (قاعده‌ی مالک: هیچ نامِ /ev جدیدی)، پس نمای Stocks شمرده نمی‌شود.
-  if(v!=="stocks"&&v!=="exit")ev("view:"+v);
+  if(v!=="stocks"&&v!=="exit"&&v!=="watch")ev("view:"+v);
   if(v==="exit")exitSyncAccount();
-  scrollTo({top:0,behavior:"instant"});
+  if(v==="watch"&&was==="watch")return;   // رویدادِ hashchangeِ همان کلیک: چیزی عوض نشده
+  scrollTo({top:v==="watch"&&push===false?watchScroll:0,behavior:"instant"});   // برگشتن از یک معامله: همان جای فهرست
 }
 /* ⚠️ عوض‌کردنِ بازه‌ی زمانی هم renderFlow و paintFlowToken را صدا می‌زند؛ بازنقاشیِ
    آواتار با هر بار، لوگو را پاک و دوباره بار می‌کرد و سوسو می‌زد. حالا فقط وقتی
@@ -17407,6 +17643,7 @@ function wire(){
       toggleWalletMenu();
       return;
     }
+    if(basePendingRestore())return;   // آدرس روی دکمه است و بازیابی در جریان؛ پنجره‌ی «وصل شو» اینجا بی‌معناست (همان قاعده‌ی سولانا)
     if(!account)connect();else if(walletChainId!==CHAIN.id)switchNetwork();else toggleWalletMenu();
   };
   $("disconnectBtn").onclick=()=>{
@@ -17472,7 +17709,9 @@ function wire(){
   });
   addEventListener("hashchange",()=>{
     if(location.pathname!==renderedPath)return;
+    const was=view;
     setView(parseHash().view,false);
+    if(was==="watch"||view==="watch")return;   // رفت‌وبرگشت به دیده‌بانی: شبکه و فرمِ سواپ همان‌طور که بود می‌ماند، پارامترهای کهنه‌ی هش دوباره اعمال نمی‌شوند
     const hc=parseHash().params.get("chain");
     if(tokenPage)return;
     // لینکِ اشتراکِ سولانا (in/out/amt) باید همان مسیرِ بوت را برود، نه فقط تعویضِ زنجیره.
