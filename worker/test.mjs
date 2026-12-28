@@ -10143,9 +10143,9 @@ function stripAllowedWording(t) {
 
 /* ---- pairsRowsFor — پیوستِ follow/recheck در زمانِ خواندن — [pairs merge] ----
    حلقه‌ی pairs:base:latest فقط یک بار نوشته می‌شود و هرگز follow/recheck
-   نمی‌گیرد؛ pairsRowsFor باید این دو کلید را در زمانِ خواندن از سندِ روزانه
-   (امروز، بعد دیروز، امروز برنده) قرض بگیرد، بدونِ اینکه خودِ حلقه یا هیچ
-   کلیدِ دیگرِ هر ردیف دست بخورد. */
+   نمی‌گیرد؛ pairsRowsFor باید این دو کلید را در زمانِ خواندن از سندِ روزانه‌ی
+   هر روزی که حلقه پوشش می‌دهد (روزِ تازه‌تر برنده) قرض بگیرد، بدونِ اینکه
+   خودِ حلقه یا هیچ کلیدِ دیگرِ هر ردیف دست بخورد. */
 {
   const T = "2026-09-20T12:00:00.000Z"; // فقط برای generatedAt سندهای زیر
   const todayStr = utcDateOf(Date.now());
@@ -10268,8 +10268,45 @@ function stripAllowedWording(t) {
      "invalid JSON in either report doc must leave the ring rows exactly as guarded, got " +
      JSON.stringify(rowsBadDoc));
 
+  /* ۲۹ دسامبر — سندِ هر روزِ حلقه. ساعت ساختگی است تا خودِ گذشتن از نیمه‌شبِ UTC بازسازی شود: زنده، ۲۸ دسامبر ۲۳:۱۴ UTC،
+     ۵۸ ردیفِ «pool-empty» فقط در سندِ ۲۷ دسامبر بودند و سرِ ۰۰:۰۰ دوباره سبزِ معمولی می‌شدند. */
+  {
+    const realNow = Date.now, SEEN = "2026-12-27T14:18:00.000Z";
+    const D = (d) => "2026-12-" + d, on = (d) => D(d) + "T12:18:00.000Z", A = (n) => addr(0x200 + n);
+    const gone = (n, follow = "pool-empty") => ({ address: A(n), v: "sell", follow, followAt: SEEN });
+    const docs = {
+      28: [gone(1, "pool-there")], 27: [gone(2), gone(10)],
+      26: [gone(3), gone(2, "pool-there"), { address: A(5), v: null, recheck: "nosell", recheckAt: SEEN, recheckCause: "empty-pool" }],
+      25: [gone(4)], 23: [gone(6)], 22: [gone(7)],
+    };
+    const ask = async (iso, ring) => {
+      const reads = [], map = { [PAIRS_KEY_BASE]: JSON.stringify(ring) };
+      for (const [d, rows] of Object.entries(docs)) map[reportKey(D(d))] = JSON.stringify({ date: D(d), generatedAt: SEEN, chains: ["base"], checked: rows.length, rows });
+      Date.now = () => Date.parse(iso);
+      try { return { rows: await pairsRowsFor({ ZX_KV: { get: async (k) => { reads.push(k); return Object.prototype.hasOwnProperty.call(map, k) ? map[k] : null; } } }, "base"), reads }; }
+      finally { Date.now = realNow; }
+    };
+    const R = (n, d, v = "sell") => ({ address: A(n), v, ...(d === undefined ? {} : { checkedAt: d }) });
+    const mark = (r) => [parseInt(r.address, 16) - 0x200, r.follow || r.recheck || "-", r.recheckCause || ""].join(":");
+
+    // الف) همان انبار، پنج دقیقه پیش و پس از نیمه‌شب → همان فهرست
+    const two = [R(1, on(28)), R(2, on(27)), R(10, on(27))];
+    const before = await ask("2026-12-28T23:55:00.000Z", two), after = await ask("2026-12-29T00:05:00.000Z", two);
+    ok(before.rows.map(mark).join() === "1:pool-there:,2:pool-empty:,10:pool-empty:", "[pairs merge] control, before midnight, got " + before.rows.map(mark).join());
+    ok(JSON.stringify(after.rows) === JSON.stringify(before.rows), "[pairs merge] midnight UTC must not turn a pool we found empty green again, got " + after.rows.map(mark).join());
+    ok(before.reads.length === 3 && after.reads.length === 4 && new Set(after.reads).size === 4,
+       "[pairs merge] a two-day list still costs three KV reads, a three-day one four, got " + JSON.stringify([before.reads, after.reads]));
+
+    // ب) فهرستِ بلند: هر ردیف نشانِ روزِ خودش؛ روزِ تازه‌تر برنده (ردیفِ ۲)؛ هفت‌روزه بیرون؛ بی‌زمان و زمانِ ناخوانا می‌مانند
+    const long = await ask("2026-12-29T00:05:00.000Z", [R(1, on(28)), R(2, on(27)), R(3, on(26)), R(4, on(25)), R(5, on(26), null), R(6, on(23)), R(7, on(22)), R(8), R(9, "not a date")]);
+    ok(long.rows.map(mark).join() === "1:pool-there:,2:pool-empty:,3:pool-empty:,4:pool-empty:,5:nosell:empty-pool,6:pool-empty:,8:-:,9:-:",
+       "[pairs merge] every row takes the mark of its own day, a 7-day-old row leaves, undated rows stay, got " + long.rows.map(mark).join());
+    ok(long.reads.length === 8 && !long.reads.includes(reportKey(D(22))), "[pairs merge] at most eight KV reads, got " + JSON.stringify(long.reads));
+  }
+
   console.log("[pairs merge] pairsRowsFor ok — follow+followAt and recheck+recheckAt(+recheckCause) are "
-    + "borrowed at read time from today's/yesterday's report doc (today winning on a shared address) onto "
+    + "borrowed at read time from the report doc of every day the list covers (newest day winning on a shared "
+    + "address; same marks five minutes before and after midnight UTC; rows older than 7 days leave; 3 to 8 KV reads) onto "
     + "matching pairs:base:latest ring rows, validated with followForRow/recheckForRow/causeForRow against "
     + "the RING row's own v (never the doc row's); an invalid follow string, a follow on a ring row whose "
     + "v is not \"sell\", and any unrelated key of the doc row are all never copied; a ring row in neither "

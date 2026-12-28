@@ -3831,10 +3831,14 @@ async function reportDocFor(env, dateStr) {
    بار نوشته می‌شود و هرگز follow (یک ساعت بعد، فقط در سندِ روزانه) یا
    recheck (رِی‌چکِ ردیفِ نامعلوم، همان‌جا) نمی‌گیرد. این تابع خودِ حلقه را
    دست‌نخورده می‌گذارد و فقط در پاسخ این دو کلید را از سندِ روزانه قرض
-   می‌گیرد — امروز و دیروز (UTC)، امروز برنده وقتی هر دو همان آدرس را
-   دارند. reportDocFor هرگز پرتاب نمی‌کند و هر شکستِ خواندن/پارس را به
+   می‌گیرد — روزِ تازه‌تر (UTC) برنده وقتی چند سند همان آدرس را دارند.
+   reportDocFor هرگز پرتاب نمی‌کند و هر شکستِ خواندن/پارس را به
    سندِ خالی تخت می‌کند، پس هر شکست اینجا فقط یعنی «چیزی برای قرض‌گرفتن
-   نیست»، نه شکستِ کل تابع — ردیف‌های حلقه همان می‌مانند که بودند. */
+   نیست»، نه شکستِ کل تابع — ردیف‌های حلقه همان می‌مانند که بودند.
+   ۲۹ دسامبر — سندِ *هر روزی که حلقه پوشش می‌دهد*، نه فقط امروز و دیروز: حلقه ۲۰۰ ردیف است و عقب‌تر می‌رود، پس هر شب سرِ ۰۰:۰۰ UTC
+   نشانِ «pool-empty» از ردیف‌های پریروز می‌افتاد و استخری که خودمان خالی دیده بودیم دوباره سبز می‌شد (۲۸ دسامبر: ۵۸ ردیف در
+   آستانه‌ی نیمه‌شب). ردیفِ قدیمی‌تر از PAIRS_DOC_DAYS روز از فهرست می‌افتد، چون نمی‌خوانیم بعدش چه شده؛ ردیفِ بی‌زمان می‌ماند. */
+export const PAIRS_DOC_DAYS = 7;
 async function pairsRowsFor(env, chain) {
   // سولانا مسیرِ جدایی دارد (سندهای روزانه، نه حلقه‌ی base) — مسیرِ Base
   // زیر همان‌طور که بود دست‌نخورده می‌ماند.
@@ -3853,21 +3857,21 @@ async function pairsRowsFor(env, chain) {
   }
 
   const nowMs = Date.now();
-  const todayStr = utcDateOf(nowMs);
-  const yesterdayStr = utcDateOf(nowMs - 86400000);
-  const [todayDoc, yesterdayDoc] = await Promise.all([
-    reportDocFor(env, todayStr),
-    reportDocFor(env, yesterdayStr),
-  ]);
+  const daysAgo = (n) => utcDateOf(nowMs - n * 86400000);
+  const dayOf = (r) => { const t = r ? Date.parse(r.checkedAt) : NaN; return Number.isNaN(t) ? null : utcDateOf(t); };
+  ringRows = ringRows.filter((r) => { const d = dayOf(r); return d === null || d >= daysAgo(PAIRS_DOC_DAYS - 1); });
+  // امروز و دیروز همیشه؛ عقب‌تر فقط تا قدیمی‌ترین ردیف — حلقه‌ی دوروزه همان سه خواندنِ KV می‌ماند
+  const oldest = ringRows.reduce((min, r) => { const d = dayOf(r); return d !== null && d < min ? d : min; }, daysAgo(1));
+  const dates = Array.from({ length: PAIRS_DOC_DAYS }, (_, n) => daysAgo(n)).filter((d) => d >= oldest);
+  const docs = await Promise.all(dates.map((d) => reportDocFor(env, d)));
 
-  // نقشه‌ی آدرس → ردیفِ سندِ روزانه — دیروز اول، امروز دوم، پس امروز
+  // نقشه‌ی آدرس → ردیفِ سندِ روزانه — قدیمی‌ترین روز اول، پس روزِ تازه‌تر
   // (اگر همان آدرس را داشته باشد) برنده می‌شود.
   const byAddr = new Map();
-  for (const r of (yesterdayDoc && Array.isArray(yesterdayDoc.rows) ? yesterdayDoc.rows : [])) {
-    if (r && typeof r.address === "string") byAddr.set(r.address, r);
-  }
-  for (const r of (todayDoc && Array.isArray(todayDoc.rows) ? todayDoc.rows : [])) {
-    if (r && typeof r.address === "string") byAddr.set(r.address, r);
+  for (const doc of docs.reverse()) {
+    for (const r of (doc && Array.isArray(doc.rows) ? doc.rows : [])) {
+      if (r && typeof r.address === "string") byAddr.set(r.address, r);
+    }
   }
   if (byAddr.size === 0) return ringRows;
 
