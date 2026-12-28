@@ -4779,6 +4779,28 @@ const REPORT_LOCS_EXPECTED = expectedReportLocs();
     }
     console.log("[own quota] /sol/quote, /sol/swap, /sol/rpc and uncached /cg/mcap refuse other sites (403, no upstream); /v4/keys never indexes for them; misses stay out of KV; hourly caps: v4 " + X.V4_ONDEMAND_PER_HOUR + ", keyed CoinGecko " + X.CG_KEYED_PER_HOUR);
   }
+  // ---- ۲۷ دسامبر: [orbs relay] سفارشِ پیشرفته از جدولِ مسیرِ واقعی؛ ریزِ سفارش در web/test/advanced.test.mjs است ----
+  {
+    const savedF = globalThis.fetch; let ups = [], ipO = 0;
+    const F = (await import("./orbs.js")).ORBS_FIXED, now = Math.floor(Date.now() / 1000), me = "0x" + "a1".repeat(20), W = "0x4200000000000000000000000000000000000006", U = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+    const order = { permitted: { token: W, amount: "5" }, spender: F.reactor, nonce: "7", deadline: String(now + 86400), witness: { reactor: F.reactor, executor: F.executor, exchange: { adapter: F.adapter, ref: "0x" + "0".repeat(40), share: 0, data: "0x" },
+      swapper: me, nonce: "7", start: String(now), deadline: String(now + 86400), chainid: 8453, exclusivity: 0, epoch: 0, slippage: 1000, freshness: 60, input: { token: W, amount: "5", maxAmount: "5" }, output: { token: U, limit: "9", triggerLower: "10", triggerUpper: "0", recipient: me } } };
+    const post = (body, h) => call("/orbs/new", { method: "POST", headers: Object.assign({ "cf-connecting-ip": "198.18.11." + (++ipO) }, h || {}), body: JSON.stringify(body) }, { ASSETS });
+    const good = { order, signature: "0x" + "1b".repeat(65) };
+    globalThis.fetch = async (u, i) => { ups.push([String(u), i]); return new Response(JSON.stringify({ success: true, orderHash: "0x" + "ab".repeat(32) }), { status: 201 }); };
+    try {
+      for (const bad of [{ origin: "https://evil.example" }, { "sec-fetch-site": "cross-site" }]) ok((await post(good, bad)).status === 403 && ups.length === 0, "[orbs relay] another site gets 403 and nothing is sent");
+      ok((await call("/orbs/new", { headers: { "cf-connecting-ip": "198.18.11.99" } }, { ASSETS })).status === 405, "[orbs relay] GET must be 405");
+      for (const b of [{}, { order }, { ...good, order: { ...order, spender: me } }, { ...good, order: { ...order, witness: { ...order.witness, output: { ...order.witness.output, recipient: W } } } }]) ok((await post(b)).status === 400 && ups.length === 0, "[orbs relay] anything but our own order shape is refused here");
+      const r = await post(good, { origin: "https://zaexa.com", "x-forwarded-for": "198.18.11.77", cookie: "a=1" }), j = await r.json();
+      ok(r.status === 200 && j.ok === true && j.hash === "0x" + "ab".repeat(32) && r.headers.get("cache-control") === "no-store" && !r.headers.get("access-control-allow-origin"), "[orbs relay] a placed order answers ok, got " + r.status + JSON.stringify(j));
+      ok(ups.length === 1 && ups[0][0] === "https://order-sink-v2.orbs.network/orders/new" && !JSON.stringify(ups[0]).includes("198.18.") && !/cookie/i.test(JSON.stringify(ups[0])), "[orbs relay] one request, without the visitor's address or cookies, got " + JSON.stringify(ups));
+      ok(["cf-connecting-ip", "x-real-ip", "x-forwarded-for"].every((k) => ups[0][1].headers[k] === "2a06:98c0:3600::103"), "[orbs relay] the address headers Cloudflare would fill in are overwritten");
+      let last; for (let i = 0; i < 30; i++) last = await call("/orbs/new", { method: "POST", headers: { "cf-connecting-ip": "198.18.12.1" }, body: "{}" }, { ASSETS });
+      ok(last.status === 429, "[orbs relay] rate limited, got " + last.status);
+    } finally { globalThis.fetch = savedF; }
+    console.log("[orbs relay] /orbs/new: only our page, only POST, only our own order shape; one upstream call that carries no visitor header and overwrites the address headers; no-store; 20 a minute");
+  }
   // ---- ۲۲ دسامبر: [review 1222] ----
   {
     const X = await import("./index.js");

@@ -5449,6 +5449,11 @@ async def check_report_page(p, errors):
     assert await pg.inner_text("#more") == "Show %d more of %d" % (min(50, meta["solana"]["all"] - 25), meta["solana"]["all"] - 25), "[report page filters] Solana chip: Show more counts the remainder"
     chips = await pg.evaluate(CHIP_JS)
     assert chips["r:empty"] == 0 and chips["r:nosell"] == 0 and chips["r:na"] == meta["solana"]["na"], "[report page filters] result chips follow the chain chip: %s" % chips
+    # ۲۷ دسامبر، به خواستِ مالک: چیپِ انتخاب‌شده (شبکه و نتیجه) فرورفته، مثلِ تبِ فعالِ هدر؛ بقیه نه
+    await pg.mouse.move(2, 2); await pg.wait_for_timeout(300)
+    look = await pg.evaluate("""() => { const s = (e) => { const c = getComputedStyle(e); return c.boxShadow + '|' + c.color; }, on = s(document.querySelector('#nav > a.on'));
+        return {on, chips: [...document.querySelectorAll('#filters .chip')].map(c => [c.dataset.g + ':' + c.dataset.k, c.getAttribute('aria-pressed') === 'true', s(c) === on])}; }""")
+    assert "inset" in look["on"] and all(p == q for _, p, q in look["chips"]) and [k for k, p, _ in look["chips"] if p] == ["c:solana", "r:all"], "[report page filters] only the chosen chips are pressed in: %s" % look
     await pg.click('#filters [data-g="r"][data-k="na"]')
     n_na = await pg.evaluate(ROWS_JS)
     assert n_na == meta["solana"]["na"], "[report page filters] Solana + not checked: %d" % n_na
@@ -5809,7 +5814,10 @@ async def check_report_page(p, errors):
         # ۱۶ دسامبر (تغییرِ عمدیِ مالک): /report همان درخششِ برندِ /app و /pairs را گرفت (--tint در :root، پشتِ --bg؛ [tint bg] مقدارها را می‌سنجد).
         .replace(":root{--s-sell:#3b82f6;", ":root{--tint:radial-gradient(1200px 600px at 30% -200px,rgba(90,170,255,.22),transparent 70%),radial-gradient(1000px 560px at 80% -160px,rgba(180,110,255,.20),transparent 70%);--s-sell:#3b82f6;", 1)
         .replace(":root[data-theme=dark]{--s-sell:", ":root[data-theme=dark]{--tint:radial-gradient(1200px 600px at 30% -200px,rgba(90,170,255,.16),transparent 70%),radial-gradient(1000px 560px at 80% -160px,rgba(180,110,255,.15),transparent 70%);--s-sell:", 1)
-        .replace("\nbody{overflow-x:hidden}\n", "\nbody{overflow-x:hidden}\nbody{background:var(--tint),var(--bg);background-attachment:fixed}\n", 1), encoding="utf-8")
+        .replace("\nbody{overflow-x:hidden}\n", "\nbody{overflow-x:hidden}\nbody{background:var(--tint),var(--bg);background-attachment:fixed}\n", 1)
+        # ۲۷ دسامبر (تغییرِ عمدیِ مالک): چیپِ انتخاب‌شده فرورفته است، مثلِ تبِ فعالِ هدر؛ خودِ ظاهرش در [report page filters] سنجیده می‌شود.
+        .replace('.chip[aria-pressed="true"]{background:var(--tx);color:var(--bg);border-color:var(--tx)}', '.chip[aria-pressed="true"]{color:var(--acc);box-shadow:inset 2px 2px 5px var(--soft-lo),inset -2px -2px 5px var(--soft-hi)}', 1)
+        .replace('.chip[aria-pressed="true"] span{color:inherit;opacity:.7}', '.chip[aria-pressed="true"] span{color:inherit}', 1), encoding="utf-8")
 
     def mkrow(i, chain, v, **kw):
         r = {"chain": chain, "address": ("0x%040x" % (5000 + i)) if chain == "base" else ("S%02d" % i + "x" * 40), "symbol": "T%d" % i, "name": "Token %d" % i, "v": v,
@@ -8169,7 +8177,9 @@ async def check_report_chain(p, errors):
         const sig = el => { const cs = getComputedStyle(el); const o = {}; props.forEach(p => o[p] = cs[p]); return o; };
         const chips = [...document.querySelectorAll('#filters .chip')];
         const pressed = chips.find(c => c.getAttribute('aria-pressed') === 'true'), un = chips.find(c => c.getAttribute('aria-pressed') === 'false');
-        return { n: chips.length, pressed: sig(pressed), unpressed: sig(un), span: sig(un.querySelector('span')), pressedSpan: sig(pressed.querySelector('span')) }; }"""
+        const t = document.body.appendChild(document.createElement('i')); t.style.cssText = 'color:var(--acc);box-shadow:inset 2px 2px 5px var(--soft-lo),inset -2px -2px 5px var(--soft-hi)';
+        const ins = [getComputedStyle(t).color, getComputedStyle(t).boxShadow]; t.remove();
+        return { ins, n: chips.length, pressed: sig(pressed), unpressed: sig(un), span: sig(un.querySelector('span')), pressedSpan: sig(pressed.querySelector('span')) }; }"""
     baseline = _j.loads(REPORT_CHIP_BASELINE)
     for vw in (1280, 390):
         for scheme in ("light", "dark"):
@@ -8179,10 +8189,15 @@ async def check_report_chain(p, errors):
             cur = await pg.evaluate(CHIP_JS)
             await pg.close()
             want = baseline["%d-%s" % (vw, scheme)]
+            # ۲۷ دسامبر (تغییرِ عمدیِ مالک): انتخاب‌شده = همان چیپِ عادی، با رنگِ accent و سایه‌ی فرورفته‌ی نوارِ هدر؛ اندازه‌ها همان پایه
+            acc, ins = cur["ins"]
+            assert all(want["pressed"][k] == want["unpressed"][k] for k in ("height", "fontSize", "fontWeight", "paddingLeft"))
+            want["pressed"] = {**want["unpressed"], "color": acc, "boxShadow": ins}
+            want["pressedSpan"].update(color=acc, borderTopColor=acc)
             for part in want:
                 assert cur[part] == want[part], "[report chip parity] content chips changed (%s %d, %s): now %s, before %s" % (scheme, vw, part, cur[part], want[part])
     assert len(errs) == n_err, "[report chip parity] console errors: %s" % errs[n_err:]
-    print("[report chip parity] #connectBtn on /pairs and /report at 1280 and 390, light and dark, in 'Connect wallet', connected and pending (aria-busy) states: height, 4 paddings, font-size, font-weight, border-top-width, radius, box-shadow, background-image/colour and text colour are identical (%d comparisons); the 8 report filter chips (pressed, unpressed and their count spans) keep exactly their pre-change computed style in all four viewport/theme combinations" % n_cmp)
+    print("[report chip parity] #connectBtn on /pairs and /report at 1280 and 390, light and dark, in 'Connect wallet', connected and pending (aria-busy) states: height, 4 paddings, font-size, font-weight, border-top-width, radius, box-shadow, background-image/colour and text colour are identical (%d comparisons); the 8 report filter chips (unpressed and their count spans) keep exactly their pre-change computed style in all four viewport/theme combinations; the pressed ones are the same chip, pressed in with the accent colour" % n_cmp)
 
     await b.close()
     srv.shutdown()
@@ -9408,10 +9423,10 @@ class FbEnv:
         # ۹ دسامبر: /cmc/kline — cmc(url) -> (status, obj|str)؛ None = مثلِ قبل (به سرورِ ایستا می‌رود)؛ cmc_calls = همه‌ی درخواست‌ها
         self.cmc, self.cmc_calls = None, []
 
-    async def open(self, hash_="#flow", vw=1280, vh=900, scheme="dark", board=True, init=None, path="/app", hook=None, owner="default"):
+    async def open(self, hash_="#flow", vw=1280, vh=900, scheme="dark", board=True, init=None, path="/app", hook=None, owner="default", mob=False):
         if owner == "default":
             owner = WE_OWNER if self.owner == "default" else self.owner
-        ctx = await self.b.new_context(viewport={"width": vw, "height": vh}, color_scheme=scheme)
+        ctx = await self.b.new_context(viewport={"width": vw, "height": vh}, color_scheme=scheme, is_mobile=mob, has_touch=mob)
         pg = await ctx.new_page()
         pg._zx_board = board
         if self.cmc is not None:
@@ -11654,6 +11669,9 @@ async def main():
         await check_limit_flow(p, errors)
         await check_limit_edges(p, errors)
         await check_limit_ui(p, errors)
+        await check_adv_flow(p, errors)
+        await check_adv_edges(p, errors)
+        await check_order_switch(p, errors)
         await check_landing_spacing(p, errors)
         await check_gradient_button_ink(p, errors)
         await check_footer_columns(p, errors)
@@ -25071,21 +25089,30 @@ async def check_swap_star_raised(p, errors):
             for theme in ("dark", "light"):
                 tag = "[swap star raised] %d %s" % (width, theme)
                 pg = await env.open("#swap", vw=width, vh=height, scheme=theme, board=False)
-                await pg.wait_for_selector("#swapWatch:enabled")
-                await pg.wait_for_timeout(900)
-                await pg.mouse.move(0, 0)
-                star, chip = await pg.evaluate(look, "swapWatch"), await pg.evaluate(look, "srcChip")
+                # ۲۷ دسامبر: در گوشی جای این ستاره را Swap | Limit | Advanced گرفت؛ همان ستاره در کارتِ Exit check است و همان‌جا سنجیده می‌شود
+                phone = width <= 430
+                sid = "baseWatch" if phone else "swapWatch"
+
+                async def ready():
+                    if phone:
+                        await pg.wait_for_selector('.mTabs [data-mtab="exit"]'); await pg.locator('.mTabs [data-mtab="exit"]:visible').first.click()
+                    await pg.wait_for_selector("#%s:enabled" % sid); await pg.wait_for_timeout(900); await pg.mouse.move(0, 0)
+                    if phone:
+                        await pg.evaluate("id => document.getElementById(id).scrollIntoView({block: 'center'})", sid); await pg.wait_for_timeout(200)
+                await ready()
+                assert await pg.is_visible("#swapWatch") == (not phone), "%s: the header star is only on wider screens" % tag
+                star, chip = await pg.evaluate(look, sid), await pg.evaluate(look, "srcChip")
                 assert (star["bg"], star["shadow"]) == (chip["bg"], chip["shadow"]), "%s: raised background/shadow must match srcChip: %s %s" % (tag, star, chip)
                 assert star["w"] == star["h"] == 32 and star["radius"] in ("50%", "16px") and star["glyph"] == "☆", "%s: keep round geometry and icon" % tag
                 exits = {id: await pg.evaluate(look, id) for id in ("baseWatch", "checkShare")}
                 for id, e in exits.items():
                     assert (e["bg"], e["shadow"]) == (chip["bg"], chip["shadow"]), "%s: %s must be raised like srcChip (owner, 2 Nov): %s %s" % (tag, id, e, chip)
-                rect = await pg.locator("#swapWatch").bounding_box()
+                rect = await pg.locator("#" + sid).bounding_box()
                 await pg.mouse.move(rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2)
                 await pg.mouse.down(); await pg.wait_for_timeout(250)
-                held = await pg.evaluate(look, "swapWatch")
+                held = await pg.evaluate(look, sid)
                 await pg.mouse.up(); await pg.mouse.move(0, 0); await pg.wait_for_timeout(250)
-                saved = await pg.evaluate(look, "swapWatch")
+                saved = await pg.evaluate(look, sid)
                 assert saved["pressed"] == "true" and saved["glyph"] == "★", "%s: saving must retain its filled state" % tag
                 assert (saved["bg"], saved["shadow"]) == (chip["bg"], chip["shadow"]), "%s: saved state stays raised at rest" % tag
                 rows = await pg.evaluate("() => JSON.parse(localStorage.getItem('zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1') || '[]')")
@@ -25097,16 +25124,15 @@ async def check_swap_star_raised(p, errors):
                 assert "inset" in held["shadow"] and held["shadow"] == pressed_chip["shadow"], "%s: held star must match the chip.round inset shadow" % tag
                 assert held["bg"] == chip["bg"], "%s: pressing preserves the network-chip background" % tag
                 await pg.mouse.up(); await pg.keyboard.press("Escape")
-                await pg.click("#swapWatch"); await pg.mouse.move(0, 0); await pg.wait_for_timeout(250)
+                await pg.click("#" + sid); await pg.mouse.move(0, 0); await pg.wait_for_timeout(250)
                 assert await pg.evaluate("() => JSON.parse(localStorage.getItem('zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1') || '[]').length") == 0, "%s: second click removes saved token" % tag
                 await pg.route(origin + "/app", lambda r: r.fulfill(status=200, content_type="text/html", body=baseline))
-                await pg.reload(); await pg.wait_for_selector("#swapWatch:enabled"); await pg.wait_for_timeout(900)
-                await pg.mouse.move(0, 0)
+                await pg.reload(); await ready()
                 for id, now in exits.items():
                     old = await pg.evaluate(look, id)
                     assert (old["w"], old["h"], old["radius"], old["glyph"], old["color"], old["border"]) == (now["w"], now["h"], now["radius"], now["glyph"], now["color"], now["border"]), "%s: %s keeps geometry, icon, colour and border of b1ac626" % (tag, id)
                     assert (old["bg"], old["shadow"]) != (now["bg"], now["shadow"]), "%s: positive control must detect %s's old flat style" % (tag, id)
-                before = await pg.evaluate(look, "swapWatch")
+                before = await pg.evaluate(look, sid)
                 assert before["w"] == star["w"] and before["h"] == star["h"] and before["radius"] == star["radius"] and before["glyph"] == star["glyph"], "%s: baseline swap star geometry/icon unchanged" % tag
                 assert (before["bg"], before["shadow"]) != (star["bg"], star["shadow"]), "%s: positive control must detect the old flat style" % tag
                 await pg.unroute_all(behavior="wait"); await pg.context.close()
@@ -25796,7 +25822,7 @@ async def check_swap_done_card(p, errors):
         for width, height, theme in ((1280, 900, "light"), (390, 844, "dark")):
             tag = "[swap done card] %d %s" % (width, theme)
             pg = await env.open("#swap", vw=width, vh=height, scheme=theme, board=False)
-            await pg.wait_for_selector("#swapWatch:enabled"); await pg.wait_for_timeout(700)
+            await pg.wait_for_selector("#swapWatch:enabled", state="attached"); await pg.wait_for_timeout(700)
             before = await pg.evaluate("() => Math.round(document.querySelector('section.card.swapCard').getBoundingClientRect().height)")
             await pg.evaluate("document.querySelector('section.card.swapCard').scrollIntoView({block:'center'})")
             await pg.evaluate(SD_CALL); await pg.wait_for_timeout(300)
@@ -25842,7 +25868,7 @@ async def check_swap_done_card(p, errors):
             await pg.context.close()
         # reduced motion: هیچ بومی، مبلغِ نهایی فوراً
         pg = await env.open("#swap", board=False); await pg.emulate_media(reduced_motion="reduce")
-        await pg.wait_for_selector("#swapWatch:enabled"); await pg.wait_for_timeout(700)
+        await pg.wait_for_selector("#swapWatch:enabled", state="attached"); await pg.wait_for_timeout(700)
         await pg.evaluate(SD_CALL)
         for ms in (0, 150, 500, 1100):
             st = await pg.evaluate(SD_STATE)
@@ -25851,7 +25877,7 @@ async def check_swap_done_card(p, errors):
             await pg.wait_for_timeout(300 if ms < 500 else 500)
         await pg.context.close()
         # Solana: همان قالب با داده‌ی سولانا
-        pg = await env.open("#swap", board=False); await pg.wait_for_selector("#swapWatch:enabled")
+        pg = await env.open("#swap", board=False); await pg.wait_for_selector("#swapWatch:enabled", state="attached")
         html = await pg.evaluate("""() => { const d = document.createElement('div'); d.innerHTML = swapDoneHtml({paidAmt: '1', paidSym: 'SOL', gotAmt: '5,000', gotSym: 'TSWP', paidN: 1, gotN: 5000, route: 'Raydium → Orca',
             chain: 'Solana', gainLine: '+2.04% vs best single pool', url: 'https://solscan.io/tx/abc', linkLabel: 'View on Solscan', txShort: 'abcd…wxyz', secs: 3.2, againId: 'solSwapAgain'}); return d.innerText; }""")
         for needle in ("Confirmed in 3.2s · Solana", "You paid", "1", "SOL", "You received", "≈ 5,000", "TSWP", "1 SOL ≈ 5,000 TSWP", "via Raydium → Orca", "+2.04% vs best single pool", "View on Solscan", "Tx abcd…wxyz"):
@@ -27387,12 +27413,19 @@ async def check_rh_picker(p, errors):
             "[rh picker] chip and checked state must follow the choice: %s" % st
         # چیپِ تخت: گزینه و آیکونِ Robinhood بدونِ سایه/فیلتر/درخشش‌اند و دقیقاً مثلِ گزینه‌ی Base (خودِ #srcChip طرحِ مشترکِ موجود را دارد)
         flat = await pg.evaluate("""() => { const q = s => document.querySelector(s); const r = {};
-            for (const s of ['#srcOptRobinhood', '#srcOptRobinhood svg', '#srcOptRobinhood *', '#srcOptBase']) { const c = getComputedStyle(q(s));
-              r[s] = [c.boxShadow, c.filter, c.textShadow]; } return r; }""")
+            const look = s => { const c = getComputedStyle(q(s)); return [c.boxShadow, c.filter, c.textShadow, c.color]; };
+            for (const s of ['#srcOptRobinhood', '#srcOptRobinhood svg', '#srcOptRobinhood *']) r[s] = look(s).slice(0, 3);
+            r.rhOn = look('#srcOptRobinhood'); r.baseOff = look('#srcOptBase');
+            q('#srcOptBase').setAttribute('aria-checked', 'true'); q('#srcOptRobinhood').setAttribute('aria-checked', 'false');   // همان لحظه برعکس، تا ظاهرِ «انتخاب‌شده» و «انتخاب‌نشده» بینِ دو گزینه سنجیده شود
+            r.baseOn = look('#srcOptBase'); r.rhOff = look('#srcOptRobinhood');
+            q('#srcOptBase').setAttribute('aria-checked', 'false'); q('#srcOptRobinhood').setAttribute('aria-checked', 'true'); return r; }""")
+        # ۲۷ دسامبر، به خواستِ مالک: انتخاب‌شده فرورفته (فقط سایه‌ی درونی)؛ هاله و سایه‌ی بیرونی هنوز ممنوع
+        assert flat["rhOn"][0].count("inset") == 2 == flat["rhOn"][0].count("rgba("), "[rh picker] the chosen option is only pressed in, no outer glow: %s" % flat["rhOn"]
+        flat["#srcOptRobinhood"][0] = "none"
         for s_ in ('#srcOptRobinhood', '#srcOptRobinhood svg', '#srcOptRobinhood *'):
             assert flat[s_][1] == "none" and flat[s_][2] == "none" and flat[s_][0] == "none", \
                 "[rh picker] the Robinhood option/icon must be flat (no glow/halo): %s %s" % (s_, flat[s_])
-        assert flat['#srcOptRobinhood'] == flat['#srcOptBase'], "[rh picker] the Robinhood option must be styled like the Base option: %s" % flat
+        assert flat["rhOn"] == flat["baseOn"] and flat["rhOff"] == flat["baseOff"] and flat["rhOff"][0] == "none", "[rh picker] the Robinhood option must be styled like the Base option, chosen or not: %s" % flat
         await pg.click("#srcChip")
         # رفرش: همان زنجیره برمی‌گردد
         await pg.reload()
@@ -28170,7 +28203,7 @@ async def check_rh_swap_parity(p, errors):
         assert info["inputs"][0] is False and info["inputs"][1] is False, "[rh swap parity] the amount input is editable: %s" % info["inputs"]
         assert info["syms"] == ["ETH", "USDG"], "[rh swap parity] default pair ETH -> USDG: %s" % info["syms"]
         assert info["pools"] and info["safety"] and info["poolsTtl"] == "Every pool on Robinhood Chain", "[rh swap parity] the Pools and Safety/Exit check cards are shown: %s" % info
-        assert info["picker"] and info["title"] == "SwapLimit" and not info["rhHero"] and not info["strip"] and info["rhStrip"], "[rh swap parity] picker in the card header, old Robinhood hero and the Base market strip hidden, the Robinhood strip shown: %s" % info
+        assert info["picker"] and info["title"] == "SwapLimitAdvanced" and not info["rhHero"] and not info["strip"] and info["rhStrip"], "[rh swap parity] picker in the card header, old Robinhood hero and the Base market strip hidden, the Robinhood strip shown: %s" % info
         want = "networks/robinhood/pools/%s/ohlcv/" % RH_SWAP_POOL_T
         hit = [c for c in env.calls if "/ohlcv/" in c]
         assert hit and all(want in c and "currency=usd" in c for c in hit), "[rh swap parity] the chart's GT request must go to %s priced in USD: %s" % (want, env.calls)
@@ -32616,7 +32649,7 @@ async def check_xmas_app(p, errors):
         # ۱۱۰۰ همان پهنایی است که یتیِ کنارِ متن، بی قاعده‌ی «در یک خط بماند»، کارت را ۲۱ پیکسل بلندتر می‌کند
         for w, h, th in ((1920, 951, "dark"), (1440, 900, "dark"), (1280, 900, "light"), (1100, 900, "dark"), (1024, 768, "dark"), (768, 1024, "light"), (390, 844, "dark"), (360, 780, "light"), (320, 640, "dark")):
             pg = await page(w=w, h=h, th=th)
-            await pg.wait_for_selector("#swapWatch:enabled"); await pg.wait_for_timeout(500)
+            await pg.wait_for_selector("#swapWatch:enabled", state="attached"); await pg.wait_for_timeout(500)
             with_ = await pg.evaluate(RECTS)
             hit = await pg.evaluate("""() => { const o = ZxXmas.app.balls(), L = o.list(); if (o.el.hidden) return [0, [], '', 0, []];
                 const ctl = [...document.querySelectorAll('header a, header button, header .nav, header svg')].filter(e => e.getClientRects().length).map(e => [e.id || e.className.baseVal || e.className, e.getBoundingClientRect()]);
@@ -32641,11 +32674,11 @@ async def check_xmas_app(p, errors):
 
         # ۴) سواپِ موفق: یتی می‌آید، روی نوشته نمی‌افتد، قدِ کارت عوض نمی‌شود، بعد از آرام‌گرفتن هیچ فریمی خواسته نمی‌شود، Swap again پاکش می‌کند
         for w, th in ((1280, "dark"), (390, "light"), (320, "dark")):
-            pg = await page(w=w, th=th); await pg.wait_for_selector("#swapWatch:enabled"); await pg.wait_for_timeout(700)
+            pg = await page(w=w, th=th); await pg.wait_for_selector("#swapWatch:enabled", state="attached"); await pg.wait_for_timeout(700)
             H = "() => Math.round(document.querySelector('section.card.swapCard').getBoundingClientRect().height)"
             await pg.evaluate("ZxXmas.app.kill()"); await pg.evaluate(SD_CALL); await pg.wait_for_timeout(2300); plain = await pg.evaluate(H); await pg.context.close()
             del asked[:]
-            pg = await page(w=w, th=th); await pg.wait_for_selector("#swapWatch:enabled"); await pg.wait_for_timeout(700)
+            pg = await page(w=w, th=th); await pg.wait_for_selector("#swapWatch:enabled", state="attached"); await pg.wait_for_timeout(700)
             assert not any("xmas-done" in u for u in asked), "[xmas app] his pictures for the result card were fetched before a swap: %s" % asked
             await pg.evaluate(SD_CALL); await pg.wait_for_timeout(3900)
             assert [u for u in asked if "xmas-done" in u] == [done], "[xmas app] after a swap his pictures are fetched once: %s" % asked
@@ -32732,10 +32765,10 @@ LIM_STATE = """() => ({btn: $('actBtn').textContent, on: !$('actBtn').disabled, 
   note: $('notices').textContent, list: $('limList') ? $('limList').innerText.replace(/\\s+/g, ' ').trim() : null, count: $('limCount') ? $('limCount').textContent : null, pay: tokenIn && tokenIn.symbol, get: tokenOut && tokenOut.symbol})"""
 
 
-async def lim_open(b, origin, errs, vw=1280, vh=1000, pair="in=USDC&out=ETH", scheme="dark", wallet=True, init=None):
+async def lim_open(b, origin, errs, vw=1280, vh=1000, pair="in=USDC&out=ETH", scheme="dark", wallet=True, init=None, mob=False):
     env = FbEnv(b, origin, errs)
     reqs = []
-    pg = await env.open(hash_="#swap?" + pair, vw=vw, vh=vh, scheme=scheme, board=False, init=init, hook=lambda x: x.on("request", lambda r: reqs.append(r.url)))
+    pg = await env.open(hash_="#swap?" + pair, vw=vw, vh=vh, scheme=scheme, board=False, init=init, mob=mob, hook=lambda x: x.on("request", lambda r: reqs.append(r.url)))
     pg.reqs = reqs
     await pg.wait_for_function("() => typeof tokenOut !== 'undefined' && !!tokenOut && !!tokenIn && document.getElementById('modeLimit')", timeout=25000)
     await pg.evaluate("() => { window.__stubE = window.ethers; }")
@@ -32938,8 +32971,8 @@ async def check_limit_edges(p, errors):
         pg = await lim_open(b, origin, errs)
         await pg.route("**/limit.*.js", lambda r: r.abort()); await pg.click("#modeLimit")
         await pg.wait_for_function("() => /could not be loaded/.test($('notices').textContent)", timeout=8000)
-        assert await pg.evaluate("() => $('modeSwap').getAttribute('aria-pressed') === 'true' && !limitOn()"); await pg.unroute("**/limit.*.js")
-        await pg.click("#modeLimit"); await lim_until(pg, "() => limitOn()", "the second try works"); await pg.context.close()
+        assert await pg.evaluate("() => $('modeSwap').getAttribute('aria-pressed') === 'true' && !orderUi()"); await pg.unroute("**/limit.*.js")
+        await pg.click("#modeLimit"); await lim_until(pg, "() => orderUi() === window.ZxLimit && !!window.ZxLimit", "the second try works"); await pg.context.close()
         assert not [e for e in errs if "limit." not in e], "[limit edges] page errors: %s" % errs[:4]
         print("[limit edges] a price more than 3% worse than the market, no market price, no CoW route or a contract wallet cannot be placed; retries reuse one signature; DuplicatedOrder = placed; silence = unknown; "
               "rejected or signed by another account = nothing sent; list shows only our orders, escapes symbols, flags unfunded ones and never calls an error empty; a failed download leaves Swap working")
@@ -32981,7 +33014,7 @@ async def check_limit_ui(p, errors):
         await pg.wait_for_function("() => activeChain === 'solana'", timeout=15000); await pg.wait_for_timeout(500)
         assert await pg.evaluate("() => $('modeLimit').getAttribute('aria-disabled') === 'true' && $('modeSwap').getClientRects().length > 0")
         await pg.click("#modeLimit", force=True); await pg.wait_for_function("() => /Limit orders are on Base and Robinhood Chain/.test(document.body.innerText)", timeout=5000)
-        assert not [u for u in pg.reqs if "/limit." in u] and not await pg.evaluate("() => limitOn()"), "[limit ui] nothing loads on Solana"
+        assert not [u for u in pg.reqs if "/limit." in u] and not await pg.evaluate("() => !!orderUi()"), "[limit ui] nothing loads on Solana"
         await pg.context.close()
         # رابین‌هود: همان قراردادهای CoW، شبکه‌ی خودش در آدرسِ سرویس؛ جهت با USDG
         env = FbEnv(b, origin, errs); env.gt = rh_gt_swap()
@@ -32991,25 +33024,293 @@ async def check_limit_ui(p, errors):
         rh = await pg.evaluate("() => ({nets: [...new Set(__cow.log.map(x => x.net))].join(), pay: tokenIn.symbol, get: tokenOut.symbol, unit: $('limUnit').textContent, pools: $('limBox').getClientRects().length > 0, wantsWeth: tokenIn.address.toLowerCase() === WETH_ADDR.toLowerCase()})")
         assert rh["nets"] == "robinhood" and rh["pay"] == "WETH" and rh["wantsWeth"] and rh["unit"] == "USDG per WETH" and rh["pools"], "[limit ui] Robinhood Chain: %s" % rh
         await pg.context.close()
-        # نامِ بلندِ شبکه کنارِ SWAP و LIMIT در گوشی: کارت پهن نشود، هیچ‌چیز از سرِ کارت بیرون نزند، در هر دو حالت و هم‌پهنای Base
-        HEAD = """() => { const c = document.querySelector('#baseHeroRow .swapCard').getBoundingClientRect(), k = [...document.querySelectorAll('#swapNetworkBar > *')].map(e => e.getBoundingClientRect()).filter(r => r.width);
-          return {w: Math.round(c.width), over: document.documentElement.scrollWidth - innerWidth, out: k.filter(r => r.left < c.left || r.right > c.right - 10).length, rows: new Set(k.map(r => Math.round((r.top + r.bottom) / 2 / 6))).size,
-            clash: k.some((r, i) => i && r.left < k[i - 1].right - 0.5), chip: $('srcTx').textContent, seen: $('srcTx').innerText, cut: $('srcTx').scrollWidth > $('srcTx').clientWidth + 1}; }"""
-        for vw, vh in ((390, 844), (360, 740)):
-            wide = {}
-            for tag, init in (("base", None), ("rh", RH_INIT_SWAP)):
-                env = FbEnv(b, origin, errs); env.gt = rh_gt_swap()
-                pg = await env.open(hash_="#swap", vw=vw, vh=vh, init=init, board=False)
-                await pg.wait_for_function("() => typeof tokenOut !== 'undefined' && !!tokenOut && !!tokenIn", timeout=25000); await pg.wait_for_timeout(400)
-                g = [await pg.evaluate(HEAD)]; await pg.evaluate(LIM_COW); await pg.click("#modeLimit"); await pg.wait_for_function("() => limitOn()", timeout=8000); g.append(await pg.evaluate(HEAD)); wide[tag] = g[0]["w"]
-                assert all(x["over"] <= 0 and not x["out"] and x["rows"] == 1 and not x["clash"] and not x["cut"] and x["w"] == g[0]["w"] for x in g), "[limit ui] %s header at %dpx: %s" % (tag, vw, g)
-                if tag == "rh":
-                    assert g[0]["chip"] == "Robinhood Chain" and g[0]["seen"].strip() == "Robinhood", "[limit ui] the full name stays in the page, only the last word is hidden on a phone: %s" % g[0]
-                await pg.context.close()
-            assert wide["base"] == wide["rh"], "[limit ui] %dpx: the Robinhood card is as wide as Base's: %s" % (vw, wide)
         assert not errs, "[limit ui] page errors: %s" % errs[:4]
         print("[limit ui] 360/390/820/1280px, dark and light: no overflow or cut label, on a 390x844 phone the button is above the bottom bar, the phone tab says Orders, and Swap comes back pixel for pixel; "
-              "Solana shows Limit switched off with the reason and loads nothing; Robinhood Chain uses its own CoW network and WETH/USDG, and at 390 and 360px its card header fits in one row, as wide as Base's")
+              "Solana shows Limit switched off with the reason and loads nothing; Robinhood Chain uses its own CoW network and WETH/USDG")
+    finally:
+        await b.close()
+        srv.shutdown()
+
+
+# ---------------------------------------------------------------- حدِ ضرر و حدِ سود (Orbs) و سوییچِ سه‌تایی
+ADV_RP, ADV_AD = "0x00002a9C4D9497df5Bd31768eC5d30eEf5405000", "0xada00982E8a888a6aa9BFb270591cb54cE7190d0"
+ADV_RE, ADV_EX = "0x000000b33fE4fB9d999Dd684F79b110731c3d000", "0x000642A0966d9bd49870D9519f76b5cf823f3000"
+ADV_WETH = "0x4200000000000000000000000000000000000006"
+# سرویسِ ساختگی؛ شکلِ پاسخ‌ها از سرویسِ زنده (۲۷ دسامبر). relay = همان /orbs/new خودمان
+ADV_ORBS = r"""([RP, RE, EX, AD, px]) => {
+  const f = window.fetch.bind(window); E.TypedDataEncoder = window.__realE.TypedDataEncoder;
+  window.__orbs = {log: [], px, orders: [], post: [], down: false, listDown: false, pxDown: false, cfg: null, lag: false};
+  const res = (status, body) => { const t = JSON.stringify(body); return {ok: status < 300, status, json: async () => JSON.parse(t), text: async () => t}; };
+  window.fetch = async (u, o) => { u = String(u); const relay = u === "/orbs/new", c = window.__orbs; if (!relay && !u.startsWith("https://order-sink-v2.orbs.network/")) return f(u, o);
+    const p = relay ? "relay" : u.split("orbs.network/")[1], b = o && o.body ? JSON.parse(o.body) : null; c.log.push({p, b, m: (o && o.method) || "GET"});
+    if (c.down) throw new TypeError("Failed to fetch");
+    if (p === "prices") { if (c.pxDown) return res(500, {}); const out = {}; for (const a of b.tokenAddresses) out[a] = {token: a, priceUsd: String(BigInt(Math.round((c.px[a] || 0) * 1e9)) * 10n ** 9n), decimals: 18}; return res(200, out); }
+    if (p.startsWith("config")) { const id = Number(new URLSearchParams(p.split("?")[1]).get("chain")), g = {partner: "external", primaryType: "RePermitWitnessTransferFrom", types: {}, domain: {chainId: id, name: "RePermit", version: "1", verifyingContract: RP}, order: {spender: RE, witness: {reactor: RE, executor: EX, exchange: {adapter: AD}}}}; if (c.cfg) c.cfg(g); return res(200, g); }
+    if (p.startsWith("orders?")) return c.listDown ? res(500, {}) : res(200, {count: c.orders.length, orders: c.orders});
+    const store = () => { c.orders = [{hash: "0x1", order: b.order, signature: b.signature, metadata: {status: "pending", chunks: []}}, ...c.orders]; };
+    if (relay) { const r = c.post.shift(); if (r === "net") throw new TypeError("Failed to fetch"); if (r === "lost") { store(); return res(502, {ok: null}); } if (r) return res(...r); if (!c.lag) store(); return res(200, {ok: true, hash: "0x1"}); }
+    return res(404, {}); };
+}"""
+ADV_STATE = """() => ({btn: $('actBtn').textContent, on: !$('actBtn').disabled, lo: $('advLo') ? $('advLo').value : null, hi: $('advHi') ? $('advHi').value : null, lop: $('advLoPct') ? $('advLoPct').textContent : null, hip: $('advHiPct') ? $('advHiPct').textContent : null,
+  floor: $('advFloor') ? $('advFloor').textContent : null, mkt: $('advMkt') ? $('advMkt').textContent : null, lbl: $('advLbl') ? $('advLbl').textContent : null, out: $('amtOut').value, inn: $('amtIn').value, ttl: $('amtOut').closest('.leg').querySelector('.legTop span').textContent,
+  tgt: $('advTgtRow') && !$('advTgtRow').hidden ? $('advTgt').textContent : null, chips: [...document.querySelectorAll('#advLeg .limChips button')].map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')).join(' '),
+  note: $('notices').textContent, list: $('advList') ? $('advList').innerText.replace(/\\s+/g, ' ').trim() : null, count: $('advCount') ? $('advCount').textContent : null, pay: tokenIn && tokenIn.symbol, get: tokenOut && tokenOut.symbol, ro: $('amtOut').readOnly})"""
+ADV_BTN = "() => $('actBtn').textContent === %s"
+
+
+async def adv_open(b, origin, errs, pair="in=ETH&out=USDC", allow=10 ** 30, weth=10 ** 21, **kw):
+    pg = await lim_open(b, origin, errs, pair=pair, **kw)
+    await pg.evaluate(ADV_ORBS, [ADV_RP, ADV_RE, ADV_EX, ADV_AD, {LIM_USDC.lower(): 1, ADV_WETH: 3000, "0x940181a94a35a4569e4529a3cdfb74e38fd98631": 0.9}])
+    if kw.get("wallet", True):
+        await pg.evaluate("([k, a, w, b]) => { window.__STUB_ALLOW_OF__[k] = a; window.__STUB_BAL_OF__[w] = b; return refreshBalances(); }", [(ADV_WETH + "|" + ADV_RP).lower(), str(allow), ADV_WETH, str(weth)])
+    return pg
+
+
+async def adv_until(pg, cond, what, ms=15000):
+    try:
+        await pg.wait_for_function(cond, timeout=ms)
+    except Exception:
+        raise AssertionError("[adv] never happened: %s — now %s" % (what, await pg.evaluate(ADV_STATE)))
+    return await pg.evaluate(ADV_STATE)
+
+
+# خلاصه‌ی یک سفارش با ethersِ واقعی و نوع‌هایی که صفحه امضا کرده، جدا از digestOfِ خودِ ماژول
+ADV_DIGEST = """(i) => { const t = __sigs[i].t, {EIP712Domain, ...ty} = t.types; return __realE.TypedDataEncoder.hash(t.domain, ty, t.message); }"""
+
+
+async def check_adv_flow(p, errors):
+    """[adv flow] از کلیک روی Advanced تا سفارشِ ثبت‌شده، لغو و فروش؛ دقیقاً چه چیزی امضا و فرستاده می‌شود."""
+    srv, origin = we_serve()
+    b = await p.chromium.launch()
+    errs = []
+    try:
+        pg = await adv_open(b, origin, errs, allow=0)
+        assert not [u for u in pg.reqs if "/limit." in u or "/advanced." in u] and not await pg.evaluate("() => __orbs.log.length"), "[adv flow] nothing loads before the first click"
+        await pg.fill("#amtIn", "0.5"); await pg.click("#modeAdv")
+        st = await adv_until(pg, ADV_BTN % "'Approve WETH'", "Approve WETH")
+        assert [len([u for u in pg.reqs if x in u]) for x in ("/limit.", "/advanced.")] == [1, 1], "[adv flow] each file loads once"
+        assert st["pay"] == "WETH" and st["get"] == "USDC" and st["mkt"] == "3,000" and st["lo"] == "2700" and st["hi"] == "" and st["chips"] == "−5% −10%* −20% +10% +25% +50%", "[adv flow] starts 10%% under Orbs' price, take-profit off: %s" % st
+        assert st["lop"] == "USDC · 10.0% below" and st["floor"] == "2,430 USDC" and st["out"] == "1,346.63" and st["ttl"] == "You receive about, at the stop-loss" and st["tgt"] is None and st["ro"], "[adv flow] floor and estimate follow from the stop: %s" % st
+        # approve: فقط به قراردادِ Orbs، فقط همین مبلغ
+        await pg.evaluate("(k) => { window.__onSend = () => { window.__STUB_ALLOW_OF__[k] = '500000000000000000'; }; }", (ADV_WETH + "|" + ADV_RP).lower())
+        await pg.click("#actBtn"); st = await adv_until(pg, ADV_BTN % "'Place stop-loss'", "Place stop-loss after the approval")
+        sent = await pg.evaluate("() => __sent.map(t => ({to: t.to.toLowerCase(), v: t.value, d: t.data}))")
+        assert len(sent) == 1 and sent[0]["to"] == ADV_WETH and sent[0]["v"] == "0" and lim_call(sent[0]["d"]) == ["approve", ADV_RP, 5 * 10 ** 17], "[adv flow] one approval, to Orbs' contract, for exactly 0.5 WETH: %s" % sent
+        # دستگاه یک ساعت جلو است؛ سفارش باید با ساعتِ زنجیره شروع شود، وگرنه یک ساعت محافظتی در کار نیست
+        chain = await pg.evaluate("() => { window.__STUB_HEAD_TS__ = Math.floor(Date.now() / 1000) - 3600; return window.__STUB_HEAD_TS__; }")
+        await pg.click("#actBtn"); st = await adv_until(pg, "() => /Order placed/.test($('notices').textContent)", "Order placed")
+        sig = await pg.evaluate("() => { const {who, t} = __sigs[0], w = t.message.witness; return {n: __sigs.length, who, me: __w.address, dom: t.domain, primary: t.primaryType, w, m: {...t.message, witness: 0}}; }")
+        w = sig["w"]
+        assert sig["n"] == 1 and sig["who"] == sig["me"] and sig["dom"] == {"name": "RePermit", "version": "1", "chainId": 8453, "verifyingContract": ADV_RP} and sig["primary"] == "RePermitWitnessTransferFrom", sig
+        assert w["swapper"] == sig["me"] and w["input"] == {"token": ADV_WETH, "amount": "500000000000000000", "maxAmount": "500000000000000000"} and w["slippage"] == 1000 and w["epoch"] == 0, "[adv flow] what is sold: %s" % w
+        assert w["output"] == {"token": LIM_USDC, "limit": "1215000000", "triggerLower": "1350000000", "triggerUpper": "0", "recipient": sig["me"]}, "[adv flow] 0.5 WETH, stop 2,700, floor 2,430, paid to the signer: %s" % w["output"]
+        assert int(w["start"]) == chain and int(w["deadline"]) - chain == 7 * 86400 and w["exchange"]["adapter"] == ADV_AD and w["exchange"]["share"] == 0, "[adv flow] starts at the chain's time, ends in 7 days: %s" % w
+        post = await pg.evaluate("() => ({relay: __orbs.log.filter(x => x.p === 'relay').map(x => [x.m, JSON.stringify(x.b.order) === JSON.stringify(__sigs[0].t.message), x.b.signature.length]), direct: __orbs.log.filter(x => /orders\\/new/.test(x.p)).length, keys: Object.keys(__orbs.log.find(x => x.p === 'relay').b).join()})")
+        assert post == {"relay": [["POST", True, 132]], "direct": 0, "keys": "order,signature"}, "[adv flow] the signed order goes once, through our own relay, never straight to Orbs: %s" % post
+        assert "falls to 2700 USDC" in st["note"] and "7 days" in st["note"] and st["inn"] == "" and st["count"] == "1 open" and "Sell WETH if it falls to 2,700 USDC 0.5 WETH → at least 1,215 USDC · " in st["list"], "[adv flow] placed and listed: %s" % st
+        # سفارشِ دوم با هر دو ماشه: اجازه باید هر دو سفارشِ باز را بپوشاند
+        await pg.fill("#amtIn", "0.2"); await pg.click('#advHiChips [data-p="25"]')
+        st = await adv_until(pg, ADV_BTN % "'Approve WETH'", "the approval must cover both open orders")
+        assert st["hi"] == "3750" and st["tgt"] == "about 748.125 USDC" and st["floor"] == "2,430 USDC" and st["hip"] == "USDC · 25.0% above", "[adv flow] with both, the floor follows the stop-loss: %s" % st
+        await pg.evaluate("(k) => { window.__onSend = () => { window.__STUB_ALLOW_OF__[k] = '700000000000000000'; }; }", (ADV_WETH + "|" + ADV_RP).lower())
+        await pg.click("#actBtn"); await adv_until(pg, ADV_BTN % "'Place both in one order'", "both in one order")
+        assert lim_call((await pg.evaluate("() => __sent[1].data"))) == ["approve", ADV_RP, 7 * 10 ** 17], "[adv flow] 0.5 + 0.2"
+        await pg.click("#actBtn"); st = await adv_until(pg, "() => /Order placed/.test($('notices').textContent) && $('advCount').textContent === '2 open'", "second order")
+        o2 = await pg.evaluate("() => __sigs[1].t.message.witness.output"); assert (o2["triggerLower"], o2["triggerUpper"], o2["limit"]) == ("540000000", "750000000", "486000000") and "falls to 2700 or rises to 3750 USDC" in st["note"], "[adv flow] one signature, two triggers: %s" % o2
+        # لغو روی زنجیره، با همان خلاصه‌ای که قرارداد می‌شناسد
+        dg = [await pg.evaluate(ADV_DIGEST, i) for i in (0, 1)]
+        assert await pg.evaluate("() => [...document.querySelectorAll('.advBox .limX')].map(b => b.dataset.uid).sort().join()") == ",".join(sorted(dg)), "[adv flow] every row carries its own digest"
+        await pg.evaluate("() => { window.__STUB_SPENT__ = {}; window.__onSend = (t) => { const d = JSON.parse(__realE.toUtf8String(t.data)); window.__STUB_SPENT__[d.args[0][0].toLowerCase()] = String(2n ** 256n - 1n); }; }")
+        await pg.click('.advBox .limX[data-uid="%s"]' % dg[0]); st = await adv_until(pg, "() => /Order cancelled/.test($('notices').textContent)", "cancelled")
+        c = await pg.evaluate("() => __sent[2]"); assert c["to"].lower() == ADV_RP.lower() and lim_call(c["data"]) == ["cancel", [dg[0]]] and st["count"] == "1 open" and "Cancelled" in st["list"], "[adv flow] one call to Orbs' contract cancels that order only: %s %s" % (c, st)
+        assert await pg.evaluate("() => __orbs.orders.every(o => o.metadata.status === 'pending')"), "the service still says pending; the chain decides"
+        # فروش رفت
+        await pg.evaluate("() => { __orbs.orders[0].metadata = {status: 'completed', chunks: [{status: 'success', inAmount: '200000000000000000', outAmount: '538650000', txHash: '0x' + 'ab'.repeat(32)}]}; return ZxAdv.test.poll(); }")
+        st = await adv_until(pg, "() => /Your stop order was filled/.test($('notices').textContent)", "filled")
+        assert "You received 538.65 USDC" in st["note"] and "0.2 WETH → 538.65 USDC" in st["list"] and "Filled" in st["list"] and st["count"] == "0 open", st
+        # برگشت به سواپ: همان جفتِ اول، همان کادر
+        await pg.click("#modeSwap"); await pg.wait_for_timeout(300); st = await pg.evaluate(ADV_STATE)
+        assert st["pay"] == "ETH" and st["ttl"] == "You receive" and not st["ro"] and not await pg.evaluate("() => $('advLeg').getClientRects().length || $('advBox').getClientRects().length || document.querySelector('.swapCard.adv')"), "[adv flow] Swap comes back clean: %s" % st
+        evs = await pg.evaluate("() => __evs.join(' ')"); assert "adv" not in evs and "stop" not in evs, "[adv flow] no new event name: %s" % evs
+        # رفرش: همان حالت برمی‌گردد؛ کلیکِ آخر برنده است
+        await pg.click("#modeAdv"); await pg.wait_for_function("() => orderUi() === window.ZxAdv"); await pg.reload(); await pg.wait_for_function("() => window.ZxAdv && orderUi() === window.ZxAdv", timeout=20000)
+        await pg.evaluate("() => { $('modeLimit').click(); $('modeAdv').click(); $('modeLimit').click(); }"); await pg.wait_for_function("() => window.ZxLimit && orderUi() === window.ZxLimit && $('modeLimit').getAttribute('aria-pressed') === 'true' && $('modeAdv').getAttribute('aria-pressed') === 'false'", timeout=8000)
+        assert await pg.evaluate("() => !document.querySelector('.swapCard.adv') && !!document.querySelector('.swapCard.lim')"); await pg.context.close()
+        assert not errs, "[adv flow] page errors: %s" % errs[:4]
+        print("[adv flow] Advanced loads two files on the first click and starts 10% under Orbs' price; the approval goes to Orbs' contract for exactly the open orders; one signature carries stop, target and floor, starts at the chain's time and goes once through our relay; "
+              "cancel sends that order's own digest on chain; a sale is announced; Swap comes back clean, a refresh keeps the mode and the last click wins")
+    finally:
+        await b.close()
+        srv.shutdown()
+
+
+async def check_adv_edges(p, errors):
+    """[adv edges] چه وقت نباید ثبت شود، و وقتی چیزی را نمی‌دانیم چه می‌گوییم."""
+    srv, origin = we_serve()
+    b = await p.chromium.launch()
+    errs = []
+
+    async def ready(**kw):
+        pg = await adv_open(b, origin, errs, **kw)
+        await pg.click("#modeAdv"); await pg.wait_for_function("() => window.ZxAdv && ZxAdv.on()", timeout=15000); await pg.fill("#amtIn", "0.5")
+        return pg
+    posts = "() => __orbs.log.filter(x => x.p === 'relay').length"
+    try:
+        pg = await ready(); await adv_until(pg, ADV_BTN % "'Place stop-loss'", "ready")
+        for lo, hi, want in (("3100", "", "The stop-loss must be below the market"), ("2995", "", "The stop-loss must be below the market"), ("2700", "2900", "The take-profit must be above the market"), ("", "", "Set a stop-loss or a take-profit"), ("abc", "", "Enter a valid price"), ("", "3300", "Place take-profit"), ("2700", "3300", "Place both in one order")):
+            await pg.fill("#advLo", lo); await pg.fill("#advHi", hi); st = await pg.evaluate(ADV_STATE)
+            assert st["btn"] == want and st["on"] == want.startswith("Place"), "[adv edges] stop %r, target %r: %s" % (lo, hi, st)
+        # عددی که کاربر نوشته با حرکتِ بازار عوض نمی‌شود؛ دکمه‌ی روشن دوباره زده شود خاموش می‌شود
+        await pg.fill("#advLo", "2600"); await pg.fill("#advHi", ""); await pg.click('#advHiChips [data-p="10"]'); await pg.evaluate("(w) => { __orbs.px[w] = 3060; ZxAdv.test.state.midAt = 0; }", ADV_WETH); await pg.evaluate("() => { $('amtIn').value = '0.6'; $('amtIn').dispatchEvent(new Event('input', {bubbles: true})); }")
+        st = await adv_until(pg, "() => $('advMkt').textContent === '3,060'", "the market moved"); assert st["lo"] == "2600" and st["hi"] == "3366", "[adv edges] a typed price stays, a chip follows the market: %s" % st
+        await pg.click('#advHiChips [data-p="10"]'); st = await pg.evaluate(ADV_STATE); assert st["hi"] == "" and "*" not in st["chips"], st
+        await pg.click('#advSlip [data-v="500"]'); st = await pg.evaluate(ADV_STATE); assert st["floor"] == "2,470 USDC", "[adv edges] less slippage, higher floor: %s" % st
+        # امضا رد شد، کیف عوض شد: چیزی فرستاده نمی‌شود
+        await adv_until(pg, ADV_BTN % "'Place stop-loss'", "ready again")
+        await pg.evaluate("() => { window.__onSign = async () => { throw Object.assign(new Error('User rejected the request.'), {code: 4001}); }; }"); await pg.click("#actBtn"); st = await adv_until(pg, "() => /Cancelled in your wallet/.test($('notices').textContent)", "rejected"); assert await pg.evaluate(posts) == 0
+        await pg.evaluate("() => { const me = account; window.__onSign = async () => { account = '0x' + '99'.repeat(20); setTimeout(() => { account = me; }, 50); }; }"); await pg.click("#actBtn"); await adv_until(pg, "() => /The wallet changed/.test($('notices').textContent)", "account changed while signing"); assert await pg.evaluate(posts) == 0
+        # سرویس رد کرد: متنش بی‌خطر نوشته می‌شود
+        await pg.wait_for_timeout(100); await pg.evaluate("() => { window.__onSign = null; __orbs.post = [[200, {ok: false, message: '<img src=x onerror=window.__pwn=1> too small'}]]; }"); await pg.click("#actBtn"); st = await adv_until(pg, "() => /Nothing was placed/.test($('notices').textContent)", "refused")
+        assert "too small" in st["note"] and st["inn"] == "0.6" and not await pg.evaluate("() => window.__pwn || $('notices').querySelector('img')"), "[adv edges] a refusal is shown as text and the form stays: %s" % st
+        # جوابِ گم‌شده: دوباره نمی‌فرستیم، در فهرست دنبالش می‌گردیم
+        await pg.evaluate("() => { __orbs.post = ['lost']; }"); await pg.click("#actBtn"); st = await adv_until(pg, "() => /Order placed/.test($('notices').textContent)", "found in the list"); assert await pg.evaluate(posts) == 2 and st["count"] == "1 open", "[adv edges] one request, found by its number: %s" % st
+        await pg.fill("#amtIn", "0.1"); await adv_until(pg, ADV_BTN % "'Place stop-loss'", "ready"); await pg.evaluate("() => { __orbs.post = ['net']; window.__n = __sigs.length; }"); await pg.click("#actBtn"); st = await adv_until(pg, "() => /We do not know if the order was placed/.test($('notices').textContent)", "unknown")
+        assert await pg.evaluate(posts) == 3 and st["inn"] == "0.1" and await pg.evaluate("() => __sigs.length - __n") == 1, "[adv edges] silence is never repeated and never called a success: %s" % st
+        # پذیرفته شد ولی فهرست عقب است: سفارش دیده می‌شود
+        await pg.evaluate("() => { __orbs.lag = true; }"); await pg.click("#actBtn"); st = await adv_until(pg, "() => /Order placed/.test($('notices').textContent)", "accepted, list behind"); assert st["count"] == "2 open", st
+        await pg.context.close()
+
+        # قیمت‌ها
+        for what, js, want in (
+                ("prices disagree", "() => { __orbs.px['%s'] = 3400; }" % ADV_WETH, "Prices differ by 11.8%: too risky for a stop"),
+                ("no price at all", "() => { __orbs.pxDown = true; }", "Checking the market price…"),
+                ("no price for the token", "() => { __orbs.px['%s'] = 0; }" % ADV_WETH, "No trigger price for WETH yet"),
+                ("our own quote failed", "() => { findRoutes = async () => { throw new Error('timeout'); }; }", "We could not check this price ourselves"),
+                ("no route of our own", "() => { findRoutes = async () => ({routes: []}); }", "We could not check this price ourselves"),
+                ("another contract in the live settings", "() => { __orbs.cfg = (g) => { g.domain.verifyingContract = '0x' + '11'.repeat(20); }; }", "Paused: Orbs changed its contracts"),
+                ("the service is down", "() => { __orbs.down = true; }", "Checking the market price…")):
+            pg = await adv_open(b, origin, errs); await pg.evaluate(js); await pg.click("#modeAdv"); await pg.wait_for_function("() => window.ZxAdv && ZxAdv.on()", timeout=15000); await pg.fill("#amtIn", "0.5"); await pg.fill("#advLo", "2000"); await pg.wait_for_timeout(1500)
+            st = await pg.evaluate(ADV_STATE); assert st["btn"] == want and not st["on"], "[adv edges] %s: %s" % (what, st)
+            if what == "the service is down":
+                assert "could not be loaded" in st["list"] and "No stop orders" not in st["list"], "[adv edges] an unread list is not an empty one: %s" % st
+            await pg.context.close()
+
+        # خریدن با استیبل حدِ ضرر ندارد: دکمه جهت را برمی‌گرداند
+        pg = await adv_open(b, origin, errs, pair="in=USDC&out=ETH"); await pg.click("#modeAdv"); st = await adv_until(pg, ADV_BTN % "'Switch to sell ETH'", "wrong way round"); await pg.click("#actBtn"); st = await adv_until(pg, "() => tokenIn.symbol === 'WETH' && tokenOut.symbol === 'USDC'", "flipped"); assert st["lbl"] == "Sell if 1 WETH is worth", st
+        await pg.context.close()
+        # کمبودِ WETH: فقط همان کمبود wrap می‌شود
+        pg = await ready(weth=2 * 10 ** 17); await adv_until(pg, ADV_BTN % "'Wrap 0.3 ETH first'", "wrap the missing part"); await pg.context.close()
+
+        # کیفِ قراردادی و ۷۷۰۲
+        me = "() => { window.__STUB_CODE_OF__[account.toLowerCase()] = %s; delete ZxAdv.test.state.code[account]; }"
+        pg = await adv_open(b, origin, errs); await pg.evaluate("() => { window.__STUB_CODE_OF__[account.toLowerCase()] = '0x6080'; }"); await pg.click("#modeAdv"); await pg.wait_for_function("() => window.ZxAdv && ZxAdv.on()"); await pg.fill("#amtIn", "0.5"); await adv_until(pg, ADV_BTN % "'Smart wallets are not supported yet'", "contract wallet"); await pg.context.close()
+        for ans, good in (("0xffffffff" + "0" * 56, False), (None, False), ("0x1626ba7e" + "0" * 56, True)):
+            pg = await adv_open(b, origin, errs); await pg.evaluate("(a) => { window.__STUB_CODE_OF__[account.toLowerCase()] = '0xef0100' + '22'.repeat(20); if (a) window.__STUB_1271__ = a; }", ans)
+            await pg.click("#modeAdv"); await pg.wait_for_function("() => window.ZxAdv && ZxAdv.on()"); await pg.fill("#amtIn", "0.5"); await adv_until(pg, ADV_BTN % "'Place stop-loss'", "7702 wallet"); await pg.click("#actBtn")
+            st = await adv_until(pg, "() => /Order placed|Nothing was placed/.test($('notices').textContent)", "7702 outcome")
+            assert ("Order placed" in st["note"]) == good and await pg.evaluate(posts) == (1 if good else 0), "[adv edges] an EIP-7702 wallet whose code refuses the signature would never sell, so nothing is placed: %s %s" % (ans, st)
+            await pg.context.close()
+
+        # فهرست: هشدارها، متنِ خطرناک، وضعیتِ ناشناخته
+        pg = await ready(); await adv_until(pg, ADV_BTN % "'Place stop-loss'", "ready")
+        await pg.evaluate("""([U, W, AD, RE, EX]) => { const now = Math.floor(Date.now() / 1000), o = (n, sell, buy, amt, lo, lim, end, st, who) => ({metadata: {status: st, chunks: []}, order: {permitted: {token: sell, amount: amt}, spender: RE, nonce: String(n), deadline: String(end), witness: {reactor: RE, executor: EX, exchange: {adapter: AD, ref: '0x' + '0'.repeat(40), share: 0, data: '0x'},
+            swapper: who || account, nonce: String(n), start: String(now - n), deadline: String(end), chainid: 8453, exclusivity: 0, epoch: 0, slippage: 1000, freshness: 60, input: {token: sell, amount: amt, maxAmount: amt}, output: {token: buy, limit: lim, triggerLower: lo, triggerUpper: '0', recipient: account}}}});
+          const T = '0x' + '77'.repeat(20); window.__STUB_TOKENS__ = {...window.__STUB_TOKENS__, [T]: {sym: '<img src=x>evil', dec: 18}};
+          __orbs.orders = [o(1, W, U, '3000000000000000000000', '9000000000', '8000000000', now + 90000, 'pending'), o(2, W, U, '1000000000000000000', '3200000000', '3100000000', now + 90000, 'pending'), o(3, W, U, '1000000000000000000', '2000000000', '1800000000', now + 90000, 'failed'),
+            o(4, W, U, '1000000000000000000', '2100000000', '1800000000', now - 5, 'pending'), o(5, W, U, '1000000000000000000', '2000000000', '1', now + 90000, 'pending', '0x' + '55'.repeat(20)), o(6, T, U, '1000000000000000000', '1000000', '900000', now + 90000, 'pending')]; return ZxAdv.test.poll(); }""", [LIM_USDC, ADV_WETH, ADV_AD, ADV_RE, ADV_EX])
+        st = await adv_until(pg, "() => $('advCount').textContent === '4 open'", "four open, one expired, someone else's hidden")
+        assert "Your wallet has less than 3,000 WETH" in st["list"] and "The price is already below your lowest price" in st["list"] and "Orbs reports a problem with this order" in st["list"] and "Expired" in st["list"], "[adv edges] each open order says why it could not sell: %s" % st["list"]
+        assert "Sell <img src=x>evil if it" in st["list"] and not await pg.evaluate("() => document.querySelector('#advList img')"), "[adv edges] token symbols are text: %s" % st["list"]
+        await pg.evaluate("() => { __orbs.listDown = true; return ZxAdv.test.poll(); }"); st = await pg.evaluate(ADV_STATE); assert st["count"] == "4 open" and "may be out of date" in st["list"], "[adv edges] a failed refresh keeps the list and says so: %s" % st
+        await pg.evaluate("() => { __orbs.listDown = false; window.__STUB_SPENT_DOWN__ = 1; return ZxAdv.test.poll(); }"); st = await pg.evaluate(ADV_STATE); assert st["count"] == "4 open", "[adv edges] an unread chain never closes an order: %s" % st
+        await pg.context.close()
+        # فایلِ دوم نیامد: سواپ سالم می‌ماند
+        pg = await adv_open(b, origin, errs); await pg.route("**/advanced.*.js", lambda r: r.abort()); await pg.click("#modeAdv"); await pg.wait_for_function("() => /take-profit orders could not be loaded/.test($('notices').textContent)", timeout=8000)
+        assert await pg.evaluate("() => $('modeSwap').getAttribute('aria-pressed') === 'true' && !orderUi()"); await pg.unroute("**/advanced.*.js"); await pg.click("#modeAdv"); await pg.wait_for_function("() => !!orderUi()", timeout=8000); await pg.context.close()
+        assert not [e for e in errs if "advanced." not in e], "[adv edges] page errors: %s" % errs[:4]
+        print("[adv edges] a stop above the market, a target below it, no trigger, no price, prices 5% apart, other contracts in Orbs' settings, a contract wallet or a 7702 wallet that refuses the signature cannot be placed; "
+              "rejected or signed by another account = nothing sent; a lost answer is looked up, never resent; silence = unknown; the list says why an open order could not sell, escapes symbols and lets the chain decide")
+    finally:
+        await b.close()
+        srv.shutdown()
+
+
+async def check_order_switch(p, errors):
+    """[order switch] Swap | Limit | Advanced برآمده و انتخاب‌شده فرورفته، مثلِ نوارِ هدر؛ شبکه‌ی انتخاب‌شده هم، در هر سه صفحه.
+    سرِ کارت برای هر سه شبکه در همه‌ی پهناها در یک ردیف جا می‌شود و کارت را پهن نمی‌کند."""
+    srv, origin = we_serve()
+    b = await p.chromium.launch()
+    errs = []
+    LOOK = """() => { const s = (e) => { const c = getComputedStyle(e); return {sh: c.boxShadow, col: c.color}; }, nav = document.querySelector('.nav'), on = nav.querySelector('.on');
+      return {bar: s(nav).sh, on: s(on), modes: s(document.querySelector('.swapModes')).sh, btn: [...document.querySelectorAll('.swapModes button')].map(b => [b.textContent, b.getAttribute('aria-pressed'), s(b).sh, s(b).col])}; }"""
+    MENU = """() => { const s = (e) => getComputedStyle(e), on = s(document.querySelector('.nav .on')); return {ins: on.boxShadow, acc: on.color, chip: s($('srcChip')).boxShadow, opt: [...document.querySelectorAll('#srcPop [data-chain]')].map(b => [b.dataset.chain, b.getAttribute('aria-checked'), s(b).boxShadow, s(b).color])}; }"""
+    try:
+        for scheme in ("light", "dark"):
+            pg = await adv_open(b, origin, errs, scheme=scheme); await pg.wait_for_timeout(400)
+            for mode in ("Swap", "Limit", "Advanced"):
+                await pg.click({"Swap": "#modeSwap", "Limit": "#modeLimit", "Advanced": "#modeAdv"}[mode]); await pg.wait_for_function("(m) => [...document.querySelectorAll('.swapModes button')].find(b => b.textContent === m).getAttribute('aria-pressed') === 'true'", arg=mode, timeout=15000)
+                await pg.mouse.move(2, 2); await pg.wait_for_timeout(260); g = await pg.evaluate(LOOK)
+                assert g["modes"] == g["bar"] and "0px 1px 1px 0px inset" in g["bar"], "[order switch] %s: the switch is raised like the header bar: %s" % (scheme, g)
+                for name, pressed, sh, col in g["btn"]:
+                    assert (pressed == "true") == (name == mode) and (sh == g["on"]["sh"] and col == g["on"]["col"] if name == mode else sh == "none"), "[order switch] %s: only %s is pressed in: %s" % (scheme, mode, g)
+            await pg.click("#modeSwap"); raised = (await pg.evaluate(MENU))["chip"]
+            await pg.click("#srcChip"); await pg.mouse.move(2, 2); await pg.wait_for_timeout(260); g = await pg.evaluate(MENU)
+            assert g["chip"] == g["ins"] != raised and [x[0] for x in g["opt"] if x[1] == "true"] == ["base"], "[order switch] the network button is pressed in while its menu is open: %s" % g
+            for ch, on, sh, col in g["opt"]:
+                assert (sh == g["ins"] and col == g["acc"]) if on == "true" else sh == "none", "[order switch] %s: the chosen network is pressed in, the others are flat: %s" % (scheme, g)
+            await pg.click('#srcPop [data-chain="robinhood"]'); await pg.wait_for_function("() => activeChain === 'robinhood'", timeout=15000); await pg.click("#srcChip"); await pg.mouse.move(2, 2); await pg.wait_for_timeout(260); g = await pg.evaluate(MENU)
+            assert [x[0] for x in g["opt"] if x[2] == g["ins"]] == ["robinhood"], "[order switch] it moves with the choice: %s" % g
+            await pg.keyboard.press("Escape"); await pg.context.close()
+            # /pairs: همان زبان برای هر سه تب
+            env = FbEnv(b, origin, errs); pg = await env.open(path="/pairs", hash_="", scheme=scheme, board=False); await pg.wait_for_selector("#chainTabs button.on")
+            for ch in ("base", "solana", "robinhood"):
+                await pg.click('#chainTabs [data-chain="%s"]' % ch); await pg.mouse.move(2, 2); await pg.wait_for_timeout(320)
+                g = await pg.evaluate("""() => { const s = (e) => getComputedStyle(e), n = document.querySelector('.nav'), on = s(n.querySelector('.on')); return {bar: s(n).boxShadow, ins: on.boxShadow, box: s($$('chainTabs')).boxShadow, t: [...$$('chainTabs').querySelectorAll('button')].map(b => [b.dataset.chain, s(b).boxShadow])}; }""".replace("$$(", "document.getElementById("))
+                assert g["box"] == g["bar"] and [x[0] for x in g["t"] if x[1] == g["ins"]] == [ch] and len([x for x in g["t"] if x[1] == "none"]) == 2, "[order switch] /pairs %s %s: %s" % (scheme, ch, g)
+            await pg.context.close()
+
+        # جا شدن: هر سه شبکه، هر سه حالت، از ۳۲۰ تا ۱۴۴۰
+        HEAD = """() => { const c = document.querySelector('#swapNetworkBar').closest('.card').getBoundingClientRect(), k = [...document.querySelectorAll('#swapNetworkBar > *')].map(e => e.getBoundingClientRect()).filter(r => r.width), t = $('srcTx');
+          return {w: Math.round(c.width), over: document.documentElement.scrollWidth - innerWidth, out: k.filter(r => r.left < c.left + 9 || r.right > c.right - 9).length, rows: new Set(k.map(r => Math.round((r.top + r.bottom) / 2 / 6))).size, clash: k.some((r, i) => i && r.left < k[i - 1].right + 3),
+            cut: [...document.querySelectorAll('.swapModes button'), t].filter(e => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1).map(e => e.textContent), seen: t.getClientRects().length ? t.innerText.trim() : '', star: $('swapWatch').getClientRects().length > 0,
+            order: [...document.querySelectorAll('.swapModes button')].map(e => e.textContent).join()}; }"""
+        name = {"base": "Base", "solana": "Solana", "robinhood": "Robinhood"}
+        for vw in (1440, 1000, 430, 390, 375, 360, 320):
+            wide = {}
+            for ch in ("base", "solana", "robinhood"):
+                env = FbEnv(b, origin, errs); env.gt = rh_gt_swap()
+                pg = await env.open(hash_="#swap", vw=vw, vh=844, board=False, mob=vw < 500, init=["try{localStorage.setItem('zaexa.chain.v1','%s')}catch(e){}" % ch])
+                await pg.wait_for_function("(c) => activeChain === c && document.querySelector('#swapNetworkBar').getClientRects().length > 0", arg=ch, timeout=25000); await pg.wait_for_timeout(500)
+                g = [await pg.evaluate(HEAD)]
+                if ch != "solana" and vw in (1440, 390, 360):
+                    for m, u in (("#modeLimit", "ZxLimit"), ("#modeAdv", "ZxAdv")):
+                        await pg.click(m); await pg.wait_for_function("(u) => window[u] && orderUi() === window[u]", arg=u, timeout=15000); await pg.wait_for_timeout(150); g.append(await pg.evaluate(HEAD))
+                for x in g:
+                    assert x["over"] <= 0 and not x["out"] and x["rows"] == 1 and not x["clash"] and not x["cut"] and x["order"] == "Swap,Limit,Advanced" and x["w"] == g[0]["w"], "[order switch] %s at %dpx: %s" % (ch, vw, x)
+                    assert x["seen"] == (name[ch] if vw > 340 else "") and x["star"] == (vw > 430), "[order switch] %s at %dpx keeps the network name, the star leaves only on phones: %s" % (ch, vw, x)
+                wide[ch] = g[0]["w"]
+                if vw == 390 and ch == "base":
+                    assert await pg.evaluate("() => $('srcTx').parentElement.getAttribute('aria-label').startsWith('Select network: Base') && !!$('baseWatch')"), "the same star is in the Exit check card"
+                await pg.context.close()
+            assert len(set(wide.values())) == 1, "[order switch] %dpx: the card is as wide on every network: %s" % (vw, wide)
+        # تنگ‌تر از هر گوشیِ واقعی (پنجره‌ی ۳۴۵): کارت همان پهناست و فقط نامِ شبکه با … کوتاه می‌شود
+        w = []
+        for ch in ("base", "robinhood"):
+            env = FbEnv(b, origin, errs); env.gt = rh_gt_swap()
+            pg = await env.open(hash_="#swap", vw=345, vh=844, board=False, mob=True, init=["try{localStorage.setItem('zaexa.chain.v1','%s')}catch(e){}" % ch]); await pg.wait_for_function("(c) => activeChain === c && document.querySelector('#swapNetworkBar').getClientRects().length > 0", arg=ch, timeout=25000); await pg.wait_for_timeout(400)
+            w.append(await pg.evaluate(HEAD)); await pg.context.close()
+        assert w[0]["w"] == w[1]["w"] and not w[1]["out"] and w[1]["cut"] == ["Robinhood Chain"], "[order switch] the header row never widens the card, the name is shortened instead: %s" % w
+        # فرمِ پیشرفته روی گوشی و دسکتاپ: چیزی بریده یا بیرون نزده
+        for vw, vh, scheme in ((390, 844, "dark"), (360, 740, "light"), (1280, 1000, "light")):
+            pg = await adv_open(b, origin, errs, vw=vw, vh=vh, scheme=scheme, mob=vw < 500); await pg.click("#modeAdv"); await pg.wait_for_function("() => window.ZxAdv && ZxAdv.on()"); await pg.fill("#amtIn", "0.5"); await adv_until(pg, ADV_BTN % "'Place stop-loss'", "ready"); await pg.click('#advHiChips [data-p="50"]')
+            g = await pg.evaluate("""() => { const c = document.querySelector('#baseHeroRow .swapCard').getBoundingClientRect(), all = [...document.querySelectorAll('#advLeg *, #advFacts *, #advInfo')].filter(e => e.getClientRects().length); return {over: document.documentElement.scrollWidth - innerWidth, w: Math.round(c.width),
+              out: all.filter(e => e.getBoundingClientRect().right > c.right - 11.5).map(e => e.id || e.textContent.slice(0, 20)), cut: all.filter(e => !e.children.length && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').map(e => e.id || e.textContent), small: [...document.querySelectorAll('#advLeg .limChips button, #advFacts .limDays button')].filter(e => e.getBoundingClientRect().height < 24).length,
+              swapOnly: getComputedStyle($('kRate').closest('.facts')).display, lim: $('limLeg').getClientRects().length}; }""")
+            assert g["over"] <= 0 and not g["out"] and not g["cut"] and not g["small"] and g["swapOnly"] == "none" and not g["lim"] and g["w"] == {390: 350, 360: 320, 1280: 396}[vw], "[order switch] the Advanced form at %dpx: %s" % (vw, g)
+            await pg.context.close()
+        assert not errs, "[order switch] page errors: %s" % errs[:4]
+        print("[order switch] Swap | Limit | Advanced is raised like the header bar and only the chosen one is pressed in, light and dark; the chosen network is pressed in in the app menu and on /pairs, and the network button itself while its menu is open; "
+              "at 1440 to 320px the card header stays in one row on Base, Solana and Robinhood Chain with the network name readable (320px: icon only), and the Advanced form is never cut")
     finally:
         await b.close()
         srv.shutdown()

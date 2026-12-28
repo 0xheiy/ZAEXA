@@ -310,10 +310,11 @@ h1{font-size:28px;letter-spacing:-.03em;margin:0 0 10px;line-height:1.1}
    همه در یک ردیفِ flex با wrap، هیچ چیزِ تازه‌ای بالای این سه کنترل نیست —
    دقیقاً همان دلیلی که «بالا فقط توضیح بود» را رفع می‌کند. */
 .controls-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;margin-bottom:14px}
-.chain-tabs{display:flex;gap:4px;background:var(--card2);border-radius:999px;padding:4px}
+/* ۲۷ دسامبر، به خواستِ مالک: ظرف برآمده و شبکه‌ی انتخاب‌شده فرورفته، مثلِ نوارِ هدر */
+.chain-tabs{display:flex;gap:4px;background:var(--card);border-radius:999px;padding:4px;box-shadow:4px 4px 9px var(--soft-lo),-3px -3px 8px var(--soft-hi),inset 0 1px 1px var(--soft-hi)}
 .chain-tabs button{padding:7px 16px;border-radius:999px;font-size:13px;font-weight:600;color:var(--tx2);transition:.16s}
 .chain-tabs button:hover{color:var(--tx)}
-.chain-tabs button.on{background:var(--card);color:var(--tx);font-weight:620;box-shadow:var(--sh)}
+.chain-tabs button.on{color:var(--acc);font-weight:620;box-shadow:inset 2px 2px 5px var(--soft-lo),inset -2px -2px 5px var(--soft-hi)}
 .pairs-search{flex:1 1 220px;min-width:160px}
 #pairSearch{width:100%;height:40px;padding:0 14px;border:1px solid var(--line);border-radius:10px;
   background:var(--card);color:var(--tx);font:inherit}

@@ -430,8 +430,9 @@ svg.chart .col.sel text{fill:var(--tx);font-weight:700}
    (حاشیه‌ی ۱px و وزنِ ۶۰۰) و چیپِ وصل‌شده با /app و /pairs فرق می‌کرد. */
 main .chip{padding:7px 13px;border-radius:999px;border:1px solid var(--line2);font-size:12.5px;font-weight:600;color:var(--tx2);background:var(--card)}
 main .chip span{color:var(--tx3);font-weight:500;margin-left:5px;font-variant-numeric:tabular-nums}
-main .chip[aria-pressed="true"]{background:var(--tx);color:var(--bg);border-color:var(--tx)}
-main .chip[aria-pressed="true"] span{color:inherit;opacity:.7}
+/* ۲۷ دسامبر، به خواستِ مالک: انتخاب‌شده فرورفته، مثلِ نوارِ هدر (هر دو گروهِ همین ردیف، تا یک‌دست بمانند) */
+main .chip[aria-pressed="true"]{color:var(--acc);box-shadow:inset 2px 2px 5px var(--soft-lo),inset -2px -2px 5px var(--soft-hi)}
+main .chip[aria-pressed="true"] span{color:inherit}
 .tblwrap{overflow-x:auto;margin-top:14px}
 table{width:100%;border-collapse:collapse;font-size:13px;min-width:680px}
 th{text-align:left;font:500 10px/1.2 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--tx3);padding:10px 12px;border-bottom:1px solid var(--line2);white-space:nowrap}

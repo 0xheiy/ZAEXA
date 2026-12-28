@@ -284,6 +284,7 @@ import {
 import { RH_REPORT_CRON, RH_PASS_LOG_KEY, runRhReportPass, rhReportKey, emptyRhDoc, publishRhRow, reportTextRh } from "./report_rh.js";
 import { renderReportPage, renderReportNotFound, dayCounts, addDays, isRealDate, REPORT_HISTORY_DAYS, REPORT_RH_FIRST_DATE } from "./report_page.js";
 import { renderApiPage } from "./api_page.js";
+import { orbsNewRoute } from "./orbs.js";
 import {
   fetchVerdictSol, VD_SOL_RPCS, VD_SOL_JUP_BASE, VD_SOL_PAYER,
   VD_SOL_RPC_METHODS, VD_SOL_RPC_PROBE_PARAMS, probeRpcMethod,
@@ -6112,6 +6113,8 @@ export default {
     if (url.pathname === "/sol/swap") return solSwapRoute(request, url, env);
     if (url.pathname === "/sol/rpc") return solRpcRoute(request, url, env);
     if (url.pathname === "/base/rpc") return baseRpcRoute(request, env);
+    // ۲۷ دسامبر — حدِ ضرر و حدِ سود: سفارشِ امضاشده بی‌آی‌پیِ کاربر به Orbs می‌رود (worker/orbs.js)
+    if (url.pathname === "/orbs/new") return orbsNewRoute(request, { rateOk: (r) => rateOk(r, "orbs", 20, RL_WINDOW_MS), foreignSite, readJsonBody });
     /* گزارشِ روزانه و نمای «تازه‌ها». نه فایل‌اند، نه بایندینگ ASSETS، پس
        باید مثلِ /gt و /ev و /vd همیشه به کد برسند — همان دلیلی که پایین‌تر
        برای robots.txt/sitemap.xml هم تکرار شده: خط Build در پنل فقط

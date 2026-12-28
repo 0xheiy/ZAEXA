@@ -80,6 +80,19 @@ On Base and Robinhood Chain the swap card also has a **Limit** mode. It does not
 
 The code is one file, `web/limit.<hash>.js`, loaded on the first click on Limit.
 
+## Stop-loss and take-profit
+
+The **Advanced** mode sells a token when its price falls to a stop-loss or rises to a take-profit. Both fit in one signed order for [Orbs Spot](https://github.com/orbs-network/spot) (EIP-712, no gas). Your tokens stay in your wallet, Orbs watches the price and sends the sale, and a sale is not guaranteed.
+
+- Every order carries a signed floor (`output.limit`). The contract cannot sell below it, even if the watched price is wrong.
+- An order is refused when Orbs' price and our own quote for the same amount differ by more than 5%, or when Orbs' live contract addresses differ from the ones fixed in our code.
+- The approval goes to Orbs' RePermit contract (`0x00002a9C4D9497df5Bd31768eC5d30eEf5405000`), by default for exactly the amount of your open orders. Cancelling is an on-chain call to the same contract.
+- Orbs takes 0.25% of the output. We add nothing.
+- Orbs publishes the sender's IP next to every order, so the signed order goes through `/orbs/new` on our origin instead of straight from your browser. It is checked, passed on and not stored.
+- A stop-loss cannot help when a pool is emptied or a token blocks sales.
+
+The code is `web/advanced.<hash>.js`, loaded on the first click on Advanced, and `worker/orbs.js`.
+
 ## Trading bots
 
 [`bot/`](bot/README.md) connects your own bot to Zaexa on Base and Robinhood Chain: price, exit check and swap from your own wallet, plus a small rule bot. It runs on your computer, and it only shows what it would do until you add `--live`.
@@ -88,17 +101,18 @@ The code is one file, `web/limit.<hash>.js`, loaded on the first click on Limit.
 
 **Swap execution has no backend.** Routing, quoting, simulation and signing all
 happen in your browser against public RPCs and your own wallet. There is no
-server of ours in the path of a trade, and nothing about your trade is stored.
+server of ours in the path of a swap, and nothing about your trade is stored.
 
-**Price data and page counts do go through two routes on our own origin**, and
-the earlier version of this section wrongly said they did not:
+**Price data, page counts and signed stop orders do go through routes on our own
+origin:**
 
 | Route | What it does | What it never does |
 |---|---|---|
 | `/gt/*` | Cached proxy to the price API, so the rate limit sits on our key instead of your IP. Only four path shapes are allowed; the query string is rebuilt from an allow-list; no header of yours is forwarded; the key never appears in a URL or a response. | Touch a swap, a signature, or a balance |
+| `/orbs/new` | Passes a signed stop-loss or take-profit order on to Orbs, so your IP is not published next to it. Only the exact shape of our own order is accepted, and it is rebuilt field by field. | Hold a key, change an order, store or log it |
 | `/ev` | Counts page opens and view changes. Records the event name, mobile/desktop, and the country code Cloudflare supplies. | Record a wallet address, an amount, a token, an IP, or any session or visitor id — and it stays silent when Global Privacy Control is set |
 
-Both live in `worker/index.js` on Cloudflare Workers, next to the static files.
+They live in `worker/` on Cloudflare Workers, next to the static files.
 Events are kept for three months and then expire. If you host this yourself
 without a Worker, set `GT_PROXY_ENABLED` and `EV_ENABLED` to `false` in
 `web/index.html` and the page runs with no origin of ours involved at all.
@@ -112,6 +126,7 @@ and "no backend" means little if three other origins can still ship you code.
 web/index.html            the whole app
 web/ethers.umd.min.<hash>.js  vendored — no third-party script is ever loaded
 web/limit.<hash>.js       limit orders (CoW Protocol), loaded on demand
+web/advanced.<hash>.js    stop-loss and take-profit (Orbs), loaded on demand
 web/test/run.py           Playwright suite, builds its harness from index.html
 web/test/stub-ethers.js   fake ethers + synthetic AMM, no network
 bot/                      tools and a sample bot that trade from your own wallet

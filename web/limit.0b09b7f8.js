@@ -466,6 +466,8 @@ function fromOut(){
   }
   $("amtIn").value=v;schedule();
 }
-window.ZxLimit={on:()=>S.on,toggle,schedule,sync,button,fromOut,
+/* ابزارهای مشترک با web/advanced.<hash>.js (حدِ ضرر و حدِ سود): همان حسابِ قیمت، همان قدم‌های کیف، همان ظاهر */
+const kit={low,fields,parsePx,plain,show,outFor,pxFor,px2num,rank,normSig,pctTxt,left,link,sendTx,until,walletStep,wrap,sign,meta,tokensFor,build,BUY_ETH};
+window.ZxLimit={on:()=>S.on,toggle,schedule,sync,button,fromOut,kit,
   test:{parsePx,plain,show,outFor,inFor,pxFor,isBuy,edge,orderOf,typedOrder,typedCancel,normSig,APP_DATA,APP_HASH,RELAYER,SETTLEMENT,state:S,poll:()=>loadOrders()}};
 })();

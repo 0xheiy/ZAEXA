@@ -337,7 +337,11 @@
   };
   JsonRpcProvider.prototype.call = async function (tx) {
     stubAlive(this.url);
-    if (tx.to.toLowerCase() !== MC3) throw new Error("unexpected target");
+    if (tx.to.toLowerCase() !== MC3) {
+      // کیفِ EIP-7702: سفارشِ پیشرفته پیش از ثبت از خودِ کیف می‌پرسد امضا را قبول دارد یا نه
+      if (window.__STUB_1271__ !== undefined && unpack(tx.data).name === "isValidSignature") return window.__STUB_1271__;
+      throw new Error("unexpected target");
+    }
     const outer = unpack(tx.data);
     const calls = outer.args[0];
     const results = calls.map(([target, allowFail, data]) => {
@@ -397,6 +401,11 @@
         if (ao !== undefined) return [true, pack([BigInt(ao)])];
         if (c.name === "allowance")
           return [true, pack([window.__STUB_ALLOWANCE__ === undefined ? 0n : window.__STUB_ALLOWANCE__])];
+        // RePermit.spent(کیف، خلاصه‌ی سفارش): صفر = باز، بیشینه = لغو. تستِ «زنجیره جواب نداد» با رشته‌ی "down"
+        if (c.name === "spent") {
+          const sp = (window.__STUB_SPENT__ || {})[String(c.args[1]).toLowerCase()];
+          return sp === "down" || window.__STUB_SPENT_DOWN__ ? [false, "0x"] : [true, pack([BigInt(sp || 0)])];
+        }
         if (c.name === "totalSupply") return [true, pack([10n ** 24n])];
         if (c.name === "owner") return [true, pack(["0x1111111111111111111111111111111111111111"])];
         if (c.name === "token0") return [true, pack([T.WETH])];

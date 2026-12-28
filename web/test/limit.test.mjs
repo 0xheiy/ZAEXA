@@ -21,7 +21,7 @@ const usdc = { symbol: "USDC", address: USDC, decimals: 6, stable: true }, eth =
 
 test("one limit file, its name is its own hash, and the page asks for exactly that file", () => {
   assert.equal(names.length, 1); assert.equal(names[0], `limit.${createHash("sha256").update(src).digest("hex").slice(0, 8)}.js`);
-  assert.ok(html.includes(`const LIMIT_SRC="/${names[0]}";`));
+  assert.ok(html.includes(`LIMIT_SRC="/${names[0]}"`));
 });
 test("the signed order is the one CoW expects", () => {
   assert.equal(E.id(L.APP_DATA), L.APP_HASH, "appData hash"); assert.equal(L.APP_HASH, "0x9efb237f6fa67a3f1738480a7f7ba2396f592e84c626d63f06ac75c74c9a3d82");
