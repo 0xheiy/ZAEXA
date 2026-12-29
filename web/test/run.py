@@ -33799,13 +33799,15 @@ async def check_swap_star_phone(p, errors):
 
 
 async def check_order_switch(p, errors):
-    """[order switch] Swap | Limit | Advanced برآمده و انتخاب‌شده فرورفته، مثلِ نوارِ هدر؛ شبکه‌ی انتخاب‌شده هم، در هر سه صفحه.
-    سرِ کارت برای هر سه شبکه در همه‌ی پهناها در یک ردیف جا می‌شود و کارت را پهن نمی‌کند."""
+    """[order switch] Swap | Limit | Advanced هم‌شکلِ دکمه‌های نمودار (۲۹ دسامبر، خواستِ حسام)؛ شبکه‌ی انتخاب‌شده فرورفته مثلِ نوارِ هدر، در
+    هر سه صفحه. سرِ کارت برای هر سه شبکه در همه‌ی پهناها در یک ردیف جا می‌شود و کارت را پهن نمی‌کند. فاصله‌ی کادرِ آدرس تا Market watch
+    همان فاصله‌ی Market watch تا نمودار و سواپ است."""
     srv, origin = we_serve()
     b = await p.chromium.launch()
     errs = []
-    LOOK = """() => { const s = (e) => { const c = getComputedStyle(e); return {sh: c.boxShadow, col: c.color}; }, nav = document.querySelector('.nav'), on = nav.querySelector('.on');
-      return {bar: s(nav).sh, on: s(on), modes: s(document.querySelector('.swapModes')).sh, btn: [...document.querySelectorAll('.swapModes button')].map(b => [b.textContent, b.getAttribute('aria-pressed'), s(b).sh, s(b).col])}; }"""
+    LOOK = """() => { const s = (e, ...p) => { const c = getComputedStyle(e); return ['backgroundColor', 'boxShadow', 'borderTopLeftRadius', ...p].map(k => c[k]).join(' / '); }, T = ['color', 'fontSize', 'fontWeight', 'lineHeight', 'paddingTop'], h = (e) => e.getBoundingClientRect().height;
+      const t = $('tfs'), m = document.querySelector('.swapModes'); return {chart: s(t, 'gap', 'padding') + ' / ' + h(t), modes: s(m, 'gap', 'padding') + ' / ' + h(m), on: s(t.querySelector('.on'), ...T), off: s(t.querySelector('button:not(.on)'), ...T),
+        btn: [...m.children].map(b => [b.textContent, b.getAttribute('aria-pressed'), s(b, ...T)])}; }"""
     MENU = """() => { const s = (e) => getComputedStyle(e), on = s(document.querySelector('.nav .on')); return {ins: on.boxShadow, acc: on.color, chip: s($('srcChip')).boxShadow, opt: [...document.querySelectorAll('#srcPop [data-chain]')].map(b => [b.dataset.chain, b.getAttribute('aria-checked'), s(b).boxShadow, s(b).color])}; }"""
     try:
         for scheme in ("light", "dark"):
@@ -33813,9 +33815,9 @@ async def check_order_switch(p, errors):
             for mode in ("Swap", "Limit", "Advanced"):
                 await pg.click({"Swap": "#modeSwap", "Limit": "#modeLimit", "Advanced": "#modeAdv"}[mode]); await pg.wait_for_function("(m) => [...document.querySelectorAll('.swapModes button')].find(b => b.textContent === m).getAttribute('aria-pressed') === 'true'", arg=mode, timeout=15000)
                 await pg.mouse.move(2, 2); await pg.wait_for_timeout(260); g = await pg.evaluate(LOOK)
-                assert g["modes"] == g["bar"] and "0px 1px 1px 0px inset" in g["bar"], "[order switch] %s: the switch is raised like the header bar: %s" % (scheme, g)
-                for name, pressed, sh, col in g["btn"]:
-                    assert (pressed == "true") == (name == mode) and (sh == g["on"]["sh"] and col == g["on"]["col"] if name == mode else sh == "none"), "[order switch] %s: only %s is pressed in: %s" % (scheme, mode, g)
+                assert g["modes"] == g["chart"] and g["on"] != g["off"], "[order switch] %s: the switch has the track of the chart's buttons: %s" % (scheme, g)
+                for name, pressed, look in g["btn"]:
+                    assert (pressed == "true") == (name == mode) and look == g["on" if name == mode else "off"], "[order switch] %s: only %s looks like the chart's chosen button: %s" % (scheme, mode, g)
             await pg.click("#modeSwap"); raised = (await pg.evaluate(MENU))["chip"]
             await pg.click("#srcChip"); await pg.mouse.move(2, 2); await pg.wait_for_timeout(260); g = await pg.evaluate(MENU)
             assert g["chip"] == g["ins"] != raised and [x[0] for x in g["opt"] if x[1] == "true"] == ["base"], "[order switch] the network button is pressed in while its menu is open: %s" % g
@@ -33838,6 +33840,8 @@ async def check_order_switch(p, errors):
           return {w: Math.round(c.width), over: document.documentElement.scrollWidth - innerWidth, out: k.filter(r => r.left < c.left + 9 || r.right > c.right - 9).length, rows: new Set(k.map(r => Math.round((r.top + r.bottom) / 2 / 6))).size, clash: k.some((r, i) => i && r.left < k[i - 1].right + 3),
             cut: [...document.querySelectorAll('.swapModes button'), t].filter(e => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1).map(e => e.textContent), seen: t.getClientRects().length ? t.innerText.trim() : '', star: $('swapWatch').getClientRects().length > 0 && ($('swapWatch').closest('.legTop') ? 'leg' : 'row'),
             order: [...document.querySelectorAll('.swapModes button')].map(e => e.textContent).join()}; }"""
+        GAP = """() => { const seen = (q) => [...document.querySelectorAll('#view-swap ' + q)].filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect()), p = $('pasteBar').getBoundingClientRect().bottom, [w] = seen('.marketWatch'), c = seen('.swapChartCard, .swapCard');
+          return (innerWidth > 940 ? [w.top - p, ...c.map(r => r.top - w.bottom)] : [Math.min(...c.map(r => r.top)) - p]).map(x => Math.round(x * 10) / 10); }"""
         name = {"base": "Base", "solana": "Solana", "robinhood": "Robinhood"}
         for vw in (1440, 1000, 430, 390, 375, 360, 320):
             wide = {}
@@ -33846,6 +33850,8 @@ async def check_order_switch(p, errors):
                 pg = await env.open(hash_="#swap", vw=vw, vh=844, board=False, mob=vw < 500, init=["try{localStorage.setItem('zaexa.chain.v1','%s')}catch(e){}" % ch])
                 await pg.wait_for_function("(c) => activeChain === c && document.querySelector('#swapNetworkBar').getClientRects().length > 0", arg=ch, timeout=25000); await pg.wait_for_timeout(500)
                 g = [await pg.evaluate(HEAD)]
+                gap = await pg.evaluate(GAP)
+                assert gap == [18] * (3 if vw > 940 else 1), "[order switch] %s at %dpx: address bar -> Market watch -> chart and swap card, every gap the same 18px: %s" % (ch, vw, gap)
                 if ch != "solana" and vw in (1440, 390, 360):
                     for m, u in (("#modeLimit", "ZxLimit"), ("#modeAdv", "ZxAdv")):
                         await pg.click(m); await pg.wait_for_function("(u) => window[u] && orderUi() === window[u]", arg=u, timeout=15000); await pg.wait_for_timeout(150); g.append(await pg.evaluate(HEAD))
@@ -33871,7 +33877,7 @@ async def check_order_switch(p, errors):
             assert g["over"] <= 0 and not g["out"] and not g["cut"] and not g["small"] and g["swapOnly"] == "none" and not g["lim"] and g["w"] == {390: 350, 360: 320, 1280: 396}[vw], "[order switch] the Advanced form at %dpx: %s" % (vw, g)
             await pg.context.close()
         assert not errs, "[order switch] page errors: %s" % errs[:4]
-        print("[order switch] Swap | Limit | Advanced is raised like the header bar and only the chosen one is pressed in, light and dark; the chosen network is pressed in in the app menu and on /pairs, and the network button itself while its menu is open; "
+        print("[order switch] Swap | Limit | Advanced has the look of the chart's buttons, track and chosen button, light and dark; address bar, Market watch, chart and swap card are 18px apart on every network; the chosen network is pressed in in the app menu and on /pairs, and the network button itself while its menu is open; "
               "at 1440 to 320px the card header stays in one row on Base, Solana and Robinhood Chain with the network name readable (320px: icon only), and the Advanced form is never cut")
     finally:
         await b.close()

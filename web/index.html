@@ -826,13 +826,9 @@ main:has(>#view-flow.on.fbOn),html[data-boot-view="flow"] main{max-width:1360px}
      جای دیگری در کارت می‌نشست، پس هر تغییر ارتفاع در کارت کناری باز هم
      نمودار را تکان می‌داد.
    با هر دو، ارتفاع هر کارت فقط به محتوای خودش بستگی دارد. */
-/* ۲۹ اوت: کارت سواپ و نمودار ۳۰ پیکسل پایین‌تر — یک‌جا، روی خودِ ردیف،
-   نه با نوک‌زدن به هرکدام از دو کارت جداگانه (که اگر یکی کم می‌آورد،
-   نامتقارن می‌شد). این فاصله فقط بالای همین ردیف است، پس هرچه زیرِ آن در
-   نمای Swap می‌آید (`.row.sub`) هم به همراهش پایین می‌رود؛ ارتفاعِ خودِ
-   کارت‌ها دست‌نخورده می‌ماند و `[card fit]`/`[chart steady]` که رابطه
-   می‌سنجند نه موقعیتِ مطلق، همچنان درست‌اند. */
-.row.hero{grid-template-columns:1fr 396px;align-items:start;margin-top:30px}
+/* ۲۹ دسامبر، به خواستِ مالک: فاصله‌ی کادرِ آدرس تا Market watch همان فاصله‌ی Market watch تا نمودار و سواپ است، پس این ردیف حاشیه‌ی
+   بالای خودش را ندارد و هر دو از gapِ یکسانِ .view.on و .row می‌آیند. حاشیه‌ی ۳۰پیکسلیِ ۲۹ اوت مالِ وقتی بود که این ردیف اولین چیزِ زیرِ هدر بود. */
+.row.hero{grid-template-columns:1fr 396px;align-items:start}
 /* ویژگیِ hidden به display:gridِ بالا می‌بازد — همان الگوی .clr[hidden]
    بالاتر. سوییچِ Base/Solana با همین سه id، بدونِ این قاعده هر دو کارت
    هم‌زمان دیده می‌شدند. */
@@ -864,9 +860,9 @@ main:has(>#view-flow.on.fbOn),html[data-boot-view="flow"] main{max-width:1360px}
 .px{font-size:32px;font-weight:680;letter-spacing:-1px;line-height:1.15;margin-top:2px}
 .chg{font-size:13.5px;font-weight:600;margin-top:1px}
 .chg.up{color:var(--pos)}.chg.down{color:var(--neg)}
-.tfs{margin-left:auto;display:flex;gap:4px;background:var(--card2);padding:4px;border-radius:999px}
-.tfs button{padding:6px 13px;border-radius:999px;font-size:12.5px;color:var(--tx2);transition:.16s}
-.tfs button.on{background:var(--card);color:var(--tx);font-weight:620;box-shadow:var(--shs)}
+.tfs,.swapModes{margin-left:auto;display:flex;gap:4px;background:var(--card2);padding:4px;border-radius:999px}
+.tfs button,.swapModes button{padding:6px 13px;border-radius:999px;font-size:12.5px;color:var(--tx2);transition:.16s}
+.tfs button.on,.swapModes button[aria-pressed=true]{background:var(--card);color:var(--tx);font-weight:620;box-shadow:var(--shs)}
 /* ۸ دسامبر — کلید «خط | شمع» و زیرنویسِ نمودار؛ همان ظاهرِ .tfs */
 .tfs.zxMode+.tfs{margin-left:0}
 /* ۸ دسامبر — موبایل: «خط | شمع» و بازه‌ها در یک ردیف زیرِ قیمت (قبلاً دو ردیفِ جدا با ترازِ ناهمسان). در عرضِ خیلی کم باز هم می‌پیچد، بی‌سرریز. */
@@ -1883,7 +1879,7 @@ footer .fine{max-width:78ch;margin:46px 0 0;font-size:11.5px;color:var(--tx3);li
 }
 
 /* Shared trading workspace with real market context. */
-.pasteBar{position:relative;margin-bottom:-18px;display:flex;align-items:center;gap:8px;padding:7px 7px 7px 16px;background:var(--card);border:1px solid var(--line);border-radius:999px;box-shadow:var(--sh)}
+.pasteBar{position:relative;display:flex;align-items:center;gap:8px;padding:7px 7px 7px 16px;background:var(--card);border:1px solid var(--line);border-radius:999px;box-shadow:var(--sh)}
 .pasteBar:focus-within{border-color:var(--acc)}
 .pasteBar svg{flex:none;color:var(--tx3)}
 .pasteBar input{flex:1;min-width:0;height:38px;padding:0;border:0;outline:0;background:none;font-size:14.5px}
@@ -1986,7 +1982,6 @@ footer .fine{max-width:78ch;margin:46px 0 0;font-size:11.5px;color:var(--tx3);li
   /* بوت: HTML کلاسِ on را روی swap دارد؛ نمای دیگر نباید با فاصله‌ی swap شروع و بعد ۲۸px بلند شود */
   html[data-boot-view] main:has(>#view-swap.on){padding-bottom:56px}
 }
-@media(max-width:940px){.row.hero{margin-top:18px}}
 
 /* ۱۸ اکتبر — [first-visit tour]: تورِ کوتاهِ اولین بازدید. هر چیزِ آن فقط وقتی تور روشن است در DOM می‌آید
    (#zxTour)؛ بدونِ تور تنها چیزِ تازه دکمه‌ی «Take the tour» ته‌ی پنلِ تنظیمات است. */
@@ -2051,12 +2046,11 @@ footer .fine{max-width:78ch;margin:46px 0 0;font-size:11.5px;color:var(--tx3);li
 #swapNetworkBar[hidden]{display:none}
 #swapNetworkBar>.ttl{font-size:15.5px;font-weight:660;color:var(--tx)}
 /* ۲۶ دسامبر — Swap | Limit. نمای همه‌ی شبکه‌ها یکی است؛ روی سولانا Limit کم‌رنگ است و دلیلش را می‌گوید */
-/* ۲۷ دسامبر، به خواستِ مالک: همان زبانِ نوارِ هدر — ظرف برآمده، گزینه‌ی انتخاب‌شده فرورفته */
-.swapModes{display:inline-flex;flex:none;gap:2px;padding:4px;border-radius:999px;background:var(--card);box-shadow:4px 4px 9px var(--soft-lo),-3px -3px 8px var(--soft-hi),inset 0 1px 1px var(--soft-hi)}
-#swapNetworkBar>.swapModes{font-size:13px;font-weight:500;letter-spacing:0;text-transform:none}
-.swapModes button{padding:6px 8px;border-radius:999px;font:inherit;letter-spacing:inherit;color:var(--tx2);white-space:nowrap;transition:color .16s,box-shadow .16s}
+/* ۲۹ دسامبر، به خواستِ مالک: هم‌شکلِ دکمه‌های نمودار. ظاهرش همان قاعده‌های .tfs است (بالاتر، سلکتورِ مشترک)؛ این‌جا فقط جای خودش */
+.swapModes{flex:none;margin-left:0}
+#swapNetworkBar>.swapModes{font-weight:400;letter-spacing:0;text-transform:none}
+.swapModes button{padding:6px 8px;white-space:nowrap}   /* یک پیکسل بیشتر، نامِ Robinhood در چیپِ کنارش بریده می‌شود */
 .swapModes button:hover{color:var(--tx)}
-.swapModes button[aria-pressed=true]{color:var(--acc);box-shadow:inset 2px 2px 5px var(--soft-lo),inset -2px -2px 5px var(--soft-hi)}
 .swapModes button[aria-disabled=true]{opacity:.55}
 .swapModes button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 #srcNetworkIcon,.networkChevron{display:none}
@@ -2333,7 +2327,7 @@ html:not([data-rh]) .marketWatch[data-chain="robinhood"]{display:none!important}
 .mktSwitch a:hover{color:var(--tx)}
 .mktSwitch a.on{background:var(--grad);color:var(--on-acc)}
 .mktSwitch a:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-.chip:not(.solid):not(#themeBtn),.tokbtn,.tfs button.on{box-shadow:2px 2px 5px var(--soft-lo),-2px -2px 5px var(--soft-hi)}
+.chip:not(.solid):not(#themeBtn),.tokbtn,.tfs button.on,.swapModes button[aria-pressed=true]{box-shadow:2px 2px 5px var(--soft-lo),-2px -2px 5px var(--soft-hi)}
 /* Swap-only watch star: the network chip's raised surface, with the shared chip inset while held down. */
 /* ۲ نوامبر (حسام): ستاره و اشتراکِ هدرِ Exit check هم‌شکلِ ستاره‌ی کارتِ سواپ — برآمده مثلِ چیپِ شبکه؛ منوی بازِ اشتراک فرورفته. */
 #swapWatch,#baseWatch,#checkShare{background:var(--card);box-shadow:2px 2px 5px var(--soft-lo),-2px -2px 5px var(--soft-hi)}
