@@ -10037,6 +10037,185 @@ async def check_tk_facts_live(p, errors):
         srv.shutdown()
 
 
+async def check_safety_truth(p, errors):
+    """[safety truth] ۲۹ دسامبر — پنلِ ایمنی و کارتِ خروج با یک مبلغ (صد دلار) و یک مسیریاب می‌سنجند، پس یک صفحه دو عدد نمی‌گوید؛ حدسِ
+    «مالیات» و «بسته است» گفته نمی‌شود؛ و وقتی فهرستِ استخرهای توکن خوانده نشد (LBTC، زنده: ۹۹٫۹۴٪ به‌جای ۰٫۰۶٪) عدد هشدار است نه حکم،
+    و صفحه خودش پنل و کارت را دوباره می‌سنجد. استخرها ساختگی‌اند (ضربِ ثابت)، مسیریاب و حساب و پنل و کارت همان کدِ سایت."""
+    LB, U, W, CB = ("0xecac9c5f704e954931349da37f60e39f515c11c1", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+                    "0x4200000000000000000000000000000000000006", "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf")
+    src = open(os.path.join(HERE, "..", "index.html"), encoding="utf-8").read()
+    src = re.sub(r'const ETHERS_SRC="[^"]*";', 'const ETHERS_SRC="/stub-ethers.js";', src, count=1)
+    src = re.sub(r'const ETHERS_SRI="[^"]*";', 'const ETHERS_SRI="";', src, count=1)
+    world = r"""<script>
+    window.Z = {T: "%s", U: "%s", W: "%s", CB: "%s", gt: "down", gtRows: null, vd: {v: "sell", ret: 0.1}, dead: null, seen: []};
+    (() => { const Z = window.Z, low = x => String(x).toLowerCase(), e = (n, d) => BigInt(Math.round(n * 1e6)) * 10n ** BigInt(d) / 1000000n;
+      // [توکن، ذخیره، توکن، ذخیره، شماره‌ی صرافی، یک‌طرفه؟]
+      const deep = [[Z.U, e(5e7, 6), Z.W, e(15000, 18), 0], [Z.U, e(5e7, 6), Z.CB, e(500, 8), 0]];
+      Z.worlds = { hub: [...deep, [Z.U, e(20, 6), Z.T, e(0.0002, 8), 0], [Z.W, e(30, 18), Z.T, e(1, 8), 0]],
+        weth: [...deep, [Z.W, e(75, 18), Z.T, e(2.5, 8), 0]], thin: [[Z.U, e(300, 6), Z.T, e(0.003, 8), 0]],
+        split: [[Z.U, e(1500, 6), Z.T, e(0.015, 8), 0], [Z.U, e(1400, 6), Z.T, e(0.014, 8), 1]],
+        oneway: [[Z.U, e(1e6, 6), Z.T, e(10, 8), 0, Z.U]], none: deep,
+        lbtc: [...deep, [Z.W, e(0.002, 18), Z.T, e(0.00006, 8), 0], [Z.CB, e(25, 8), Z.T, e(25, 8), 0]] };
+      Z.pools = Z.worlds.lbtc; window.__STUB_CODE_OF__ = {[Z.T]: "0x60806040526000"};   // قراردادِ بی‌تابعِ خطرناک و بی‌مالک: حکمِ کلی فقط از فروش بیاید
+      const mc = multicall, hex = v => "0x" + [...new TextEncoder().encode(JSON.stringify({ret: v}))].map(x => x.toString(16).padStart(2, "0")).join("");
+      multicall = async c => c.length === 1 && low(c[0].target) === Z.T ? [{ok: false, data: "0x"}] : c.length === 2 && low(c[0].target) === Z.CB ? [{ok: true, data: hex(["cbBTC"])}, {ok: true, data: hex([8])}] : mc(c);
+      const rows = [{relationships: {dex: {data: {id: "aerodrome-slipstream"}}, base_token: {data: {id: "base_" + Z.T}}, quote_token: {data: {id: "base_" + Z.CB}}}, attributes: {reserve_in_usd: "2558450"}}];
+      gtJson = async url => { if (Z.gt === "404") throw Object.assign(new Error("x"), {gtPermanent: true, gtStatus: 404}); if (Z.gt === "down" || !low(url).includes(Z.T + "/pools")) throw new Error("gt 429"); return {data: Z.gtRows || rows}; };
+      const vk = v => [v.dex.id, v.feeTier, v.tickSpacing, v.stable].join();
+      quoteMany = async (specs, st) => { st.attempted += specs.length; const V = allVenues().map(vk);
+        return specs.map(s => { const a = low(s.tokenIn), b = low(s.tokenOut); Z.seen.push([a, b, s.amountIn]);
+          if (Z.dead && Z.dead(a)) { st.rpcFailed++; return {out: null, status: "unknown"}; }
+          const q = Z.pools.find(x => vk(s.venue) === V[x[4]] && ((x[0] === a && x[2] === b) || (x[0] === b && x[2] === a)) && (!x[5] || x[5] === a));
+          if (!q) { st.noPool++; return {out: null, status: "nopool"}; }
+          const [x, y] = q[0] === a ? [q[1], q[3]] : [q[3], q[1]]; st.ok++; return {out: y * s.amountIn / (x + s.amountIn), status: "ok"}; }); };
+      fetchVdVerdict = async () => Object.assign({why: null, cause: null, ret: null, basis: null}, Z.vd); measureLiquidity = async () => 2e6; RESCAN_MS[0] = 1200; RESCAN_MS[1] = 1200;
+      // ترتیب‌های واقعیِ رسیدن: late = پنل بعد از کارت و با فهرستِ خوانده‌شده، first = پنل پیش از کارت
+      const pause = f => new Promise(r => { const i = setInterval(() => { if (f()) { clearInterval(i); r(); } }, 40); }), sc = scanToken, ex = runExitCheck;
+      if (window.__ORDER__ === "late") scanToken = async t => { await pause(() => exitUnread); Z.gt = "up"; return sc(t); };
+      if (window.__ORDER__ === "first") runExitCheck = async (...a) => { const x = await ex(...a); if (x && x.unread) { Z.gt = "up"; delete safetyCache[Z.T]; await runScan(tokenOut); await pause(() => /Sellable/.test(panel("safetyBody").innerText)); Z.held = 1; } return x; };
+      // یک دنیا: پنل، کارت و گزارشِ کامل
+      Z.run = async (w, o = {}) => { Z.pools = Z.worlds[w]; Z.dead = o.dead || null; Z.gt = o.gt || "up"; Z.gtRows = o.rows || null; Z.vd = o.vd || {v: null}; const fee = feeBps; feeBps = o.fee || 0; counterMidCache.delete(Z.T); v4KeyCache.delete(Z.T);
+        const net = window.fetch; if (o.v4 === false) window.fetch = (u, x) => /\/v4\/keys\//.test(String(u)) ? Promise.reject(new TypeError("down")) : net(u, x);
+        const T = BASE_TOKENS.find(t => low(t.address) === Z.T), S = tokenBySymbol("USDC"), a = 100000000n; Z.seen = []; const t = await checkTradability(T), first = Z.seen.filter(x => x[0] === Z.U && x[1] === Z.T).map(x => String(x[2]));
+        if (o.stale) { counterMidCache.get(Z.T).t = 0; Z.gt = "down"; }
+        const rep = await scanToken(T), f = await findRoutes(S, T, a, newStats()), out = {t, first: first[0], v: rep.verdict.txt, s: rep.score, partial: !!rep.partial, unk: rep.unknown, can: rep.canSell, f: rep.findings.map(x => x.level + ":" + x.title + "|" + x.detail)};
+        if (f.routes.length) { const plan = await findBestSplit(f.routes, a, newStats()); plan.unread = f.unread; tokenIn = S; tokenOut = T; const x = await runExitCheck(plan, a), d = document.createElement("div"); out.parts = plan.parts.length; out.card = x.lossPct; out.state = x.state; out.unread = !!x.unread; renderRoundTrip(d, x); out.note = d.querySelector(".tripNote").textContent; out.top = tkLiveKind(x); }
+        window.fetch = net; feeBps = fee; return out; };
+    })();
+    </script></body>""" % (LB, U, W, CB)
+    assert src.count("</body>") == 1
+    src = src.replace("</body>", world)
+    b = await p.chromium.launch()
+    srv, origin = fb_serve()
+    errs = []
+
+    async def page_at(path, order=""):
+        pg = await b.new_page(viewport={"width": 1280, "height": 900})
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        await pg.add_init_script("window.__ORDER__ = '%s';" % order)
+
+        async def rt(route):
+            u = route.request.url
+            if route.request.resource_type == "document":
+                return await route.fulfill(status=200, content_type="text/html", body=src)
+            if u.startswith(origin) and not any(x in u for x in ("/gt/", "/vd/", "/ev", "/cg/")):
+                return await route.continue_()
+            return await route.abort()
+        await pg.route("**/*", rt)
+        await pg.goto(origin + path)
+        return pg
+    BETTER = "Some of this token\u2019s pools could not be read just now, so a better route may exist."
+    has = lambda r, t: any(t in x for x in r["f"])
+    same = lambda r: r["card"] is not None and abs(r["card"] - r["t"]["roundTrip"]) < 1e-9
+    try:
+        # ۱) جدولِ دنیاها روی یک صفحه‌ی آرام (بی‌مبلغ، پس کوتِ خودِ صفحه وسط نمی‌آید)
+        pg = await page_at("/app")
+        await pg.wait_for_function("() => typeof E !== 'undefined' && !!E && enabledDexes().length > 2", timeout=40000)
+        await pg.fill("#amtIn", "")
+        await pg.wait_for_timeout(700)
+        await pg.evaluate("() => { dexStatus['uniswap-v4'] = {ok: true}; }")   # مثلِ سایتِ زنده؛ فهرستِ v4ِ این توکن در stub خالی است
+        run = lambda w, o="{}": pg.evaluate("([w, o]) => Z.run(w, (0, eval)('(' + o + ')'))", [w, o])
+        r = {k: await run(k) for k in ("hub", "weth", "thin", "split")}
+        r["fee"] = await run("hub", "{fee: 50}")
+        for k, v in r.items():
+            assert v["first"] == "100000000", "[safety truth] the panel must buy with $100, like the card (%s): %s" % (k, v["first"])
+            assert same(v) and v["t"]["buy"] and v["t"]["sell"] and not v["t"]["unknown"] and not v["t"]["partial"], "[safety truth] one page, one number (%s): panel %s, card %s" % (k, v["t"], v["card"])
+            assert v["can"] is True and not v["unread"] and BETTER not in v["note"], "[safety truth] %s: %s" % (k, v)
+        for k in ("hub", "weth"):
+            n = r[k]["t"]["roundTrip"]
+            assert 0 < n < 1 and any(x.startswith("ok:Sellable|Round-trip cost ") and x.endswith(" on $100.") and ("under 0.1%" if n < 0.1 else "about %.1f%%" % n) in x for x in r[k]["f"]), "[safety truth] a deep WETH pool is what counts (%s): %s" % (k, r[k])
+        assert r["thin"]["t"]["roundTrip"] > 15 and has(r["thin"], "high:Heavy round-trip loss|Buying $100 and selling it straight back loses about %.1f%% in quotes, to price impact and pool fees." % r["thin"]["t"]["roundTrip"]), "[safety truth] a thin pool: %s" % r["thin"]
+        assert r["split"]["parts"] == 2 and r["fee"]["card"] > r["hub"]["card"] + 0.4, "[safety truth] the split and fee worlds must really split and charge: %s" % r
+        # مرزها: زیرِ ۰٫۱٪ «about 0.0%» نمی‌شود؛ ۱۵٪ همان‌جایی است که کارت قرمز می‌شود
+        said = await pg.evaluate("async () => { const o = checkTradability, T = BASE_TOKENS.find(t => t.address.toLowerCase() === Z.T), out = []; for (const n of [0.03, 14.9, 15]) { checkTradability = async () => ({buy: true, sell: true, roundTrip: n, unknown: false}); const f = (await scanToken(T)).findings.pop(); out.push(f.level + '|' + f.detail); } checkTradability = o; return out; }")
+        assert said == ["ok|Round-trip cost under 0.1% on $100.", "ok|Round-trip cost about 14.9% on $100.", "high|Buying $100 and selling it straight back loses about 15.0% in quotes, to price impact and pool fees."], "[safety truth] the edges: %s" % said
+        # ۲) شبکه‌ی قطع و نبودِ مسیر یکی نیستند
+        ow = await run("oneway")
+        assert ow["t"]["buy"] is True and ow["t"]["sell"] is False and ow["t"]["unknown"] is False and has(ow, "This page's quotes found no sell"), "[safety truth] no sell route on a healthy network: %s" % ow
+        ds = await run("weth", "{dead: a => a === Z.T || Z.dead.on && true, vd: {v: null}}")
+        assert ds["t"]["buy"] is True and ds["t"]["unknown"] is True and ds["can"] is None and ds["v"] == "Checks incomplete", "[safety truth] a silent sell leg is unknown: %s" % ds
+        db = await run("weth", "{dead: () => true}")
+        assert db["t"]["unknown"] is True and db["can"] is None, "[safety truth] a silent buy leg is unknown: %s" % db
+        for w in ("none", "oneway"):
+            no = await run(w, "{gt: 'down'}")
+            assert no["t"]["unknown"] is True, "[safety truth] no route while the pool list is unread is unknown (%s): %s" % (w, no)
+        # ۳) LBTC: فهرستِ استخرها خوانده نشد → عدد می‌ماند، حکم نه
+        up = await run("lbtc", "{vd: {v: 'sell', ret: 0.1}}")
+        assert same(up) and up["t"]["roundTrip"] < 1 and has(up, "ok:Sellable") and up["top"] == "sell", "[safety truth] with the pool list read, the route goes through cbBTC: %s" % up
+        for name, o in (("price service down", "{gt: 'down', vd: {v: 'sell', ret: 0.1}}"), ("v4 list down", "{v4: false, rows: [], vd: {v: 'sell', ret: 0.1}}"), ("a few quotes lost", "{dead: a => a === Z.CB, vd: {v: 'sell', ret: 0.1}}")):
+            x = await run("lbtc", o)
+            assert same(x) and x["t"]["roundTrip"] > 90 and x["t"]["partial"] is True, "[safety truth] %s: %s" % (name, x)
+            assert has(x, "medium:Round trip did not price cleanly|The pools this page could read lose about %.1f%% on $100 bought and sold straight back. Some pools did not answer, so a better route may exist." % x["t"]["roundTrip"]) \
+                and not has(x, "Almost nothing") and not has(x, "Heavy") and x["v"] == "Checks incomplete" and x["partial"] and x["unk"] == 1, "[safety truth] %s is a warning, not a verdict: %s" % (name, x)
+            assert name == "a few quotes lost" or (x["unread"] and x["note"].endswith(BETTER) and x["top"] is None), "[safety truth] %s: the card says so too, and the top of the page stays: %s" % (name, x)
+        # حکمِ اندازه‌گیری‌شده‌ی سرور سرِ جایش است، و با فهرستِ خوانده‌شده هم همان قاعده‌ی قبلی
+        for o in ("{gt: 'down', vd: {v: 'nosell'}}", "{gt: 'down', vd: {v: 'sell', pool: 'near-empty'}}", "{rows: [], vd: {v: 'sell', ret: 0.1}}", "{gt: '404', vd: {v: 'sell', ret: 0.1}}"):
+            x = await run("lbtc", o)
+            assert has(x, "critical:Almost nothing comes back|Selling $100 of this back right now returns about $3.") and x["v"] == "High risk", "[safety truth] an emptied pool stays High risk %s: %s" % (o, x)
+        x = await run("lbtc", "{rows: []}")
+        assert has(x, "critical:Heavy round-trip loss|Buying $100 and selling it straight back loses about 96.8% in quotes") and x["v"] == "Caution" and x["s"] < 60 and not x["partial"], "[safety truth] all pools read, the server silent: red and Caution, not High risk and not acceptable: %s" % x
+        st = await run("lbtc", "{stale: true}")
+        assert has(st, "ok:Sellable") and st["card"] < 1 and not st["unread"], "[safety truth] a price service that stops answering must not forget the pair: %s" % st
+        rev = await pg.evaluate("async () => { Z.pools = Z.worlds.lbtc; Z.dead = null; counterMidCache.delete(Z.T); const T = BASE_TOKENS.find(t => t.address.toLowerCase() === Z.T), S = tokenBySymbol('USDC'), out = []; for (Z.gt of ['down', 'up']) out.push((await solveForOutput(S, T, 5000n, newStats(), quoteSeq)).plan.unread); return out; }")
+        assert rev == [True, False], "[safety truth] an order typed by what you receive carries the same mark: %s" % rev
+        # پای خرید بی‌فهرست سنجیده شد و فهرست بعدش رسید: علامتِ خرید باید با نقشه به کارت برسد
+        leg = await pg.evaluate("async () => { const o = runExitCheck, out = []; runExitCheck = async plan => { out.push(plan.unread); return null; }; tokenIn = tokenBySymbol('USDC'); tokenOut = BASE_TOKENS.find(t => t.address.toLowerCase() === Z.T); mode = 'exactIn'; document.getElementById('amtIn').value = '100'; for (Z.gt of ['down', 'up']) { counterMidCache.delete(Z.T); await runQuote(); } runExitCheck = o; document.getElementById('amtIn').value = ''; return out; }")
+        assert leg == [True, False], "[safety truth] the buy leg's mark travels with the plan: %s" % leg
+        # ۴) کلیدِ معامله: فقط «هست»، نه «بسته است»
+        sw = await pg.evaluate("""async () => { const out = {}, T = BASE_TOKENS.find(t => t.address.toLowerCase() === Z.T), was = window.__STUB_CODE_OF__[Z.T];
+            for (const sig of ["enableTrading()", "setTradingEnabled(bool)"]) { window.__STUB_CODE_OF__[Z.T] = "0x6080604052" + "63" + selectorOf(sig) + "14"; out[sig] = (await scanToken(T)).findings.filter(f => /trading/i.test(f.title + f.detail)).map(f => f.level + ":" + f.title + "|" + f.detail); }
+            window.__STUB_CODE_OF__[Z.T] = was; return out; }""")
+        assert sw == {"enableTrading()": ["high:Trading switch|The contract has a switch that opens trading. We did not check whether it is open  (enableTrading())"],
+                      "setTradingEnabled(bool)": ["critical:Trading switch|The contract has a switch that turns trading on and off. Whoever controls it could stop sales  (setTradingEnabled(bool))"]}, "[safety truth] a trading switch: %s" % sw
+        assert not re.search(r'"[^"\n]*(?:transfer tax\.|Trading is closed|only works while)', src), "[safety truth] claims this page cannot measure are gone"
+        await pg.close()
+        # ۵) خودِ صفحه: اول بی‌جواب، بعد پنل و کارت هر دو خودشان درست می‌شوند
+        SEE = "() => ({pct: (document.querySelector('#tk-exitBox .tripPct') || {}).textContent, note: (document.querySelector('#tk-exitBox .tripNote') || {}).textContent, body: panel('safetyBody').innerText, q: quoteSeq, amt: document.getElementById('amtIn').value})"
+        BAD = "() => /Round trip did not price cleanly/i.test(panel('safetyBody').innerText) && /better route may exist/.test((document.querySelector('#tk-exitBox .tripNote') || {}).textContent || '')"
+        CARD = "() => { const c = document.querySelector('#tk-exitBox .tripPct'), n = document.querySelector('#tk-exitBox .tripNote'); return !!c && parseFloat(c.textContent) < 1 && !/better route/.test(n.textContent) && /Sellable/.test(panel('safetyBody').innerText); }"
+        for order in ("late", "first"):
+            pg = await page_at("/t/" + LB, order)
+            await pg.wait_for_function(CARD, timeout=30000)
+            assert order != "first" or await pg.evaluate("() => Z.held") == 1, "[safety truth] the panel must have come first here"
+            await pg.close()
+        for mode in ("alone", "typed", "busy"):
+            pg = await page_at("/t/" + LB)
+            await pg.evaluate("() => { RESCAN_MS[0] = 3000; RESCAN_MS[1] = 3000; }")
+            await pg.wait_for_function(BAD, timeout=40000)
+            a = await pg.evaluate(SEE)
+            assert float(a["pct"].rstrip("%")) > 90 and "Checks incomplete" in a["body"], "[safety truth] first, unread: %s" % a
+            if mode == "typed":
+                await pg.evaluate("() => { ++quoteSeq; }")   # کاربر از آن موقع کوتِ دیگری خواسته؛ آن یکی مالِ خودش است
+            if mode == "busy":
+                await pg.evaluate("() => { busy = true; }")
+            q0 = (await pg.evaluate(SEE))["q"]
+            await pg.evaluate("() => { Z.gt = 'up'; }")
+            await pg.wait_for_function("() => /Sellable/.test(panel('safetyBody').innerText)", timeout=20000)
+            await pg.wait_for_timeout(300)
+            if mode != "alone":
+                await pg.wait_for_timeout(1500)
+                n = await pg.evaluate(SEE)
+                assert n["q"] == q0, "[safety truth] %s: the page must not re-quote by itself: %s -> %s" % (mode, q0, n["q"])
+                await pg.close()
+                continue
+            await pg.wait_for_function("() => { const n = document.querySelector('#tk-exitBox .tripNote'); return n && !/better route/.test(n.textContent); }", timeout=20000)
+            c = await pg.evaluate(SEE)
+            pct = float(c["pct"].rstrip("%"))
+            said = "Round-trip cost %s on $100." % ("under 0.1%" if pct < 0.1 else "about %.1f%%" % pct)
+            assert pct < 1 and c["amt"] == "100" and said in c["body"] and "did not price cleanly" not in c["body"], "[safety truth] then both agree on the real route: %s" % c
+            await pg.wait_for_timeout(2500)
+            d = await pg.evaluate(SEE)
+            assert d["q"] == c["q"] and d["pct"] == c["pct"], "[safety truth] and it stops there: %s -> %s" % (c["q"], d["q"])
+            await pg.close()
+        assert not errs, "[safety truth] page errors: %s" % errs
+        print("[safety truth] panel and exit card quote the same $100 through the same route finder: equal numbers for a thin USDC pool next to a deep WETH pool (%.2f%%), WETH only, thin everywhere (%.1f%%, no tax claim) and a split order; no sell route is not a silent network; "
+              "with the pool list unread (price service or v4 list) a %.1f%% loss is a warning on both, the server's measured verdicts stay, and the page measures both again by itself, but not after the user typed or during a swap; a trading switch is only said to exist"
+              % (r["hub"]["card"], r["thin"]["card"], x["t"]["roundTrip"]))
+    finally:
+        await b.close()
+        srv.shutdown()
+
+
 async def check_pool_gone(p, errors):
     """[pool gone] ۲۳ دسامبر — توکنی که فروشش کوت شده بود ولی استخرش خالی دیده شد هیچ‌جا سبز نیست:
     Flow (و فیلترش)، /pairs (نشان، شمارش، فیلتر)، واچ‌لیست و نوارِ خانه. pool-there سبز می‌ماند."""
@@ -11726,6 +11905,7 @@ async def main():
         await check_ux_dec(p, errors)
         await check_page_vd(p, errors)
         await check_tk_facts_live(p, errors)
+        await check_safety_truth(p, errors)
         await check_flow_board_gt_down(p, errors)
         await check_flow_board_click(p, errors)
         await check_flow_board_mobile(p, errors)
@@ -12823,6 +13003,7 @@ async def main():
                 const book = gtBook[addr];
                 if (book === undefined) return new Response("{}", {status: 200});
                 if (book === "fail500") return new Response("boom", {status: 500});
+                if (book === "404") return new Response('{"errors":[{"status":"404"}]}', {status: 404, headers: {"x-zaexa-proxy": "upstream-404"}});
                 return new Response(JSON.stringify({data: book}), {status: 200,
                     headers: {"content-type": "application/json"}});
             };
@@ -12863,10 +13044,16 @@ async def main():
             try { rC = await runWith(qmFor(XC), {symbol: "SN80C", address: XC, decimals: 18}, 1000000n, newStats()); }
             catch (e) { threwC = true; }
             out.c_threw = threwC;
+            out.c_unread = rC.unread; out.a_unread = rA.unread;   // جوابِ نیامده ≠ «استخرِ دیگری نیست»
             out.c_has2hop = has2hopViaTao(rC);
             // یک GT 500 مصنوعی مدارِ قطع‌کننده را برای واقعی می‌اندازد — پاکش کن
             // تا سنجش‌های بعدی (که در همین صفحه‌اند) قربانیِ همین یک شکست نشوند.
             gtCoolUntil = 0; gtFails = 0;
+
+            // (h) ۲۹ دسامبر — ۴۰۴ (GT این توکن را نمی‌شناسد) جوابِ قطعی است، نه «خوانده نشد»
+            const XH = "0x1111111111111111111111111111111111111b0b";
+            gtBook[XH.toLowerCase()] = "404";
+            out.h_unread = (await runWith(qmFor(XH), {symbol: "SN80H", address: XH, decimals: 18}, 1000000n, newStats())).unread;
 
             // (d) pool on an unmapped dex id -> ignored
             gtBook[XD.toLowerCase()] = [pool("aerodrome-slipstream-2", "999999", XD, TAO)];
@@ -12936,6 +13123,7 @@ async def main():
         assert not cm["b_has2hop"], "a $9000 pool (below the $10k threshold) must not become a mid: %s" % cm
         assert cm["c_threw"] is False, "counterMids must never throw, even on a GT 500: %s" % cm
         assert not cm["c_has2hop"], "a GT 500 must degrade to hub-only routing, not a TAO mid: %s" % cm
+        assert (cm["a_unread"], cm["c_unread"], cm["h_unread"]) == (False, True, False), "only an unanswered price service leaves the pool list unread, a 404 is an answer: %s" % cm
         assert not cm["d_has2hop"], "a pool on an unmapped dex id must be ignored: %s" % cm
         assert cm["e_firstCallFetches"] == 1, "the first lookup for a fresh token must hit GT once: %s" % cm
         assert cm["e_secondCallExtraFetches"] == 0, \
@@ -13146,11 +13334,12 @@ async def main():
 
         # ج) کوت فروش که نیامده، هانی‌پات نیست
         verdict = await pg.evaluate("""async () => {
-            const real = quoteMany;
-            let call = 0;
+            const real = quoteMany, me = tokenOut.address.toLowerCase();
+            let selling = false;
+            counterMidCache.set(me, {t: Date.now(), v: []}); v4KeyCache.set(me, Date.now());   // فهرستِ استخرها خوانده شده؛ فقط شبکه سنجیده شود
             quoteMany = async (specs, stats) => {
-                call++;
-                if (call === 1) return real(specs, stats);          // خرید: سالم
+                selling = selling || specs.some(s => s.tokenIn.toLowerCase() === me);
+                if (!selling) return real(specs, stats);            // خرید: سالم
                 stats.attempted += specs.length;                     // فروش: شبکه نداد
                 stats.rpcFailed += specs.length;
                 return specs.map(() => ({out: null, status: "unknown"}));
@@ -13160,7 +13349,7 @@ async def main():
             return t;
         }""")
         print("[tradability] buy ok, sell silent -> %s" % verdict)
-        assert verdict["unknown"], "a failed sell quote must be flagged unknown, not as a honeypot"
+        assert verdict["buy"] and verdict["unknown"], "a failed sell quote must be flagged unknown, not as a honeypot"
 
         # ---- باگ ۱۵: نبودِ کوتِ فروشِ این صفحه داور نهایی نیست — سرور
         # (/vd/<address>) با پوششِ وسیع‌تر (از جمله Uniswap v4) داور است.

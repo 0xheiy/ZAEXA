@@ -4777,10 +4777,11 @@ async function fetchCounterMid(t,otherAddrLower){
   const key=t.address.toLowerCase();
   const hit=counterMidCache.get(key);
   if(hit&&Date.now()-hit.t<COUNTER_MID_TTL)return hit.v;
+  const old=hit?hit.v:[];   // شکستِ گذرا: جفتِ قبلی همان است (آدرس و اعشارش عوض نمی‌شود) و کوتش زنده گرفته می‌شود
   const store=v=>{counterMidCache.set(key,{t:Date.now(),v});return v;};
   /* فقط نتیجه‌ی قطعی کش می‌شود؛ شکستِ گذرا (GT، مالتی‌کال) یا صدازدن پیش از تأییدِ
      صرافی‌ها نباید ده دقیقه مسیرِ جفتِ خودِ توکن را خاموش نگه دارد. */
-  if(!enabledDexes().length)return [];
+  if(!enabledDexes().length)return old;
   try{
     const j=await gtJson(`${GT}/networks/${CHAIN.gtNetwork}/tokens/${t.address}/pools?page=1`);
     const list=(j&&j.data)||[];
@@ -4810,15 +4811,22 @@ async function fetchCounterMid(t,otherAddrLower){
       const r=await multicall([
         {target:best.counter,data:iErc.encodeFunctionData("symbol",[])},
         {target:best.counter,data:iErc.encodeFunctionData("decimals",[])}]);
-      if(!r[0].ok||!r[1].ok)return [];
+      if(!r[0].ok||!r[1].ok)return old;
       sym=iErc.decodeFunctionResult("symbol",r[0].data)[0];
       dec=Number(iErc.decodeFunctionResult("decimals",r[1].data)[0]);
-    }catch{return [];}
+    }catch{return old;}
     if(!Number.isInteger(dec)||dec<0||dec>36)return store([]);
     if(!sym||!String(sym).length)return store([]);
     sym=String(sym).slice(0,12);
     return store([{address:E.getAddress(best.counter),symbol:sym,decimals:dec,name:sym,counter:true}]);
-  }catch{return [];}
+  }catch(e){return e&&e.gtStatus===404?store([]):old;}   // ۴۰۴ جوابِ قطعی است: GT این توکن را اصلاً نمی‌شناسد
+}
+/* ۲۹ دسامبر — فهرستِ استخرهای این توکن هنوز خوانده نشده؟ هر دو کش فقط با جوابِ قطعی پر می‌شوند. نخوانده یعنی شاید استخرِ بهتری هست که
+   ندیدیم، پس افتِ زیاد حکمی درباره‌ی خودِ توکن نیست. زنده: LBTC وقتی GT جواب نداد از استخرِ خالیِ WETH رفت و ۹۹٫۹۴٪ شد؛ از cbBTC زیرِ ۰٫۱٪ است. */
+function poolsUnread(t){
+  if(isNative(t)||isHubAddr(t.address))return false;
+  const a=t.address.toLowerCase(),d=DEXES.find(x=>x.kind===KIND.V4);
+  return !counterMidCache.has(a)||!!(d&&CHAIN.v4Adapter&&enabledDexes().includes(d)&&!v4KeyCache.has(a));
 }
 /**
  * دو mid اضافه، حداکثر یکی برای هر طرف — طرفِ native یا هاب اصلاً پرسیده
@@ -4878,7 +4886,7 @@ async function findRoutes(tIn,tOut,amountIn,stats){
       amountIn,amountOut:x.out}));
   }
   routes.sort((a,b)=>b.amountOut>a.amountOut?1:-1);
-  return{routes,direct};
+  return{routes,direct,unread:poolsUnread(tIn)||poolsUnread(tOut)};
 }
 async function findBestSplit(routes,amountIn,stats){
   const plan={parts:[{route:routes[0],amountIn}],totalIn:amountIn,
@@ -4979,6 +4987,7 @@ async function runExitCheck(plan,amountIn){
   const sellRoute=back.routes[0];
   out.recovered=sellRoute.amountOut;
   out.lossPct=(1-Number(out.recovered)/Number(amountIn))*100;
+  out.unread=out.lossPct>=15&&!!(plan.unread||back.unread);   // عدد درست است (همین حالا همین را می‌گیری) ولی شاید مسیرِ بهتری هست
 
   // --- ب) اثبات با اجرا: خرید و فروش در یک تراکنش شبیه‌سازی‌شده ---
   /* نقشه‌ی split را نمی‌شود در یک رفت‌وبرگشت سه‌مرحله‌ای نمایش داد. نسخه‌ی
@@ -5116,7 +5125,10 @@ const exitCache={};
 // حکمِ سولانا در همین نشست (mint دقیق، بدون lowercase) — برای چیپِ فهرستِ دیده‌بانی و خلاصه‌ی اشتراک
 const solExitSeen={};
 function rememberExit2(x){rememberExit(x);return x;}
+let exitUnread=0;   // شماره‌ی کوتی که کارتش بی‌خواندنِ همه‌ی استخرها سنجیده شد (exitAgain)
 function rememberExit(x){
+  exitUnread=x&&x.unread?quoteSeq:0;
+  if(exitUnread)setTimeout(exitAgain,0);   // شاید پنل زودتر رسیده و همه را خوانده
   if(!x||!x.state||!tokenOut)return;
   exitCache[balKey(tokenOut)]={state:x.state,lossPct:x.lossPct,at:Date.now()};
   refreshSafetyForExit();
@@ -5408,7 +5420,8 @@ function renderRoundTrip(box,x){
     </div>
     <div class="tripNote">${proven
       ? "Both legs ran inside one simulated transaction against the live chain."
-      : "From quotes. The live test needs a wallet with the balance and approval to run it."}</div>`;
+      : "From quotes. The live test needs a wallet with the balance and approval to run it."}${x.unread
+      ?" Some of this token\u2019s pools could not be read just now, so a better route may exist.":""}</div>`;
 }
 
 /* تنها نویسنده‌ی #sellPill. هرجای دیگری که بخواهد این پیل را رنگ کند،
@@ -5995,7 +6008,7 @@ function gtJson(url,opts){
            همان catch پایین می‌گرفتش و دو بار دیگر تلاش می‌کرد؛ یعنی یک
            توکن ناشناس سه درخواست می‌ساخت. حالا نشان‌دار است تا واقعاً بس
            باشد. */
-        if(!r.ok){const e=new Error("gt "+r.status);e.gtPermanent=true;throw e;}
+        if(!r.ok){const e=new Error("gt "+r.status);e.gtPermanent=true;e.gtStatus=r.status;throw e;}
         return r.json();
       }catch(e){
         if(e&&(e.gtPermanent||e.gtRateLimited))throw e;
@@ -7272,8 +7285,9 @@ const DANGEROUS=[
   ["burnFrom(address,uint256)","Burn from others","high","Someone may be able to burn your balance"],
   ["pause()","Transfers can be paused","critical","Trading can be halted entirely — the classic honeypot"],
   ["setPaused(bool)","Transfers can be paused","critical","Trading can be halted"],
-  ["setTradingEnabled(bool)","Trading gated","critical","Trading only works while the owner allows it"],
-  ["enableTrading()","Trading gated","high","Trading is closed until the owner opens it"],
+  // فقط وجودِ تابع دیده می‌شود، نه وضعش: BRETT (مالکِ رهاشده، در حالِ معامله) «Trading is closed» می‌گرفت (۲۹ دسامبر)
+  ["setTradingEnabled(bool)","Trading switch","critical","The contract has a switch that turns trading on and off. Whoever controls it could stop sales"],
+  ["enableTrading()","Trading switch","high","The contract has a switch that opens trading. We did not check whether it is open"],
   ["blacklist(address)","Blacklist","critical","Your address can be blocked from selling"],
   ["addBlackList(address)","Blacklist","critical","Your address can be blocked"],
   ["setBlacklist(address,bool)","Blacklist","critical","Your address can be blocked"],
@@ -7413,15 +7427,19 @@ async function scanToken(token){
     if(quoteSell){
       // ۲۳ دسامبر: کوتِ این صفحه می‌گوید تقریباً هیچ برنمی‌گردد → پیش از «High risk» سرور (با پوششِ وسیع‌تر) هم باید بگوید
       const near=t.roundTrip!==null&&t.roundTrip>=90?await vdOrPage(token.address):null;
-      if(near&&(near.v==="nosell"||near.pool==="near-empty"||(near.v==="sell"&&near.ret!==null&&near.ret<10))){
+      if(near&&(near.v==="nosell"||near.pool==="near-empty"||(!t.partial&&near.v==="sell"&&near.ret!==null&&near.ret<10))){
         const back=Math.max(0,100-t.roundTrip);
         add("critical","Almost nothing comes back","Selling $100 of this back right now returns about $"+(back<1?back.toFixed(2):back.toFixed(0))+".");
         rep.dead=true;
       }else if(near&&near.v==="sell"&&near.ret!==null&&near.ret>=50){
         add("info","Thin in the pools this page quotes","This page's pools return very little, but the server check priced a $100 sell at "+near.ret.toFixed(0)+"% back through a deeper pool.");
-      }else if(t.roundTrip!==null&&t.roundTrip>15)
-        add("high","Heavy round-trip loss","Buy then sell immediately loses about "+t.roundTrip.toFixed(1)+"% — likely a transfer tax.");
-      else if(t.roundTrip!==null){
+      }else if(t.roundTrip!==null&&t.roundTrip>=15){
+        // کوتِ استخر مالیاتِ انتقال را نمی‌بیند، پس حدسش را هم نمی‌زنیم. partial: شاید مسیرِ خوب همان بود که خوانده نشد → هشدار، نه حکم
+        if(t.partial){rep.unknown++;rep.partial=true;
+          add("medium","Round trip did not price cleanly","The pools this page could read lose about "+t.roundTrip.toFixed(1)+"% on $100 bought and sold straight back. Some pools did not answer, so a better route may exist.");}
+        // سرور ساکت است (سقفِ GT): «High risk» نه، ولی کنارِ کارتِ «۱۰۰٪ از دست می‌رود» تیترِ «Acceptable with care» هم نه (زنده: LIQUIDBGT، FRONTIER)
+        else add(t.roundTrip>=90?"critical":"high","Heavy round-trip loss","Buying $100 and selling it straight back loses about "+t.roundTrip.toFixed(1)+"% in quotes, to price impact and pool fees.");
+      }else if(t.roundTrip!==null){
         const tc=tripCost(t.roundTrip);
         if(tc.state==="implausible")
           add("info","Round trip did not price cleanly",
@@ -7429,7 +7447,7 @@ async function scanToken(token){
         else if(tc.state==="zeroish")
           add("ok","Sellable","Round-trip cost is effectively zero.");
         else
-          add("ok","Sellable","Round-trip cost about "+t.roundTrip.toFixed(2)+"%.");
+          add("ok","Sellable","Round-trip cost "+(t.roundTrip<0.1?"under 0.1%":"about "+t.roundTrip.toFixed(1)+"%")+" on $100.");
       }
     }else{
       // این صفحه فقط استخرهایی را کوت می‌گیرد که می‌شناسد (بدون Uniswap v4،
@@ -7491,7 +7509,7 @@ function riskScore(rep){
   rep._c=c;rep._h=h;
   return Math.min(100,s);
 }
-const tradeUnknown=rep=>!!rep&&!rep.native&&rep.canSell==null&&rep.unknown>0&&!rep.solana;
+const tradeUnknown=rep=>!!rep&&!rep.native&&(rep.canSell==null||!!rep.partial)&&rep.unknown>0&&!rep.solana;
 function verdictOf(rep){
   const c=rep._c||0,h=rep._h||0,s=rep.score||0;
   if(c>=2||s>=60)return{txt:"High risk",tone:"neg"};
@@ -7664,18 +7682,21 @@ async function refPriceUsd(){
   _ethUsd=best?Number(E.formatUnits(best,u.decimals)):null;
   return _ethUsd;
 }
+/* ۲۹ دسامبر — صد دلار بخر و همان لحظه پس بده، با همان مسیریاب و همان حسابِ کارتِ خروج (runExitCheck، بخشِ الف)، تا یک صفحه دو عدد نگوید.
+   قبلاً با *یک* دلار و فقط استخرِ مستقیمِ دلاری بود: زنده weETH ۲۶٫۴٪ و WELL ۲۲٫۷٪ «likely a transfer tax» می‌گرفتند کنارِ کارتی که ۰٫۰۴٪ و
+   ۲٫۸۷٪ می‌گفت، و توکنی که فقط با WETH جفت است «No sell quote» می‌شد. partial: بخشی از پرسش‌ها بی‌جواب ماند، پس عدد شاید بدتر از واقعیت است. */
 async function checkTradability(token){
   const ref=tokenBySymbol(CHAIN.reference);
   if(!ref||ref.address.toLowerCase()===token.address.toLowerCase())
     return{buy:true,sell:true,roundTrip:0,unknown:false};
-  const st=newStats(),v=allVenues(),inAmt=10n**BigInt(ref.decimals);
-  const buy=await quoteMany(v.map(x=>({venue:x,tokenIn:ref.address,tokenOut:token.address,amountIn:inAmt})),st);
-  const bb=buy.map(x=>x.out).filter(Boolean).sort((a,b)=>b>a?1:-1)[0]||null;
-  if(!bb)return{buy:false,sell:false,roundTrip:null,unknown:unreliable(st)||st.ok===0};
-  const sell=await quoteMany(v.map(x=>({venue:x,tokenIn:token.address,tokenOut:ref.address,amountIn:bb})),st);
-  const bs=sell.map(x=>x.out).filter(Boolean).sort((a,b)=>b>a?1:-1)[0]||null;
-  if(!bs)return{buy:true,sell:false,roundTrip:null,unknown:unreliable(st)};
-  return{buy:true,sell:true,roundTrip:(1-Number(bs)/Number(inAmt))*100,unknown:false};
+  const sb=newStats(),ss=newStats(),inAmt=100n*10n**BigInt(ref.decimals);
+  const buy=await findRoutes(ref,token,inAmt,sb);
+  if(!buy.routes.length)return{buy:false,sell:false,roundTrip:null,unknown:buy.unread||unreliable(sb)||sb.ok===0};
+  const got=netOfFee((await findBestSplit(buy.routes,inAmt,sb)).totalOut);
+  const back=await findRoutes(token,ref,got,ss);
+  if(!back.routes.length)return{buy:true,sell:false,roundTrip:null,unknown:back.unread||unreliable(ss)};
+  return{buy:true,sell:true,roundTrip:(1-Number(back.routes[0].amountOut)/Number(inAmt))*100,unknown:false,
+    partial:buy.unread||back.unread||sb.rpcFailed+ss.rpcFailed>0};
 }
 
 /* =====================================================================
@@ -10197,6 +10218,7 @@ async function solveForOutput(tIn,tOut,target,stats,seq){
     if(!rr.routes.length)return {fail:"noroute"};
     const plan=await findBestSplit(rr.routes,guess,stats);
     if(seq!==quoteSeq)return null;
+    plan.unread=rr.unread;
     best={plan,direct:rr.direct,amountIn:guess};
     const out=plan.totalOut;
     if(out===0n)return {fail:"noroute"};
@@ -10280,7 +10302,7 @@ async function runQuote(opts){
   $("venueMeta").textContent="quoting…";
   const stats=newStats();
   try{
-    const {routes,direct}=await findRoutes(routable(tokenIn),routable(tokenOut),amountIn,stats);
+    const {routes,direct,unread}=await findRoutes(routable(tokenIn),routable(tokenOut),amountIn,stats);
     if(seq!==quoteSeq)return;
     renderVenues(direct,null);
     if(!routes.length){
@@ -10293,7 +10315,7 @@ async function runQuote(opts){
     if(seq!==quoteSeq)return;
     plan.impact=impactFrom(sr,amountIn,plan);
     if(seq!==quoteSeq)return;
-    plan.stats=stats;currentPlan=plan;ev("quote:ok","","base");
+    plan.stats=stats;plan.unread=unread;currentPlan=plan;ev("quote:ok","","base");
     renderVenues(direct,plan);renderPlan(plan);
     await refreshAllowance();
     if(seq!==quoteSeq)return;
@@ -12920,6 +12942,7 @@ async function runScan(token){
     if(seq!==scanSeq)return;
     safetyCache[key]=rep;ringFrom();renderSafety(rep);
     if(tradeUnknown(rep))rescanSoon(token,key,seq,0);
+    exitAgain();
   }catch{
     if(seq!==scanSeq||early)return;
     panel("safetyBody").innerHTML='<div class="empty">Scan could not complete — the network did not answer.</div>';
@@ -12928,6 +12951,12 @@ async function runScan(token){
 /* ۲۴ دسامبر — زنده دیده شد: RPC در لحظه‌ی بازشدنِ صفحه جواب نداد، «نامعلوم» کش شد و کنارِ کارتِ «۹۹٫۹۸٪ از دست می‌رود» ماند.
    حالا گزارشی که فروش را نسنجیده دو بار دیگر (۶ و ۲۰ ثانیه بعد) بی‌صدا تکرار می‌شود؛ فقط جوابِ بهتر جایش می‌نشیند. */
 const RESCAN_MS=[6000,20000];
+/* پنلِ همین توکن همه‌ی استخرها را خواند ولی کارتِ خروج بی‌آن‌ها سنجیده شده → کارت هم یک بار دیگر، تا دو عدد کنارِ هم نماند.
+   نه وسطِ سواپ، نه بعد از کوتِ تازه‌ی کاربر. حلقه نمی‌شود: استخرِ خوانده‌شده دیگر unread نیست. */
+function exitAgain(){
+  const rep=tokenOut&&tokenOut.address&&safetyCache[tokenOut.address.toLowerCase()];
+  if(rep&&!tradeUnknown(rep)&&exitUnread&&exitUnread===quoteSeq&&!busy)scheduleQuote();
+}
 function rescanSoon(token,key,seq,n){
   if(n>=RESCAN_MS.length)return;
   setTimeout(async()=>{
@@ -12935,7 +12964,7 @@ function rescanSoon(token,key,seq,n){
     let rep=null;
     try{rep=await scanToken(token);}catch{}
     if(seq!==scanSeq)return;
-    if(rep&&!tradeUnknown(rep)){safetyCache[key]=rep;ringFrom();renderSafety(rep);return;}
+    if(rep&&!tradeUnknown(rep)){safetyCache[key]=rep;ringFrom();renderSafety(rep);exitAgain();return;}
     rescanSoon(token,key,seq,n+1);
   },RESCAN_MS[n]);
 }
@@ -14653,7 +14682,7 @@ const TK_LINES=["Zaexa's last exit check could not confirm a sell route (this is
 function tkLiveKind(x){
   if(x.state==="serverSell")return x.pool==="near-empty"?"thin":"sell";
   if(x.state==="serverNoSell"||x.state==="blocked"||x.state==="noexit")return "see";
-  if(x.state!=="verified"&&x.state!=="estimated")return null;
+  if((x.state!=="verified"&&x.state!=="estimated")||x.unread)return null;
   const c=tripCost(x.lossPct).state;
   return c!=="normal"&&c!=="zeroish"?null:x.lossPct>=15?"see":"sell";
 }
