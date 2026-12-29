@@ -9928,6 +9928,115 @@ async def check_page_vd(p, errors):
         srv.shutdown()
 
 
+async def check_tk_facts_live(p, errors):
+    """[token top] ۲۹ دسامبر — بالای صفحه‌ی توکن (چیپ، جمله، سطرِ «Live, this page»، عنوانِ زبانه) دنبالِ چکِ خودِ صفحه می‌رود. متنِ سرور
+    از خودِ worker/tokseo.js ساخته می‌شود، نه از نسخه‌ی دستی. جدول: متنِ سرور × نتیجه(های) کارت → بالای صفحه."""
+    import json, subprocess
+    gen = r"""
+      import { tokenSeo } from "./tokseo.js";
+      const [A, M] = process.argv.slice(1);
+      const row = (at, v, o) => ({ date: at.slice(0, 10), row: { chain: "base", address: A, v, checkedAt: at, reserveUsd: 8000, vol24hUsd: 1200, fdvUsd: 100000, dex: "uniswap-v3", poolCreatedAt: "2026-12-20T08:00:00Z", ...o } });
+      const tf = { rows: [row("2026-12-26T05:17:00Z", "sell", { ret: 99.4 }), row("2026-12-24T14:17:00Z", null)], dates: ["2026-12-26", "2026-12-24"], firstDate: "2026-12-24", same: null, range: null };
+      const live = { symbol: "TST", name: "Test Coin", liquidity: "$22.5K", vol24: "$3.1K", liquidityUsd: 22500 }, bare = { symbol: "TST", name: "Test Coin", stored: true };
+      const t = (m, vd, c = "Base", a = A) => { const s = tokenSeo(m, vd, c, a, tf); return { facts: s.facts, title: s.title }; };
+      console.log(JSON.stringify({ none: t(live, { v: null, why: "rpc-down" }), sell: t(live, { v: "sell" }), empty: t(live, { v: "nosell", cause: "empty-pool" }), thin: t(live, { v: "sell", pool: "near-empty" }),
+        old: t(bare, { v: null, stored: true, stale: true }), kept: t({ ...live, stored: true }, { v: "sell", stored: true, stale: false }), sol: t(live, { v: null }, "Solana", M) }));"""
+    A, M = "0x" + "ab" * 20, "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+    r = subprocess.run(["node", "--input-type=module", "-e", gen, A, M], cwd=os.path.join(HERE, "..", "..", "worker"), capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    srv_txt = json.loads(r.stdout)
+    src = open(os.path.join(HERE, "..", "index.html"), encoding="utf-8").read()
+    src = re.sub(r'const ETHERS_SRC="[^"]*";', 'const ETHERS_SRC="/stub-ethers.js";', src, count=1)
+    src = re.sub(r'const ETHERS_SRI="[^"]*";', 'const ETHERS_SRI="";', src, count=1)
+    tag = '<div class="tkFacts" id="tk-facts" hidden></div>'
+    assert src.count(tag) == 1
+    b = await p.chromium.launch()
+    srv, origin = fb_serve()
+    errs = []
+
+    async def page_at(path, vw, body):
+        pg = await b.new_page(viewport={"width": vw, "height": 900})
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+
+        async def rt(route):
+            u = route.request.url
+            if route.request.resource_type == "document":
+                return await route.fulfill(status=200, content_type="text/html", body=body)
+            if u.startswith(origin) and not any(x in u for x in ("/gt/", "/vd/", "/ev", "/cg/")):
+                return await route.continue_()
+            return await route.abort()
+        await pg.route("**/*", rt)
+        await pg.goto(origin + path)
+        return pg
+    OK, REV = '{state:"estimated",lossPct:0.4,recovered:null}', '{state:"blocked"}'
+    GREEN, SEE, THIN = ("Sell route quoted", "fbChip p", "g", "sell route quoted"), ("See the live result below", "fbChip", "n", "exit check"), ("Pool nearly empty", "fbChip w", "w", "pool nearly empty")
+    SAID = {GREEN: "Test Coin (TST) is a token on Base. The live check on this page quoted a sell route.", SEE: "Test Coin (TST) is a token on Base. The live check on this page has a result: see it below.",
+            THIN: "Test Coin (TST) is a token on Base. The live check on this page found the pool nearly empty, so a sell would return almost nothing."}
+    TABLE = [  # متنِ سرور، نتیجه‌های کارت به ترتیب، بالای صفحه (None = بایت‌به‌بایت همان)
+        ("none", [OK], GREEN), ("none", ['{state:"verified",lossPct:14.9,recovered:null}'], GREEN), ("none", ['{state:"serverSell",ret:99}'], GREEN), ("old", [OK], GREEN),
+        ("none", ['{state:"verified",lossPct:15,recovered:null}'], SEE), ("none", [REV], SEE), ("none", ['{state:"noexit"}'], SEE), ("none", ['{state:"serverNoSell"}'], SEE), ("sell", [REV], SEE), ("old", [REV], SEE), ("kept", [REV], SEE),
+        ("none", ['{state:"serverSell",pool:"near-empty"}'], THIN), ("sell", ['{state:"serverSell",pool:"near-empty"}'], THIN),
+        ("none", [OK, REV], SEE), ("sell", [OK, REV], SEE), ("none", [REV, OK], SEE), ("none", ['{state:"serverSell",pool:"near-empty"}', OK], THIN),
+        ("sell", [OK], None), ("kept", [OK], None), ("empty", [OK], None), ("thin", [OK], None),
+        ("none", ['{state:"unknown"}', '{state:"verified",lossPct:-30,recovered:null}', "null"], None)]
+    READ = """() => { const f = document.getElementById('tk-facts'), c = f.querySelector('.tkChips .fbChip'), l = [...f.querySelectorAll('.tkfTl>li')].map(x => [x.className, x.querySelector('span').textContent, x.querySelector('time').textContent]);
+        return {chip: c.textContent, cls: c.className, text: f.querySelector('.tkChips+p').textContent, list: l, title: document.title, html: f.innerHTML, y: document.getElementById('tk-exitBox').getBoundingClientRect().top}; }"""
+    PUT = """([s, a]) => { const f = document.getElementById('tk-facts'); f.innerHTML = s.facts; f.hidden = false; f.dataset.addr = a; delete f.dataset.live; document.title = s.title; scrollTo(0, 0); }"""
+    try:
+        for vw in (390, 1440):
+            pg = await page_at("/t/" + A, vw, src)
+            await pg.wait_for_function("() => typeof tokenPage !== 'undefined' && tokenPage && typeof renderSolExit === 'function' && document.querySelector('#tk-exitBox .tripBadge')", timeout=30000)
+            show = "([xs, a]) => { tokenOut = {address: a, symbol: 'TST', name: 'Test Coin', decimals: 18}; for (const x of xs) renderRoundTrip(document.getElementById('tk-exitBox'), (0, eval)('(' + x + ')')); }"
+            for key, xs, want in TABLE:
+                await pg.evaluate(PUT, [srv_txt[key], A])
+                was = await pg.evaluate(READ)
+                await pg.evaluate(show, [xs, "0x" + "AB" * 20])
+                now = await pg.evaluate(READ)
+                where = "[token top] %dpx, server text %r, card %s: " % (vw, key, xs)
+                if want is None:
+                    assert now["html"] == was["html"] and now["title"] == was["title"], where + "nothing may change, got %s / %s" % (now["chip"], now["title"])
+                    continue
+                assert (now["chip"], now["cls"]) == ("Exit check: " + want[0], want[1]), where + "chip %s %s" % (now["chip"], now["cls"])
+                assert now["title"] == "TST (Base) \u2014 %s \u00b7 Zaexa" % want[3], where + "tab title %r" % now["title"]
+                assert now["text"].startswith(SAID[want]) and now["text"].endswith(" A quote is not a guarantee.") == (want is GREEN) and now["text"].count("live check") == 1 and "last exit check" not in now["text"], where + "sentence %r" % now["text"]
+                first = [want[2], want[0], "Live, this page"]
+                assert now["list"] == ([first] + was["list"][1:] if key in ("none", "sell") else was["list"]), where + "only the live row may change: %s" % now["list"]
+                if want is not THIN:
+                    assert abs(now["y"] - was["y"]) < 1, where + "the cards below moved by %.1fpx" % (now["y"] - was["y"])
+            assert await pg.evaluate("() => [null, undefined, NaN, '0.4'].every(l => tkLiveKind({state: 'verified', lossPct: l}) === null)"), "[token top] a loss we could not work out is unknown, never green"
+            # توکنِ دیگر روی همین صفحه، و کارتِ دیگر (نمای سواپ) بالای صفحه را عوض نمی‌کنند
+            await pg.evaluate(PUT, [srv_txt["none"], A])
+            was = await pg.evaluate(READ)
+            await pg.evaluate(show, [[OK], "0x" + "cd" * 20])
+            await pg.evaluate("a => { tokenOut = {address: a, symbol: 'TST', decimals: 18}; const d = document.createElement('div'); d.id = 'other'; renderRoundTrip(d, {state: 'blocked'}); }", A)
+            assert (await pg.evaluate(READ))["html"] == was["html"], "[token top] another token's check, or another card, must not touch the top"
+            # سولانا: همان قاعده با نتیجه‌ی /vd؛ آدرس حساس به بزرگیِ حروف
+            for call, want in (("renderSolExit('sell', null, null, 'quote', 99.9)", GREEN), ("renderSolExit(null, 'sol:unconfirmed')", SEE), ("renderSolExit(null, 'rpc:429')", None), ("renderSolExit('sell', null, 'appSolExitBox')", None),
+                               ("(solMintCur = solMintCur.toLowerCase(), renderSolExit('sell'))", None)):
+                await pg.evaluate(PUT, [srv_txt["sol"], M])
+                was = await pg.evaluate(READ)
+                await pg.evaluate("m => { solMintCur = m; }", M)
+                await pg.evaluate(call)
+                now = await pg.evaluate(READ)
+                assert (now["html"] == was["html"]) if want is None else (now["chip"], now["title"]) == ("Exit check: " + want[0], "TST (Solana) \u2014 %s \u00b7 Zaexa" % want[3]), "[token top] Solana %s: %s / %s" % (call, now["chip"], now["title"])
+            await pg.close()
+        # مسیرِ واقعی: خودِ صفحه می‌سنجد (کوتِ stub، بی‌کیف) و بالای صفحه بی‌دخالت سبز می‌شود — صفحه‌ی زنده و صفحه‌ی ذخیره‌شده
+        U = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+        for key in ("none", "old"):
+            s = srv_txt[key]
+            pg = await page_at("/t/" + U, 390, src.replace(tag, '<div class="tkFacts" id="tk-facts" data-addr="%s">%s</div>' % (U.lower(), s["facts"]), 1).replace("<title>Zaexa</title>", "<title>%s</title>" % s["title"], 1))
+            await pg.wait_for_function("() => /what a buy and an immediate sell costs you/.test(document.getElementById('tk-exitBox').textContent)", timeout=40000)
+            now = await pg.evaluate(READ)
+            assert now["chip"] == "Exit check: Sell route quoted" and now["title"].endswith("sell route quoted \u00b7 Zaexa"), "[token top] the page's own run must turn the top green (%s): %s / %s" % (key, now["chip"], now["title"])
+            await pg.close()
+        assert not errs, "[token top] page errors: %s" % errs
+        print("[token top] the chip, sentence, live row and tab title follow the page's own check on 390 and 1440 px: green only when the card below is not red (a loss of 15%% or more, a revert, no route -> \"See the live result below\"), near-empty -> amber, a server "
+              "red or amber never changes, unknown changes nothing, later only green -> worse, another token or card is ignored, the cards below do not move; %d cases, Solana, and two real page runs" % (2 * len(TABLE)))
+    finally:
+        await b.close()
+        srv.shutdown()
+
+
 async def check_pool_gone(p, errors):
     """[pool gone] ۲۳ دسامبر — توکنی که فروشش کوت شده بود ولی استخرش خالی دیده شد هیچ‌جا سبز نیست:
     Flow (و فیلترش)، /pairs (نشان، شمارش، فیلتر)، واچ‌لیست و نوارِ خانه. pool-there سبز می‌ماند."""
@@ -11616,6 +11725,7 @@ async def main():
         await check_pool_gone(p, errors)
         await check_ux_dec(p, errors)
         await check_page_vd(p, errors)
+        await check_tk_facts_live(p, errors)
         await check_flow_board_gt_down(p, errors)
         await check_flow_board_click(p, errors)
         await check_flow_board_mobile(p, errors)

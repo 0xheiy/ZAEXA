@@ -350,6 +350,9 @@ for (const [mode, label] of [["error", "a 500 from upstream"], ["slow", "an upst
   html = await (await m.dispatchFetch("https://zaexa.com/t/" + ADDR)).text();
   await m.dispose();
   ok(/Exit check: Not confirmed/.test(html) && !robots(html), "[token seo live] unreachable RPC: Not confirmed, not noindex");
+  // ۲۹ دسامبر: عنوانِ صفحه فقط <title>ِ head را عوض می‌کند، نه نامِ لوگوی هدر را (<svg><title>)
+  ok(html.includes("<title>USDC (Base) \u2014 not confirmed \u00b7 Zaexa</title>") && /<svg class="wordmark"[^>]*><title>Zaexa<\/title>/.test(html),
+     "[token seo live] the page title goes in the head and the header logo keeps its own name: " + JSON.stringify(html.match(/<title>[^<]*<\/title>/g)));
   ok(upstreamHits.every((u) => /coingecko|publicnode|meowrpc|drpc|tenderly|base\.org|onfinality|dexscreener/.test(u)),
      "[token seo live] unexpected upstream host: " + JSON.stringify(upstreamHits));
 

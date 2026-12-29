@@ -24,7 +24,12 @@ import { dexLabel, fmtDay, fmtDayYear, fmtDayTime, fmtStamp, fmtLong, shortAddre
 const RH = "Robinhood Chain";
 const chainName = (c) => (c === "Solana" ? "Solana" : c === RH ? RH : "Base");
 
-/* حکمِ نمایشی: "sell" | "nosell" (فقط با علتِ اثبات‌شده) | null */
+/* ۲۹ دسامبر — صفحه‌ای که فقط از ردیف‌های ذخیره‌شده ساخته شده (crawlerStored: خزنده، شبکه‌ی میزبانی، سقفِ tpage) و چکِ ۲۴ ساعتِ
+   اخیر ندارد. قبلاً «Not confirmed» می‌گفت، یعنی «سنجیدیم و نشد»، در حالی که هیچ چکی اجرا نشده بود. مرورگر بعد از چکِ خودش همین جمله
+   را عوض می‌کند (TK_LINES در web/index.html؛ عیناً یکی، worker/test.mjs می‌سنجد). */
+export const TK_OLD_SENTENCE = "Zaexa has no stored exit check for it from the last 24 hours. Opening this page runs a new one in your browser.";
+
+/* حکمِ نمایشی: "sell" | "nosell" (فقط با علتِ اثبات‌شده) | null؛ old = چکِ تازه‌ای نداریم */
 export function guardedKind(vd, chainLabel) {
   if (chainLabel === RH) return { kind: null };
   const chain = chainLabel === "Solana" ? "solana" : "base";
@@ -35,7 +40,7 @@ export function guardedKind(vd, chainLabel) {
   if (g.v === "nosell" && chain !== "solana" && (g.cause === "empty-pool" || g.cause === "sell-reverts" || g.cause === "one-way-pool")) {
     return { kind: "nosell", cause: g.cause };
   }
-  return { kind: null };
+  return vd.stored === true && vd.stale === true ? { kind: null, old: true } : { kind: null };
 }
 
 /* ۲۴ دسامبر — حکمِ منفیِ *اندازه‌گیری‌شده*‌ی همین لحظه برای پنلِ ایمنیِ کلاینت (data-vd روی #tk-facts)، تا منتظرِ تماسِ دوم نماند.
@@ -109,7 +114,7 @@ function wordOf(k) {
   if (k.kind === "nosell") return "No sell route quoted \u00b7 " + CAUSE_WORDS[k.cause];
   return "Not confirmed";
 }
-const lowerWord = (k) => (k.thin ? "pool nearly empty" : k.kind === "sell" ? "sell route quoted" : k.kind === "nosell" ? "no sell route quoted" : "not confirmed");
+const lowerWord = (k) => (k.thin ? "pool nearly empty" : k.kind === "sell" ? "sell route quoted" : k.kind === "nosell" ? "no sell route quoted" : k.old ? "exit check" : "not confirmed");
 
 function identOf(sym, name) {
   return !sym ? name : (!name || name.toLowerCase() === sym.toLowerCase()) ? sym : name + " (" + sym + ")";
@@ -151,7 +156,7 @@ export function tokenDescription(meta, vd, chainLabel, addr, tf) {
     return lead2.slice(0, DESC_MAX - 1).trimEnd() + "\u2026";
   }
   const head = identOf(sym, name) + " on " + chain + (addr ? ", contract " + shortAddress(addr) : "") +
-    ". Zaexa's " + (chain === RH ? "" : "last ") + "exit check: " + lowerWord(k) + ".";
+    (k.old ? ". Open the page to run Zaexa's exit check." : ". Zaexa's " + (chain === RH ? "" : "last ") + "exit check: " + lowerWord(k) + ".");
   const liq = !emptyPool && meta.liquidity ? " Liquidity now " + meta.liquidity + "." : "";
   const fs = tf && tf.firstDate ? fmtDay(tf.firstDate) : null;
   const seen = fs ? " First seen in the Exit Report on " + fs + "." : "";
@@ -185,7 +190,8 @@ function tile(label, firstVal, firstDay, nowStr) {
 const DOT = { sell: "g", nosell: "r", none: "n" };
 const dotOf = (k) => (k.thin ? "w" : DOT[k.kind || "none"]);
 function exitItems(vd, chain, tf) {
-  const items = [{ t: Infinity, cls: dotOf(guardedKind(vd, chain)), text: wordOf(guardedKind(vd, chain)), time: "Live, this page" }];
+  // صفحه‌ی ذخیره‌شده چکِ زنده‌ای نکرده، پس سطرِ «Live, this page» ندارد (تازه یا کهنه)
+  const items = vd && vd.stored === true ? [] : [{ t: Infinity, cls: dotOf(guardedKind(vd, chain)), text: wordOf(guardedKind(vd, chain)), time: "Live, this page" }];
   const ev = [];
   const lc = chain.toLowerCase();
   for (const { row: r } of tf.rows) {
@@ -290,7 +296,7 @@ export function tokenFactsBox(meta, vd, chainLabel, addr, tf) {
   return '<section class="tkFactsBox" aria-labelledby="tk-facts-h"><h2 id="tk-facts-h" class="tkfH">Token facts</h2>' +
     (tiles ? '<div class="tkfTiles">' + tiles + "</div>" : "") +
     (pool ? '<p class="tkfPool">' + ex(pool) + "</p>" : "") +
-    '<div class="tkfGroup"><h3 class="tkfH">Exit checks</h3>' + tl + "</div>" +
+    (items.length ? '<div class="tkfGroup"><h3 class="tkfH">Exit checks</h3>' + tl + "</div>" : "") +
     (pills ? '<div class="tkfGroup"><h3 class="tkfH">In Exit Report</h3><div class="tkfPills">' + pills + "</div></div>" : "") +
     panelHtml(nb, sb, name, sym, tf.range) + "</section>";
 }
@@ -326,6 +332,8 @@ export function tokenSeo(meta, vd, chainLabel, addr, tf) {
   } else if (chain === RH) {
     chip = "Not confirmed";
     pred = "was not run: Zaexa has no sell-back check on Robinhood Chain yet, so a sell route is not confirmed (this is not a verdict that you cannot sell)";
+  } else if (k.old) {
+    chip = "No recent result";
   } else {
     chip = "Not confirmed";
     pred = "could not confirm a sell route (this is not a verdict that you cannot sell)";
@@ -340,7 +348,7 @@ export function tokenSeo(meta, vd, chainLabel, addr, tf) {
   else if (pool) money = " Its pools held about " + pool + ".";
   else if (vol) money = " Its pools had " + vol + " traded in the last 24 hours.";
 
-  const text = ident + " is a token on " + chain + ". " + (chain === RH ? "Zaexa's exit check " : "Zaexa's last exit check ") + pred + "." + money + tail;
+  const text = ident + " is a token on " + chain + ". " + (k.old ? TK_OLD_SENTENCE : (chain === RH ? "Zaexa's exit check " : "Zaexa's last exit check ") + pred + ".") + money + tail;
   const chips = ['<span class="' + cls + '">Exit check: ' + ogEscape(chip) + "</span>"];
   if (pool) chips.push('<span class="fbChip">Pool ' + ogEscape(pool) + "</span>");
   if (vol) chips.push('<span class="fbChip">Vol 24h ' + ogEscape(vol) + "</span>");

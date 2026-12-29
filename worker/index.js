@@ -252,7 +252,8 @@ export async function crawlerStored(addr, pageChain, env, deadlineAt) {
   const fin = (x) => typeof x === "number" && Number.isFinite(x);
   /* ۸ دسامبر — حکم و مبلغِ ردیفِ ذخیره‌شده فقط تا CRAWLER_FRESH_MS معتبرند. سنجشِ زنده: SWLLW برای خزنده
      «sell route quoted · $11.7K» نشان داد در حالی که کاربر همان لحظه «pool is empty» می‌دید — یک «فروش‌پذیر»ِ کهنه
-     بدترین خروجیِ این سیستم است. ردیفِ کهنه‌تر: فقط نام/نماد؛ حکم null («Not confirmed») و بی‌مبلغ. */
+     بدترین خروجیِ این سیستم است. ردیفِ کهنه‌تر: فقط نام/نماد؛ حکم null و بی‌مبلغ، با نشانِ stale تا صفحه «No recent result» بگوید،
+     نه «Not confirmed» (هیچ چکی اجرا نشده که نتیجه‌اش تأیید نشده باشد — ۲۹ دسامبر). */
   const ageMs = Date.now() - Date.parse(row.checkedAt);
   const fresh = Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= CRAWLER_FRESH_MS;
   const meta = {
@@ -269,7 +270,7 @@ export async function crawlerStored(addr, pageChain, env, deadlineAt) {
     v: fresh && (rv === "sell" || rv === "nosell") ? rv : null,
     why: typeof row.why === "string" ? row.why : null,
     cause: typeof row.cause === "string" ? row.cause : undefined,
-    stored: true,
+    stored: true, stale: !fresh,
   };
   return { meta, vd, tf };
 }
@@ -2679,7 +2680,7 @@ function injectOg(res, url, addr, metaPromise, vdPromise, chain, tfPromise, live
   return new HTMLRewriter()
     .on("meta[data-og]", { element(el) { el.remove(); } })
     .on("link[data-og]", { element(el) { el.remove(); } })
-    .on("title", {
+    .on("head > title", { // نه «title»ِ تنها: لوگوی هدر هم <title> دارد و نامش عنوانِ صفحه می‌شد (۲۹ دسامبر)
       async element(el) {
         // عنوان به verdict نیازی ندارد، ولی باید همان Promise را await کند
         // تا سرِ نخِ زمانی هر دو handler یکی باشد — نه اینکه عنوان زودتر

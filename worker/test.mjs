@@ -21303,6 +21303,28 @@ await runBadgesCases(ok, worker);
   r = await IDXC.crawlerStored(A, "base", { ZX_KV: kv }, dl());
   ok(r.vd && r.vd.v === null, T("stale nosell row (>24h) is not shown either: " + JSON.stringify(r.vd)));
   ok(IDXC.CRAWLER_FRESH_MS === 24 * 3600 * 1000, T("freshness window is 24h"));
+  // ۲۹ دسامبر — صفحه‌ی ذخیره‌شده ادعای چکِ زنده نمی‌کند: کهنه → «No recent result»؛ تازه → نتیجه‌ی خودش؛ هیچ‌کدام سطرِ «Live, this page»
+  {
+    const { tokenSeo, TK_OLD_SENTENCE } = await import("./tokseo.js");
+    const page = async (o) => { const s = await IDXC.crawlerStored(A, "base", { ZX_KV: mkKv([mkRow(o)]) }, dl()); return { vd: s.vd, seo: tokenSeo(s.meta, s.vd, "Base", A, s.tf) }; };
+    const all = (p) => [p.seo.facts, p.seo.title, p.seo.desc].join("\n");
+    const stale = await page({ checkedAt: old }), staleNo = await page({ checkedAt: old, verdict: "nosell", cause: "sell-reverts" }), fresh = await page({}), unsure = await page({ verdict: null, why: "rpc-down" });
+    for (const p of [stale, staleNo])
+      ok(p.vd.stale === true && p.seo.facts.includes('<span class="fbChip">Exit check: No recent result</span>') && p.seo.facts.includes("Test Coin (TST) is a token on Base. " + TK_OLD_SENTENCE.replace(/'/g, "&#39;")) &&
+         p.seo.title === "TST (Base) \u2014 exit check \u00b7 Zaexa" && p.seo.desc.startsWith("Test Coin (TST) on Base, contract 0xabab\u2026abab. Open the page to run Zaexa's exit check. First seen") &&
+         !/not confirmed|Live, this page|last exit check/i.test(all(p)), T("a stored page without a check from the last 24 h says so, and claims no check: " + all(p)));
+    ok(fresh.vd.stale === false && /Exit check: Sell route quoted/.test(fresh.seo.facts) && fresh.seo.title === "TST (Base) \u2014 sell route quoted \u00b7 Zaexa" && !/Live, this page|No recent result/.test(all(fresh)), T("a fresh stored row keeps its verdict, without a live row: " + all(fresh)));
+    ok(unsure.vd.stale === false && /Exit check: Not confirmed/.test(unsure.seo.facts) && !/Live, this page|No recent result/.test(all(unsure)), T("a fresh row whose check could not confirm still reads Not confirmed: " + all(unsure)));
+    ok(/Live, this page/.test(tokenSeo({ symbol: "TST", name: "Test Coin" }, { v: null }, "Base", A, { rows: [], dates: [], firstDate: null, same: null, range: null }).facts), T("control: a page built live keeps its live row"));
+    ok(!/Exit checks/.test(tokenSeo({ symbol: "TST", name: "Test Coin" }, { v: null, stored: true, stale: true }, "Base", A, { rows: [], dates: [], firstDate: null, same: null, range: null }).facts), T("no exit check at all: no empty list"));
+
+    // [token top] مرورگر جمله‌ی سرور را عیناً پیدا و عوض می‌کند (tkFactsLive)؛ یک واژه فرق کند، بالای صفحه نیمه‌عوض می‌ماند
+    const src = await (await import("node:fs/promises")).readFile(new URL("../web/index.html", import.meta.url), "utf8");
+    const m = /const TK_LINES=\["([^"]+)",\s*"([^"]+)",\s*"([^"]+)",TK_LIVE\.sell\[3\]\];/.exec(src);
+    const say = (vd) => tokenSeo({ symbol: "TST", name: "Test Coin" }, vd, "Base", A, null).facts.replace(/&#39;/g, "'");
+    ok(m && [{ v: null }, { v: null, stored: true, stale: true }, { v: "sell" }].every((vd, i) => say(vd).includes("is a token on Base. " + m[i + 1])) && say({ v: "sell" }).includes(m[3] + " A quote is not a guarantee.</p>"),
+       "[token top] TK_LINES in web/index.html must equal the sentences worker/tokseo.js writes, got " + JSON.stringify(m && m.slice(1)));
+  }
   r = await IDXC.crawlerStored(A, "base", { ZX_KV: mkKv([]) }, dl());
   ok(r.meta === null && r.vd === null, T("no rows -> meta null"));
   kv = mkKv([mkRow({})]);
@@ -21329,7 +21351,8 @@ await runBadgesCases(ok, worker);
   ok(!(res.status === 302 && /\/og\.png$/.test(res.headers.get("location") || "")), T("TelegramBot /og/t/ is not redirected to the generic card"));
   ok(spy.length >= 1, T("TelegramBot /og/t/ keeps the live card path (upstream fetches: " + spy.length + ")"));
   globalThis.fetch = savedFetch;
-  console.log("[crawler] index crawlers (UA bot/crawl/spider/slurp/headless, minus link-preview bots) get /t/ pages built only from stored KV rows with zero upstream fetches and /og/t/ redirects to the generic card; users and preview bots keep the live path; robinhood and empty rows give no meta");
+  console.log("[crawler] index crawlers (UA bot/crawl/spider/slurp/headless, minus link-preview bots) get /t/ pages built only from stored KV rows with zero upstream fetches and /og/t/ redirects to the generic card; users and preview bots keep the live path; robinhood and empty rows give no meta; "
+    + "a stored page never claims a live check: older than 24 h reads No recent result (title 'exit check'), a fresh row keeps its own result; the browser replaces the very sentences the server writes");
 }
 
 /* [cg quota] ۱۶ دسامبر — ASNِ میزبانی و سقفِ tpage روی /t/ مسیرِ فقط-KV می‌گیرند (بدونِ بلاک)، رباتِ پیش‌نمایش دست‌نخورده؛ و شمارشِ مصرفِ کلید */

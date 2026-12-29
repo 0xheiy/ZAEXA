@@ -5313,6 +5313,7 @@ function renderRoundTrip(box,x){
     return;
   }
   box.dataset.at=String(Date.now());
+  if(box.id==="tk-exitBox"&&tokenOut)tkFactsLive(tkLiveKind(x),tokenOut.address);
   if(x.state==="serverSell"){
     // ret فقط یک عدد است (اعتبارسنجیِ بازه یک‌بار، در fetchVdVerdict، انجام
     // شده) — اینجا نه آستانه‌ای هست نه تغییر رنگی، فقط همان جمله به‌علاوه‌ی
@@ -14637,10 +14638,48 @@ function paintReportNetwork(chain){
   badge.replaceChildren(copy,name);
 }
 /* متنِ سمتِ سرور فقط برای همان آدرسی درست است که Worker پر کرده؛ توکنِ دیگر → پاک */
+function tkFactsOf(f,addr){const a=f.dataset.addr||"",x=String(addr);return /^0x/i.test(x)?a.toLowerCase()===x.toLowerCase():a===x;}
 function tkFactsSync(addr){
   const f=$("tk-facts");if(!f||f.hidden)return;
-  const a=f.dataset.addr||"",x=String(addr);
-  if(/^0x/i.test(x)?a.toLowerCase()!==x.toLowerCase():a!==x){f.hidden=true;f.textContent="";}
+  if(!tkFactsOf(f,addr)){f.hidden=true;f.textContent="";}
+}
+/* ۲۹ دسامبر — بالای صفحه (چیپ، جمله، سطرِ «Live, this page» و عنوانِ زبانه) دنبالِ چکِ خودِ همین صفحه می‌رود. قبلاً متنِ سرور می‌ماند:
+   بالا «Not confirmed»، پایین «مسیرِ فروش هست».
+   قاعده‌ها: فقط توکنِ خودِ صفحه · چیپِ قرمز یا زردِ سرور دست نمی‌خورد · نامعلوم چیزی را عوض نمی‌کند · بالا هرگز سبز نیست وقتی کارتِ پایین
+   قرمز است (افتِ ≥۱۵٪ آنجا قرمز است) · یک بار؛ بعدش فقط از سبز به بدتر (مثلاً کیف وصل شد و شبیه‌سازیِ فروش ریوِرت کرد). */
+const TK_LIVE={ // نوع → چیپ (کلاس، متن)، کلاسِ نقطه‌ی فهرست، جمله، واژه‌ی عنوان
+  sell:["p","Sell route quoted","g","The live check on this page quoted a sell route.","sell route quoted"],
+  thin:["w","Pool nearly empty","w","The live check on this page found the pool nearly empty, so a sell would return almost nothing.","pool nearly empty"],
+  see:["","See the live result below","n","The live check on this page has a result: see it below.","exit check"]
+};
+// جمله‌هایی که عوض می‌شوند: سه جمله‌ی worker/tokseo.js (عیناً؛ آزمونِ [token top] در worker/test.mjs) و جمله‌ی سبزِ خودمان
+const TK_LINES=["Zaexa's last exit check could not confirm a sell route (this is not a verdict that you cannot sell).",
+  "Zaexa has no stored exit check for it from the last 24 hours. Opening this page runs a new one in your browser.",
+  "Zaexa's last exit check quoted a sell route.",TK_LIVE.sell[3]];
+function tkLiveKind(x){
+  if(x.state==="serverSell")return x.pool==="near-empty"?"thin":"sell";
+  if(x.state==="serverNoSell"||x.state==="blocked"||x.state==="noexit")return "see";
+  if(x.state!=="verified"&&x.state!=="estimated")return null;
+  const c=tripCost(x.lossPct).state;
+  return c!=="normal"&&c!=="zeroish"?null:x.lossPct>=15?"see":"sell";
+}
+function tkFactsLive(kind,addr){
+  const f=$("tk-facts"),T=TK_LIVE[kind];
+  if(!T||!f||f.hidden||!addr||!tkFactsOf(f,addr)||(f.dataset.live&&(f.dataset.live!=="sell"||kind==="sell")))return;
+  const chip=f.querySelector(".tkChips .fbChip");
+  if(!chip||chip.classList.contains("n")||chip.classList.contains("w"))return;
+  f.dataset.live=kind;
+  if(kind==="sell"&&chip.classList.contains("p"))return;   // سرور هم همین را گفته
+  chip.className=("fbChip "+T[0]).trim();chip.textContent="Exit check: "+T[1];
+  const p=f.querySelector(".tkChips+p"),t=p?p.textContent.replace(/ A quote is not a guarantee\.$/,""):"",line=TK_LINES.find(l=>t.includes(l));
+  if(line){
+    p.style.minHeight=p.offsetHeight+"px";   // جمله‌ی کوتاه‌تر کارت‌های پایین را بالا نپراند
+    p.textContent=t.replace(line,()=>T[3])+(kind==="sell"?" A quote is not a guarantee.":"");
+  }
+  const li=f.querySelector(".tkfTl>li"),tm=li&&li.querySelector("time");
+  if(tm&&tm.textContent==="Live, this page"){li.className=T[2];li.querySelector("span").textContent=T[1];}
+  const m=/^(.* \u2014 )(?:not confirmed|exit check|sell route quoted)( \u00b7 Zaexa)$/.exec(document.title);
+  if(m)document.title=m[1]+T[4]+m[2];
 }
 /* ۲۴ دسامبر — حکمِ منفیِ سرور برای همین آدرس که همراهِ خودِ صفحه آمده (worker/tokseo.js، pageVd). شکلش همان خروجیِ fetchVdVerdict.
    فقط ۵ دقیقه‌ی اول (عمرِ کشِ /vd)؛ آدرسِ دیگر، Robinhood و سولانا → null. */
@@ -14826,6 +14865,7 @@ function renderSolExit(v,why,targetId,basis,ret,cause){
   const box=$(targetId||"tk-exitBox");if(!box)return;
   if(solMintCur&&!(v===null&&!why))solExitSeen[solMintCur]={v:v==="sell"||v==="nosell"?v:null,at:Date.now()};
   box.dataset.at=(v===null&&!why)?"":String(Date.now());
+  if(!targetId)tkFactsLive(v==="sell"?"sell":v==="nosell"||why===SOL_UNCONF?"see":null,solMintCur);
   if(targetId==="appSolExitBox"&&solMintCur){
     mtabSet("sol:"+solMintCur,"exit",
       v==="nosell"||(v===null&&why===SOL_UNCONF)?"bad":v==="sell"?"ok":(v===null&&!why)?null:"unk");
