@@ -1346,8 +1346,9 @@ export async function fetchCounterSell(tokenAddr, counterAddr, venueId, meta, op
   try {
     // venueId باید یکی از idهای VD_VENUES باشد و positive-only (uniswap-v4)
     // نباشد — یک کوتِ حدسیِ v4 هیچ‌چیزی درباره‌ی این ضدجفتِ خاص اثبات نمی‌کند.
+    // venueId === null (فقط fetchBetterRet): نمی‌دانیم کدام صرافی، پس همه پرسیده می‌شوند.
     const kind = typeof venueId === "string" ? VENUE_KIND_BY_ID.get(venueId) : null;
-    if (!kind || VD_POSITIVE_ONLY[kind]) return { v: null };
+    if (venueId !== null && (!kind || VD_POSITIVE_ONLY[kind])) return { v: null };
 
     const amt = sellAmountFrom(meta && meta.priceUsd, meta && meta.decimals);
     if (amt == null) return { v: null };
@@ -1373,7 +1374,7 @@ export async function fetchCounterSell(tokenAddr, counterAddr, venueId, meta, op
       endpointsTried++;
 
       // جهشِ اول — فقط همان یک venue ای که استخرِ ضدجفت رویش زنده است.
-      const leg1Items = buildProbeFor(tokenAddr, counterAddr, amt, [venueId]);
+      const leg1Items = venueId === null ? buildProbe(tokenAddr, counterAddr, amt) : buildProbeFor(tokenAddr, counterAddr, amt, [venueId]);
       const batch1 = await callBatch(fetchImpl, rpc, canary, leg1Items, timeoutMs, collect, "counter1");
       if (batch1 == null) continue; // نامعلومِ سطحِ اتصال → اندپوینتِ بعدی
 
@@ -1401,6 +1402,58 @@ export async function fetchCounterSell(tokenAddr, counterAddr, venueId, meta, op
     return { v: null };
   } catch (e) {
     return { v: null }; // این تابع هم هرگز نباید پرتاب کند
+  }
+}
+
+/* ---------------------------------------------------------------------
+   fetchBetterRet — عددِ برگشت از بهترین استخر، نه از اولین مرحله‌ای که جواب داد
+   =========================================================================
+   ۲۹ دسامبر — fetchVerdict با اولین کوتِ مثبت تمام می‌شود و این برای خودِ حکم درست
+   است، ولی ret را هم از همان استخر می‌گرفت. زنده: HOODc ۱۰٪ (استخرِ دلاری ۹۹٫۹٪)،
+   LBTC ۰٫۱٪ (با cbBTC ۹۹٫۹٪)، LUNA ۱۹٪ با ۶۶۶ هزار دلار در استخرِ VIRTUAL؛ CPHY با
+   ۱۰۱ هزار دلار «near-empty» شد و GAME، PRXVT، DEUS، SIBYL زیرِ ۴۲۹ِ GT نامعلوم.
+   پس برگشتِ کم (یا بی‌عدد) یک بار دیگر از جاهای نپرسیده پرسیده می‌شود: USDC، و دو
+   ضدجفتِ رایجِ Base با یک جهشِ اضافه. همه از خودِ زنجیره، بی GeckoTerminal، روی همان
+   اندپوینتی که تازه جواب داد: حداکثر ۵ ساب‌ریکوئست، هم‌زمان. از مهلت هرگز رد نمی‌شود؛
+   هرچه تا آن لحظه رسیده باشد به حساب می‌آید.
+   🔴 فقط عدد را بهتر می‌کند: حکم "sell" می‌ماند، هرگز nosell نمی‌سازد، و هر شکست یا
+   نتیجه‌ی نه‌بهتر یعنی null = همان عددِ قبلی. src فقط برای مرحله‌ی USDC برمی‌گردد
+   (برچسبِ near-empty همان را می‌خواند)؛ برای دوجهشی null است. */
+export const VD_RET_RECHECK_PCT = 90;
+export const VD_COUNTERS = Object.freeze([
+  "0x0b3e328455c4059EEb9e3f84b5543F74E24e7E1b", // VIRTUAL — ضدجفتِ همه‌ی توکن‌های Virtuals
+  "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf", // cbBTC
+]);
+export async function fetchBetterRet(tokenAddr, meta, first, opts) {
+  try {
+    const src = first && first.src, o = opts || {}, now = o.now || Date.now;
+    const amt = sellAmountFrom(meta && meta.priceUsd, meta && meta.decimals);
+    if (amt == null || !src || typeof src.rpc !== "string" || !src.rpc) return null;
+    const timeoutMs = o.timeoutMs || 900, left = o.deadlineAt == null ? 2 * timeoutMs : o.deadlineAt - now();
+    if (left < 400) return null;
+
+    let best = null;
+    const take = (g) => { if (g && g.ret > ((best || first).ret || 0)) best = g; };
+    const viaUsdc = async () => {
+      const items = buildProbe(tokenAddr, USDC_ADDR, amt, { v4Keys: o.v4Keys });
+      const batch = await callBatch(o.fetchImpl || fetch, src.rpc, canaryCall(), items, timeoutMs, null, "usdc");
+      const ret = batch ? retPctFrom(batch, "usdc") : null;
+      if (ret == null) return null;
+      const it = items[bestPositiveIndex(batch)];
+      return { ret, src: { id: it.id, key: it.key, stage: "usdc", rpc: src.rpc, ethUsd: null } };
+    };
+    const viaCounter = async (c) => {
+      const r = await fetchCounterSell(tokenAddr, c, null, meta, { ...o, rpcs: [src.rpc] });
+      return r.v === "sell" && typeof r.ret === "number" ? { ret: r.ret, src: null } : null;
+    };
+    const tok = String(tokenAddr).toLowerCase();
+    const jobs = [viaUsdc(), ...VD_COUNTERS.filter((c) => c.toLowerCase() !== tok).map(viaCounter)].map((p) => p.then(take, () => {}));
+    let timer;
+    await Promise.race([Promise.all(jobs), new Promise((r) => { timer = setTimeout(r, left); })]);
+    clearTimeout(timer);
+    return best;
+  } catch (e) {
+    return null;
   }
 }
 

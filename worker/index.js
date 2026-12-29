@@ -221,7 +221,7 @@ import { badgesRoute, runBadgesPass, baseRpcList, BADGES_CRON } from "./badges.j
 import { tokenCardPng, renderable, logoFromJpeg } from "./og-token.js";
 import { logoResponse } from "./logo-image.js";
 import { isFaviconPath, faviconResponse } from "./favicon-images.js";
-import { measureNearEmpty, VD_NEAR_EMPTY_RET_PCT, fetchVerdict, fetchCounterSell, poolDirectedProof, v4OneWayProof, oneWayCounterFor, VD_VENUES, VD_RPCS, VD_V4_STAGE_COUNTERS,
+import { measureNearEmpty, VD_NEAR_EMPTY_RET_PCT, fetchVerdict, fetchBetterRet, VD_RET_RECHECK_PCT, fetchCounterSell, poolDirectedProof, v4OneWayProof, oneWayCounterFor, VD_VENUES, VD_RPCS, VD_V4_STAGE_COUNTERS,
   WETH_ADDR, USDC_ADDR, sellAmountFrom, canaryCall, canaryUsdPerEth, VD_MAX_ENDPOINTS } from "./verdict.js";
 import { fetchVerdictRh, RH_VD } from "./verdict_rh.js";
 import {
@@ -1719,6 +1719,9 @@ export const ONE_WAY_PASS_MAX_USED = COUNTER_PROOF_PASS_MAX_USED - 1;
    factory، getPair، ذخایر)؛ سقفِ گذر یکی کمتر از counter-proof تا همان چهار
    ساب‌ریکوئستِ حاشیه بماند. بدونِ meterHooks (مثلِ /vd) هرگز محدود نمی‌کند. */
 export const NEAR_EMPTY_PASS_MAX_USED = COUNTER_PROOF_PASS_MAX_USED - 1;
+/* ۲۹ دسامبر — fetchBetterRet تا پنج ساب‌ریکوئست؛ بعد از آن باید جای near-empty مانده باشد. زنده (۲۰ تا ۲۹ دسامبر): ۸۳ از ۵۴۳
+   ردیفِ sellِ گزارش برگشتِ زیرِ ۹۰٪، بی‌عدد یا خالی داشتند، یعنی ~۸ توکن در روز. */
+export const RET_RECHECK_PASS_MAX_USED = NEAR_EMPTY_PASS_MAX_USED - 5;
 /* ۱ نوامبر — ناظرِ نتیجه: هر بار یک برچسبِ کوتاه و ثابت (هرگز آدرس) به
    meterHooks.oneWay می‌رود تا در /vd/passes (sub.oneWay) شمرده شود. فقط رصد؛
    روی خودِ حکم هیچ اثری ندارد. */
@@ -1847,6 +1850,14 @@ async function ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx, metaWhy, m
       const result = await fetchVerdict(addr, amtMeta || meta,
         { deadlineAt, fetchImpl: fetch, rpcs: baseRpcsFor(env), v4Keys, whyOut, retOut });
       baseWhy = whyOut.why;
+      /* ۲۹ دسامبر — برگشتِ کم شاید فقط عمقِ همان استخری باشد که اول جواب داد. پیش از قاعده‌ی مبلغِ DexScreener و پیش از برچسبِ
+         near-empty، چون هر دو از همین عدد تصمیم می‌گیرند. خودِ حکم عوض نمی‌شود. جای زمانیِ برچسب پیش از این پرسش سنجیده می‌شود،
+         تا همین پرسش استخرِ واقعاً خالی را سبز نکند (خواندنِ ذخیره خودش هم مهلت را نگاه می‌کند). */
+      const labelRoom = deadlineAt == null || deadlineAt - Date.now() >= 1200;
+      if (result === "sell" && !(retOut.ret >= VD_RET_RECHECK_PCT) && passBudgetHasRoom(meterHooks, RET_RECHECK_PASS_MAX_USED)) {
+        const better = await fetchBetterRet(addr, amtMeta || meta, retOut, { deadlineAt, fetchImpl: fetch, v4Keys });
+        if (better) { retOut.ret = better.ret; if (better.src) retOut.src = better.src; }
+      }
       /* 🔴 با مبلغِ DexScreener فقط یک "sell"ِ کنترل‌شده پذیرفته است. قیمتِ غلط یعنی مبلغِ خیلی بزرگ، و مبلغِ خیلی بزرگ یک توکنِ
          سالم را «غیرقابلِ فروش» نشان می‌دهد؛ پس nosell نامعلوم می‌شود. همین‌جا داخلِ computeFn، تا هرگز در کش ننشیند. */
       if (amtMeta && (result === "nosell" || (result === "sell" && !(retOut.ret >= DS_AMT_MIN_RET_PCT)))) {
@@ -1858,8 +1869,7 @@ async function ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx, metaWhy, m
       /* ۲۰ نوامبر — برچسبِ «pool: near-empty»: فقط کنارِ یک "sell"ِ تازه‌محاسبه با
          ret زیرِ آستانه یا بی‌ret (۲۳ دسامبر: زیرِ ۵ سنت به null گرد می‌شود)، و فقط با بودجه/مهلتِ کافی. اندازه‌گیری شکست بخورد یا
          نشدنی باشد، هیچ برچسبی نمی‌نشیند؛ خودِ حکم هرگز عوض نمی‌شود. */
-      if (result === "sell" && (retOut.ret == null || retOut.ret < VD_NEAR_EMPTY_RET_PCT) && retOut.src &&
-          (deadlineAt == null || deadlineAt - Date.now() >= 1200) &&
+      if (result === "sell" && (retOut.ret == null || retOut.ret < VD_NEAR_EMPTY_RET_PCT) && retOut.src && labelRoom &&
           passBudgetHasRoom(meterHooks, NEAR_EMPTY_PASS_MAX_USED)) {
         try {
           const lbl = await measureNearEmpty(addr, retOut.src, retOut.ret, { fetchImpl: fetch, deadlineAt });

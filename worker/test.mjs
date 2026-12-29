@@ -2175,7 +2175,7 @@ function isSolidlyReqId(id) { return PROBE_KIND_BY_ID.get(id) === "SOLIDLY"; }
     calls++;
     const reqs = JSON.parse(o.body);
     const body = reqs.map((r) =>
-      r.id === 0 ? { id: 0, result: mkStatic4(5) } : { id: r.id, result: mkStatic4(999) });
+      r.id === 0 ? { id: 0, result: mkStatic4(20000000) } : { id: r.id, result: mkStatic4(50000000000000000n) });   // اتر ۲۰۰۰$، صد دلار WETH
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   };
   let v = await ogFetchVerdict(TOKEN_SELL, meta, Date.now() + 2000, {}, ctx);
@@ -5782,7 +5782,7 @@ const REPORT_LOCS_EXPECTED = expectedReportLocs();
       if (u === SECRET) {
         const reqs = JSON.parse(init.body);
         const body = reqs.map((r) =>
-          r.id === 0 ? { id: 0, result: mkStatic4(5) } : { id: r.id, result: mkStatic4(999) });
+          r.id === 0 ? { id: 0, result: mkStatic4(20000000) } : { id: r.id, result: mkStatic4(50000000000000000n) });   // اتر ۲۰۰۰$، صد دلار WETH
         return jsonRes(body);
       }
       return new Response("must never be reached", { status: 500 }); // فهرستِ عمومی نباید حتی لمس شود
@@ -5866,7 +5866,7 @@ const REPORT_LOCS_EXPECTED = expectedReportLocs();
       if (u === SECRET3) {
         const reqs = JSON.parse(init.body);
         const body = reqs.map((r) =>
-          r.id === 0 ? { id: 0, result: mkStatic4(5) } : { id: r.id, result: mkStatic4(999) });
+          r.id === 0 ? { id: 0, result: mkStatic4(20000000) } : { id: r.id, result: mkStatic4(50000000000000000n) });
         return jsonRes(body);
       }
       return new Response("must never be reached", { status: 500 });
@@ -16237,6 +16237,7 @@ function stripAllowedWording(t) {
     const { fetchVerdict } = await import("./verdict.js");
     const w = (n) => BigInt(n).toString(16).padStart(64, "0"), st4 = (n) => "0x" + w(n) + w(0) + w(0) + w(0);
     const BRETT = "0x532f27101965dd16442E59d40670FaF5eBB142E4", CBBTC = "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf", ETH = 1550;
+    const WETHX = "0x4200000000000000000000000000000000000006", USDCX = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
     const LIVE = [["uniswap", "0.002450", 683751.22], ["aerodrome", "0.002450", 415500.39], ["pancakeswap", "0.002437", 93512.3]];
     const dsRows = (addr, rows) => rows.map(([dexId, priceUsd, usd]) => ({ chainId: "base", dexId, baseToken: { address: addr, name: "Brett", symbol: "BRETT" },
       quoteToken: { symbol: "WETH" }, ...(priceUsd === undefined ? {} : { priceUsd }), ...(usd === undefined ? {} : { liquidity: { usd, base: 1, quote: 1 } }) }));
@@ -16252,10 +16253,11 @@ function stripAllowedWording(t) {
       t.batches++;
       return J(b.map((r) => {
         if (r.id === 0) return { id: 0, result: st4(Math.round(ETH * 0.01 * 1e6)) };
-        if (r.id !== 1 || t.sell === false) return { id: r.id, error: { code: 3, message: "execution reverted", data: "0x" } };
-        const amt = BigInt("0x" + r.params[0].data.slice(138, 202));
+        const d = r.params[0].data, out = "0x" + d.slice(98, 138), amt = BigInt("0x" + (d.slice(138, 202) || "0")), usd = Number(amt) / 10 ** t.dec * t.price;
+        // t.usdc: استخرِ دومِ همین توکن، با USDC؛ جز این فقط استخرِ WETH هست (t.weth = سهمی از قیمت که همان استخر پس می‌دهد)
+        if (r.id !== 1 || t.sell === false || (out !== WETHX && !(t.usdc && out === USDCX))) return { id: r.id, error: { code: 3, message: "execution reverted", data: "0x" } };
         t.amounts.push(amt);
-        return { id: 1, result: st4(Math.round(Number(amt) / 10 ** t.dec * t.price * 0.997 / ETH * 1e18)) };
+        return { id: 1, result: st4(out === USDCX ? Math.round(usd * 0.998 * 1e6) : Math.round(usd * (t.weth || 0.997) / ETH * 1e18)) };
       }));
     } });
     const isRpc = (u) => !isCg(u) && !isGt(u) && !isDs(u);
@@ -16341,10 +16343,14 @@ function stripAllowedWording(t) {
       ok(await ogFetchVerdict(BRETT, m, Date.now() + 300, {}, { waitUntil() {} }) === null && log.length === 0, "[ds amount] no time left: no call at all");
     });
 
+    // ۷ب) استخرِ WETH تقریباً خالی، استخرِ دلاری سالم (زنده: BEc و توکن‌های جفت با VIRTUAL): پیش از قاعده‌ی ۲۰٪ بهترین استخر پرسیده می‌شود
+    t = chain({ price: 0.00245, dec: 18, weth: 0.1, usdc: true }); b = await vd(BRETT, LIVE, t);
+    ok(same(b, { v: "sell", ret: 99.8 }) && t.batches === 4, "[ds amount] a poor WETH pool next to a good USDC pool is a sell, not unknown, got " + JSON.stringify([b, t.batches]));
+
     // ۸) کنترل با خودِ زنجیره: قیمتِ چند برابر → مبلغِ خیلی کوچک → «برای صد دلار» سنجیده نشده
     for (const [k, want] of [[1000, NOAMT], [6, NOAMT], [4, { v: "sell", ret: 24.9 }]]) {
       t = chain({ price: 0.00245, dec: 18 }); b = await vd(BRETT, [["uniswap", String(0.00245 * k), 9e6], ["uniswap", String(0.00245 * k), 8e6]], t);
-      ok(same(b, want) && t.batches === 1, "[ds amount] both DexScreener pairs " + k + "x too dear (sale returns " + (99.7 / k).toFixed(1) + "%, floor " + DS_AMT_MIN_RET_PCT + "%), got " + JSON.stringify(b));
+      ok(same(b, want) && t.batches === 4, "[ds amount] both DexScreener pairs " + k + "x too dear (sale returns " + (99.7 / k).toFixed(1) + "%, floor " + DS_AMT_MIN_RET_PCT + "%), got " + JSON.stringify(b));
     }
 
     // ۹) ابزارِ تشخیص همان مبلغ را می‌گیرد و می‌گوید از کجا آمد یا چرا نشد
@@ -20122,6 +20128,119 @@ console.log(fails === 0
   console.log("[exit og] server summary uses the client's counting rules (reserve ≥ report minimum, value ≥ $1, ETH always, unknown never zero, lostPct over tokens with both numbers) with constants checked against web/index.html; one Multicall3 quote request (+fee) with an explicit subrequest budget; /og/exit/<address>.png is a valid 1200x630 card from the token-card renderer (generic card, never $0, on any failure; 400 on a bad address); /exit/<address> gets og/twitter tags with the wallet card (?v= and a 10-minute ?r= bucket), the noindex header stays, only preview bots trigger the computation; 10-minute Cache API per address, no KV/ev writes, shared in-flight work");
 }
 
+/* ---- [vd best return] ۲۹ دسامبر ۲۰۲۶ — ret از بهترین استخر، نه از اولین مرحله‌ای که جواب داد ----
+   دنیای ساختگی استخرهای واقعی دارد (ضربِ ثابت، هر کدام فقط برای جفتِ خودش) و هر batch را از رویِ calldata می‌خواند، پس
+   هم عدد از خودِ استخر می‌آید هم معلوم است دقیقاً از کجا پرسیده شد. توکن ۲$، اتر ۲۰۰۰$، VIRTUAL ۱$، cbBTC ۱۰۰٬۰۰۰$. */
+{
+  const mi = await import("./index.js");
+  const lc = (s) => String(s).toLowerCase(), w = (n) => BigInt(n).toString(16).padStart(64, "0"), E18 = 10n ** 18n;
+  const word = (d, i) => d.slice(10 + 64 * i, 10 + 64 * (i + 1)), adr = (d, i) => "0x" + word(d, i).slice(24);
+  const W = lc(vd.WETH_ADDR), U = lc(vd.USDC_ADDR), [V, C] = vd.VD_COUNTERS.map(lc), NAME = { [W]: "W", [U]: "U", [V]: "V", [C]: "C" };
+  const to3 = lc(vd.VD_VENUES.find((r) => r.id === "uniswap-v3").to), to2 = lc(vd.VD_VENUES.find((r) => r.id === "uniswap-v2").to);
+  const FACT2 = "0x" + "f2".repeat(20), pairAddr = (i) => "0x" + (0xaa00 + i).toString(16).padStart(40, "0");
+  const REVERT = { code: 3, message: "execution reverted", data: "0x" }, fx = (n, d) => BigInt(Math.round(n * 1e9)) * 10n ** BigInt(d) / 1000000000n;
+  // استخر: [صرافی، کلید، توکنِ الف، ذخیره‌ی الف، توکنِ ب، ذخیره‌ی ب]؛ "T" = خودِ توکن
+  const deepV = [to3, 3000, V, fx(2e6, 18), W, fx(1000, 18)], deepC = [to3, 500, C, fx(100, 8), W, fx(5000, 18)];
+  const thinW = [to3, 3000, "T", fx(5, 18), W, fx(0.005, 18)], dustW2 = [to2, null, "T", fx(5, 18), W, fx(0.0000005, 18)];
+  const goodU = [to3, 500, "T", fx(5e5, 18), U, fx(1e6, 6)], goodV = [to2, null, "T", fx(1e5, 18), V, fx(2e5, 18)], goodC = [to3, 500, "T", fx(5e5, 18), C, fx(10, 8)];
+  let Wd = null, seq = 0;
+  const rpc = async (body) => {
+    const items = body.filter((r) => r.id !== 0 || body.length === 1);
+    const quote = (r) => {
+      const d = r.params[0].data, to = lc(r.params[0].to);
+      if (r.id === 0) return "0x" + w(20000000) + w(0) + w(0) + w(0);      // کاناری: ۰٫۰۱ WETH = ۲۰$
+      if (to === to2 && d === vd.SEL_ROUTER_FACTORY) { Wd.reads++; return "0x" + w(FACT2); }
+      if (to === FACT2) { const i = Wd.pools.findIndex((p) => p[0] === to2 && [p[2], p[4]].includes(adr(d, 0)) && [p[2], p[4]].includes(adr(d, 1))); Wd.reads++; return "0x" + w(i < 0 ? 0 : pairAddr(i)); }
+      const pi = Wd.pools.findIndex((_, i) => to === pairAddr(i));
+      if (pi >= 0) { Wd.reads++; const p = Wd.pools[pi]; return d === vd.SEL_TOKEN0 ? "0x" + w(p[2]) : "0x" + w(p[3]) + w(p[5]) + w(0); }
+      const v2 = to === to2 && d.startsWith(vd.SEL_V2), v3 = to === to3 && d.startsWith(vd.SEL_CL_UINT24);
+      const [a, b, amt] = v2 ? [adr(d, 3), adr(d, 4), BigInt("0x" + word(d, 0))] : v3 ? [adr(d, 0), adr(d, 1), BigInt("0x" + word(d, 2))] : [];
+      const p = a && Wd.pools.find((x) => x[0] === to && (v2 || x[1] === Number("0x" + word(d, 3))) && ((x[2] === a && x[4] === b) || (x[2] === b && x[4] === a)));
+      if (!p) return null;
+      const [x, y] = p[2] === a ? [p[3], p[5]] : [p[5], p[3]], out = y * amt / (x + amt);
+      return v2 ? "0x" + w(0x20) + w(2) + w(amt) + w(out) : "0x" + w(out) + w(0) + w(0) + w(0);
+    };
+    // نامِ batch: از چه به چه (T>W، T>U، T>V، V>W، ...)؛ ردیفِ اول همیشه uniswap-v3 است
+    const first = items.find((r) => lc(r.params[0].to) === to3);
+    if (first && body.length > 1) Wd.log.push((adr(first.params[0].data, 0) === Wd.t ? "T" : NAME[adr(first.params[0].data, 0)]) + ">" + NAME[adr(first.params[0].data, 1)]);
+    if (Wd.after && Wd.log.length > 1) return await Wd.after();
+    return json(body.map((r) => { const v = quote(r); return v == null ? { id: r.id, error: REVERT } : { id: r.id, result: v }; }));
+  };
+  const fetchW = async (url, init) => {
+    if (!init || !init.body) return json({ data: { attributes: { name: "Best Return", symbol: "BR", total_reserve_in_usd: "500000", decimals: Wd.dec, price_usd: Wd.price } } });
+    Wd.rpc++; return await rpc(JSON.parse(init.body));
+  };
+  const world = (pools, o = {}) => { const t = o.t || "0x" + (0xbe570000 + ++seq).toString(16).padStart(40, "0"); Wd = { t, dec: 18, price: "2", log: [], reads: 0, rpc: 0, ...o, t: lc(t), pools: pools.map((p) => p.map((x) => (x === "T" ? lc(t) : x))) }; return t; };
+  const savedF = globalThis.fetch, savedC = globalThis.caches, metaB = { decimals: 18, priceUsd: 2, symbol: "BR", name: "Best Return" };
+  let ipB = 0;
+  const ask = async (pools, o) => { const t = world(pools, o); const { ms, ...b } = await (await call("/vd/" + t, { headers: { "cf-connecting-ip": "198.51.100." + (100 + (++ipB)) } })).json(); return { b, log: Wd.log.slice().sort().join(" "), reads: Wd.reads, rpc: Wd.rpc }; };
+  const eq = (r, b, log, msg) => ok(JSON.stringify(r.b) === JSON.stringify(b) && r.log === log, "[vd best return] " + msg + ", got " + JSON.stringify(r));
+  try {
+    globalThis.fetch = fetchW; delete globalThis.caches;
+    // استخرِ WETH کافی است → هیچ پرسشِ اضافه
+    eq(await ask([[to3, 500, "T", fx(5e5, 18), W, fx(500, 18)], goodU]), { v: "sell", ret: 100 }, "T>W", "a good WETH pool is one request, as before");
+    // HOODc: استخرِ WETH کم‌عمق، استخرِ دلاری سالم
+    const hood = await ask([thinW, goodU]);
+    eq(hood, { v: "sell", ret: 100 }, "T>C T>U T>V T>W", "a thin WETH pool next to a deep USDC pool reports the USDC return");
+    // LUNA و CPHY: استخرِ اصلی با VIRTUAL؛ برچسبِ near-empty هم نمی‌نشیند و ذخیره‌ای خوانده نمی‌شود
+    eq(await ask([thinW, goodV, deepV]), { v: "sell", ret: 99.9 }, "T>C T>U T>V T>W V>W", "the VIRTUAL pool counts, with one more hop to WETH");
+    const cphy = await ask([dustW2, goodV, deepV]);
+    eq(cphy, { v: "sell", ret: 99.9 }, "T>C T>U T>V T>W V>W", "a dust WETH pool must not call a token with a deep VIRTUAL pool nearly empty");
+    ok(cphy.reads === 0, "[vd best return] and no reserve is read for it, got " + cphy.reads);
+    // LBTC: cbBTC
+    eq(await ask([thinW, goodC, deepC]), { v: "sell", ret: 100 }, "C>W T>C T>U T>V T>W", "the cbBTC pool counts too");
+    // همه با هم: بهترین، و حداکثر پنج درخواستِ بیشتر
+    const all = await ask([thinW, [to3, 500, "T", fx(450, 18), U, fx(900, 6)], goodV, deepV, [to3, 500, "T", fx(450, 18), C, fx(0.009, 8)], deepC]);
+    eq(all, { v: "sell", ret: 99.9 }, "C>W T>C T>U T>V T>W V>W", "the best of all routes wins");
+    ok(all.rpc === 6, "[vd best return] at most five requests on top of the first, got " + all.rpc);
+    // HEX: واقعاً خالی → همان برچسبِ قبلی، بی‌عدد
+    const hex = await ask([dustW2]);
+    eq(hex, { v: "sell", pool: "near-empty" }, "T>C T>U T>V T>W", "a drained token stays nearly empty");
+    // راهِ دیگر بدتر است → عدد همان می‌ماند
+    eq(await ask([thinW, [to3, 500, "T", fx(1, 18), U, fx(2, 6)]]), { v: "sell", ret: 9.1 }, "T>C T>U T>V T>W", "a worse route changes nothing");
+    // هر دو استخر خالی؛ برنده‌ی دلاری هم v2 است → برچسب از ذخیره‌ی همان
+    eq(await ask([thinW.map((x, i) => (i === 5 ? fx(0.0000005, 18) : x)), [to2, null, "T", fx(5, 18), U, fx(1, 6)]]), { v: "sell", ret: 0.9, pool: "near-empty" }, "T>C T>U T>V T>W", "the label is measured on the pool that gave the better return");
+    // برنده دوجهشی ولی هنوز زیرِ ۵٪ → برچسبِ استخرِ اول سرِ جایش است
+    eq(await ask([dustW2, [to3, 500, "T", fx(5, 18), V, fx(1, 18)], deepV]), { v: "sell", ret: 0.9, pool: "near-empty" }, "T>C T>U T>V T>W V>W", "a poor two-hop return does not hide an emptied pool");
+    // مرز: ۹۰٫۰ کافی است، ۸۹٫۹ نه
+    for (const [x, n] of [[450, "T>W"], [447, "T>C T>U T>V T>W"]]) {
+      const r = await ask([[to3, 500, "T", fx(x, 18), W, fx(x / 1000, 18)]]);
+      ok(r.log === n && r.b.ret === (x === 450 ? 90 : 89.9), "[vd best return] the threshold is 90%, got " + JSON.stringify(r));
+    }
+    // خودِ VIRTUAL از خودش پرسیده نمی‌شود
+    eq(await ask([[to3, 3000, "T", fx(5, 18), W, fx(0.005, 18)]], { t: vd.VD_COUNTERS[0] }), { v: "sell", ret: 9.1 }, "V>C V>U V>W".replaceAll("V>", "T>"), "a counter token is not asked against itself");
+    // پرسشِ دوم شکست خورد (۵۰۰، JSONِ خراب، پرتاب) → همان عددِ قبلی، نه نامعلوم
+    for (const after of [() => new Response("x", { status: 500 }), () => new Response("{"), () => { throw new Error("net"); }])
+      ok(JSON.stringify((await ask([thinW, goodU], { after })).b) === JSON.stringify({ v: "sell", ret: 9.1 }), "[vd best return] a failed second question keeps the first number");
+    // کند: جواب در مهلت می‌رسد و هرچه تا آن لحظه آمده به حساب می‌آید
+    { const t = world([thinW, goodU, goodV, deepV]); let n = 0; const t0 = Date.now();
+      const slow = async (u, o) => { const b = JSON.parse(o.body), usdc = b.some((r) => r.id === 1 && adr(r.params[0].data, 1) === U); if (!usdc) await new Promise((r) => setTimeout(r, 1500)); n++; return await rpc(b); };
+      const g = await vd.fetchBetterRet(t, metaB, { ret: 9.1, src: { rpc: "https://r.example" } }, { fetchImpl: slow, deadlineAt: t0 + 500, timeoutMs: 3000 });
+      ok(g && g.ret === 100 && g.src.stage === "usdc" && Date.now() - t0 < 900, "[vd best return] slow routes never push the answer past its deadline, got " + JSON.stringify([g, Date.now() - t0])); }
+    // گذرِ ساعتی: فقط با جای کافی در بودجه؛ بعدش هنوز جای برچسب هست
+    const pass = async (used, pools) => { const t = world(pools); let n = used; const r = await mi.ogFetchVerdictDetail(t, metaB, Date.now() + 2000, env, {}, undefined, { used: () => n + Wd.rpc, capHit: () => false }); return { r, log: Wd.log.length, rpc: Wd.rpc }; };
+    const M = mi.RET_RECHECK_PASS_MAX_USED;
+    ok(M === 38 && M + 5 <= mi.NEAR_EMPTY_PASS_MAX_USED, "[vd best return] the pass limit leaves room for the label, got " + M);
+    const p1 = await pass(M - 1, [thinW, goodU]), p2 = await pass(M, [thinW, goodU]), p3 = await pass(M - 1, [dustW2, goodV.map((x, i) => (i === 5 ? 1n : x)), deepV]);
+    ok(p1.r.ret === 100 && p1.log === 4 && p2.r.ret === 9.1 && p2.log === 1, "[vd best return] the hourly pass asks only with budget to spare, got " + JSON.stringify([p1, p2]));
+    ok(p3.r.pool === "near-empty", "[vd best return] at the limit an emptied pool is still labelled, got " + JSON.stringify(p3));
+    // مهلتِ برچسب پیش از پرسش سنجیده می‌شود: پرسشِ ۳۰۰ms ِ دوم نباید استخرِ خالی را سبز کند
+    { const t = world([dustW2]); const real = globalThis.fetch;
+      globalThis.fetch = async (u, o) => { if (Wd.log.length >= 1 && Wd.log.length < 4) await new Promise((r) => setTimeout(r, 300)); return await real(u, o); };
+      const r = await mi.ogFetchVerdictDetail(t, metaB, Date.now() + 1350, env, {}, undefined, undefined); globalThis.fetch = real;
+      ok(r.v === "sell" && r.pool === "near-empty", "[vd best return] the second question must not cost a drained token its label, got " + JSON.stringify(r)); }
+    // ورودیِ ناقص → null، بی هیچ تماس؛ و صرافیِ نامشخص فقط با null ِ صریح
+    const spy = []; const sp = async () => { spy.push(1); return json([]); }, S0 = { ret: 9.1, src: { rpc: "https://r.example" } }, T9 = "0x" + "9".repeat(40);
+    for (const a of [[T9, metaB, null], [T9, metaB, { ret: 9, src: null }], [T9, null, S0], [T9, { priceUsd: null, decimals: 18 }, S0], [T9, metaB, { ret: 9, src: { rpc: "" } }]]) ok(await vd.fetchBetterRet(...a, { fetchImpl: sp }) === null, "[vd best return] bad input is null");
+    ok(await vd.fetchBetterRet(T9, metaB, S0, { fetchImpl: sp, deadlineAt: Date.now() + 300 }) === null && spy.length === 0, "[vd best return] no time or no input means no request, got " + spy.length);
+    for (const v of [undefined, "", "uniswap-v4", "nope"]) ok((await vd.fetchCounterSell(T9, vd.VD_COUNTERS[0], v, metaB, { fetchImpl: sp, rpcs: ["https://r.example"] })).v === null && spy.length === 0, "[vd best return] only an explicit null asks every exchange (" + v + ")");
+    console.log("[vd best return] a sell whose first pool returns under 90% of $100 is asked again on USDC, VIRTUAL and cbBTC straight from the chain (at most 5 requests, inside the deadline, in the hourly pass only with budget to spare): 9.1% -> 100% and 99.9%, " +
+      "a dust WETH pool no longer calls a token with a deep VIRTUAL pool nearly empty, a drained one keeps its label, a failed second question keeps the first number");
+  } finally {
+    globalThis.fetch = savedF; if (savedC === undefined) delete globalThis.caches; else globalThis.caches = savedC;
+  }
+}
+
 /* ---- [vd near-empty] برچسبِ «pool: near-empty» روی sell (۲۰ نوامبر ۲۰۲۶) ----
    تصمیمِ مالک: حکم همان "sell" می‌ماند؛ فقط وقتی ret < 5 و ذخیره‌ی ضدجفتِ استخرِ
    همان صرافی (V2/SOLIDLY) *اندازه‌گیری* شد و زیرِ ۱۰ دلار بود، pool:"near-empty"
@@ -20162,7 +20281,9 @@ console.log(fails === 0
         return N.reserves ? { id: r.id, result: "0x" + w(N.reserves[0]) + w(N.reserves[1]) + w(0) } : { id: r.id, error: { code: -32000 } };
       }
       if (to === lc(PAIR) && data === vd.SEL_TOKEN0) { N.reads.push("token0"); return { id: r.id, result: wAddr(N.token0 === "weth" ? WETH : N.token) }; }
-      // کوت‌ها
+      // کوت‌ها — استخرِ این دنیا با WETH است؛ برای ضدجفتِ دیگر جوابی نیست
+      const outWord = data.startsWith(vd.SEL_CL_UINT24) ? 1 : 4;
+      if (lc("0x" + data.slice(10 + 64 * outWord + 24, 10 + 64 * (outWord + 1))) !== WETH) return { id: r.id, result: "0x" };
       if (N.venue === "v2" && to === lc(V2ROW.to) && data.startsWith(vd.SEL_V2)) return { id: r.id, result: arr2(1, N.out) };
       if (N.venue === "solidly" && to === lc(SOLROW.to) && data.startsWith(vd.SEL_SOLIDLY)) {
         const stable = BigInt("0x" + data.slice(10 + 64 * 5, 10 + 64 * 6)) !== 0n;

@@ -10039,10 +10039,11 @@ async def check_tk_facts_live(p, errors):
 
 async def check_safety_truth(p, errors):
     """[safety truth] ۲۹ دسامبر — پنلِ ایمنی و کارتِ خروج با یک مبلغ (صد دلار) و یک مسیریاب می‌سنجند، پس یک صفحه دو عدد نمی‌گوید؛ حدسِ
-    «مالیات» و «بسته است» گفته نمی‌شود؛ و وقتی فهرستِ استخرهای توکن خوانده نشد (LBTC، زنده: ۹۹٫۹۴٪ به‌جای ۰٫۰۶٪) عدد هشدار است نه حکم،
+    «مالیات» و «بسته است» گفته نمی‌شود؛ و وقتی فهرستِ استخرهای توکن خوانده نشد (LBTC، زنده: ۹۹٫۹۴٪ به‌جای ۰٫۰۶٪) اول ضدجفت‌های رایجِ
+    شبکه از خودِ زنجیره پرسیده می‌شوند (VIRTUAL، cbBTC)، و اگر ضدجفت چیزِ دیگری بود (اینجا TAO) عدد هشدار است نه حکم،
     و صفحه خودش پنل و کارت را دوباره می‌سنجد. استخرها ساختگی‌اند (ضربِ ثابت)، مسیریاب و حساب و پنل و کارت همان کدِ سایت."""
     LB, U, W, CB = ("0xecac9c5f704e954931349da37f60e39f515c11c1", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
-                    "0x4200000000000000000000000000000000000006", "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf")
+                    "0x4200000000000000000000000000000000000006", "0x00000000000000000000000000000000000007a0")
     src = open(os.path.join(HERE, "..", "index.html"), encoding="utf-8").read()
     src = re.sub(r'const ETHERS_SRC="[^"]*";', 'const ETHERS_SRC="/stub-ethers.js";', src, count=1)
     src = re.sub(r'const ETHERS_SRI="[^"]*";', 'const ETHERS_SRI="";', src, count=1)
@@ -10050,15 +10051,17 @@ async def check_safety_truth(p, errors):
     window.Z = {T: "%s", U: "%s", W: "%s", CB: "%s", gt: "down", gtRows: null, vd: {v: "sell", ret: 0.1}, dead: null, seen: []};
     (() => { const Z = window.Z, low = x => String(x).toLowerCase(), e = (n, d) => BigInt(Math.round(n * 1e6)) * 10n ** BigInt(d) / 1000000n;
       // [توکن، ذخیره، توکن، ذخیره، شماره‌ی صرافی، یک‌طرفه؟]
-      const deep = [[Z.U, e(5e7, 6), Z.W, e(15000, 18), 0], [Z.U, e(5e7, 6), Z.CB, e(500, 8), 0]];
+      const VIRT = low(tokenBySymbol("VIRTUAL").address), BTC = low(tokenBySymbol("cbBTC").address), dust = [Z.W, e(0.002, 18), Z.T, e(0.00006, 8), 0];
+      const deep = [[Z.U, e(5e7, 6), Z.W, e(15000, 18), 0], [Z.U, e(5e7, 6), Z.CB, e(500, 8), 0], [Z.U, e(5e7, 6), VIRT, e(5e7, 18), 0], [Z.U, e(5e7, 6), BTC, e(500, 8), 0]];
       Z.worlds = { hub: [...deep, [Z.U, e(20, 6), Z.T, e(0.0002, 8), 0], [Z.W, e(30, 18), Z.T, e(1, 8), 0]],
         weth: [...deep, [Z.W, e(75, 18), Z.T, e(2.5, 8), 0]], thin: [[Z.U, e(300, 6), Z.T, e(0.003, 8), 0]],
         split: [[Z.U, e(1500, 6), Z.T, e(0.015, 8), 0], [Z.U, e(1400, 6), Z.T, e(0.014, 8), 1]],
         oneway: [[Z.U, e(1e6, 6), Z.T, e(10, 8), 0, Z.U]], none: deep,
-        lbtc: [...deep, [Z.W, e(0.002, 18), Z.T, e(0.00006, 8), 0], [Z.CB, e(25, 8), Z.T, e(25, 8), 0]] };
+        lbtc: [...deep, dust, [Z.CB, e(25, 8), Z.T, e(25, 8), 0]],
+        virt: [...deep, dust, [VIRT, e(2e5, 18), Z.T, e(2, 8), 0]], btc: [...deep, dust, [BTC, e(1, 8), Z.T, e(1, 8), 0]] };
       Z.pools = Z.worlds.lbtc; window.__STUB_CODE_OF__ = {[Z.T]: "0x60806040526000"};   // قراردادِ بی‌تابعِ خطرناک و بی‌مالک: حکمِ کلی فقط از فروش بیاید
       const mc = multicall, hex = v => "0x" + [...new TextEncoder().encode(JSON.stringify({ret: v}))].map(x => x.toString(16).padStart(2, "0")).join("");
-      multicall = async c => c.length === 1 && low(c[0].target) === Z.T ? [{ok: false, data: "0x"}] : c.length === 2 && low(c[0].target) === Z.CB ? [{ok: true, data: hex(["cbBTC"])}, {ok: true, data: hex([8])}] : mc(c);
+      multicall = async c => c.length === 1 && low(c[0].target) === Z.T ? [{ok: false, data: "0x"}] : c.length === 2 && low(c[0].target) === Z.CB ? [{ok: true, data: hex(["TAO"])}, {ok: true, data: hex([8])}] : mc(c);
       const rows = [{relationships: {dex: {data: {id: "aerodrome-slipstream"}}, base_token: {data: {id: "base_" + Z.T}}, quote_token: {data: {id: "base_" + Z.CB}}}, attributes: {reserve_in_usd: "2558450"}}];
       gtJson = async url => { if (Z.gt === "404") throw Object.assign(new Error("x"), {gtPermanent: true, gtStatus: 404}); if (Z.gt === "down" || !low(url).includes(Z.T + "/pools")) throw new Error("gt 429"); return {data: Z.gtRows || rows}; };
       const vk = v => [v.dex.id, v.feeTier, v.tickSpacing, v.stable].join();
@@ -10141,7 +10144,13 @@ async def check_safety_truth(p, errors):
             assert no["t"]["unknown"] is True, "[safety truth] no route while the pool list is unread is unknown (%s): %s" % (w, no)
         # ۳) LBTC: فهرستِ استخرها خوانده نشد → عدد می‌ماند، حکم نه
         up = await run("lbtc", "{vd: {v: 'sell', ret: 0.1}}")
-        assert same(up) and up["t"]["roundTrip"] < 1 and has(up, "ok:Sellable") and up["top"] == "sell", "[safety truth] with the pool list read, the route goes through cbBTC: %s" % up
+        assert same(up) and up["t"]["roundTrip"] < 1 and has(up, "ok:Sellable") and up["top"] == "sell", "[safety truth] with the pool list read, the route goes through the real pair: %s" % up
+        # ضدجفتِ رایج: بی‌جوابِ GT هم مسیرِ درست پیدا می‌شود، در پنل، کارت و خودِ کوتِ سواپ (زنده: LUNA، LBTC)
+        for w in ("virt", "btc"):
+            c = await run(w, "{gt: 'down', vd: {v: 'sell', ret: 0.1}}")
+            assert same(c) and c["t"]["roundTrip"] < 1 and has(c, "ok:Sellable") and not c["unread"] and BETTER not in c["note"] and c["top"] == "sell", "[safety truth] a common pair is found without the price service (%s): %s" % (w, c)
+        hop = await pg.evaluate("async () => { const S = tokenBySymbol('USDC'), T = BASE_TOKENS.find(t => t.address.toLowerCase() === Z.T), out = []; Z.pools = Z.worlds.virt; for (Z.gt of ['down', 'up']) { counterMidCache.delete(Z.T); const st = newStats(), f = await findRoutes(S, T, 100000000n, st); out.push([f.routes[0].hops.map(h => h.tokenOut.symbol).join('>'), st.attempted > 0 && [...new Set(Z.seen.map(x => x[1]))].length]); Z.seen = []; } return out; }")
+        assert hop[0][0] == "VIRTUAL>LBTC" and hop[1][0] != hop[0][0], "[safety truth] the common pairs are asked only while the price service is silent: %s" % hop
         for name, o in (("price service down", "{gt: 'down', vd: {v: 'sell', ret: 0.1}}"), ("v4 list down", "{v4: false, rows: [], vd: {v: 'sell', ret: 0.1}}"), ("a few quotes lost", "{dead: a => a === Z.CB, vd: {v: 'sell', ret: 0.1}}")):
             x = await run("lbtc", o)
             assert same(x) and x["t"]["roundTrip"] > 90 and x["t"]["partial"] is True, "[safety truth] %s: %s" % (name, x)
@@ -10209,6 +10218,7 @@ async def check_safety_truth(p, errors):
             await pg.close()
         assert not errs, "[safety truth] page errors: %s" % errs
         print("[safety truth] panel and exit card quote the same $100 through the same route finder: equal numbers for a thin USDC pool next to a deep WETH pool (%.2f%%), WETH only, thin everywhere (%.1f%%, no tax claim) and a split order; no sell route is not a silent network; "
+              "a token paired with VIRTUAL or cbBTC is routed even while the price service is silent; "
               "with the pool list unread (price service or v4 list) a %.1f%% loss is a warning on both, the server's measured verdicts stay, and the page measures both again by itself, but not after the user typed or during a swap; a trading switch is only said to exist"
               % (r["hub"]["card"], r["thin"]["card"], x["t"]["roundTrip"]))
     finally:
