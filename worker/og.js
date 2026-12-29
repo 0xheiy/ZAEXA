@@ -132,6 +132,13 @@ function dsAmountPrice(rows) {
   }
   return top;
 }
+/* ۲۹ دسامبر — DexScreener جواب داده و در هیچ استخری از این توکن (با هر ضدجفتی) پولی نمی‌بیند: فهرستِ خالی، یا هر جفت زیرِ
+   ۲۰ دلار (نقدینگیِ هر دو طرف؛ یعنی دو برابرِ آستانه‌ی «near-empty»ِ یک طرف). جفتِ بی‌عددِ نقدینگی یعنی نمی‌دانیم → false.
+   این به‌تنهایی حکم نیست؛ فقط اجازه می‌دهد زنجیره پرسیده شود (fetchDrainedPool در verdict.js). */
+export const DS_DRY_MAX_USD = 20;
+export function dsDry(pairs) {
+  return Array.isArray(pairs) && pairs.every((p) => p && p.liquidity && typeof p.liquidity.usd === "number" && p.liquidity.usd < DS_DRY_MAX_USD);
+}
 export function pickDsMeta(pairs, addr, chain) {
   if (!Array.isArray(pairs) || typeof addr !== "string" || (chain !== "base" && chain !== "solana")) return null;
   const same = (a) => typeof a === "string" &&

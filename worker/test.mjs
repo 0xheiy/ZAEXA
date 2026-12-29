@@ -16374,6 +16374,191 @@ function stripAllowedWording(t) {
       + "the price is never displayed; healthy source, hourly pass, Robinhood and Solana unchanged; ?probe=1 says where the amount came from");
   }
 
+  // ---------- [ds dry] ----------
+  /* ۲۹ دسامبر — هیچ منبعی قیمت نمی‌دهد و DexScreener هم پولی در استخرها نمی‌بیند: جوابِ زنده‌ی همان روز برای HEX و PATOSHI فهرستِ
+     خالی بود و برای ۲۲ توکنِ دیگر یک جفتِ uniswap v2 با نقدینگیِ ۰ تا ۰٫۰۵ دلار. دنیای ساختگی استخرِ واقعی دارد (ضربِ ثابت، فقط
+     برای جفتِ خودش) و مبلغ را از خودِ calldata می‌خواند. عرضه ۱۰^۱۲ توکن؛ اتر ۱۵۵۰ دلار. */
+  {
+    const V = await import("./verdict.js"), { dsDry, DS_DRY_MAX_USD } = await import("./og.js");
+    const lc = (x) => String(x).toLowerCase(), w = (n) => BigInt(n).toString(16).padStart(64, "0"), ETH = 1550, SUPPLY = 10n ** 30n;
+    const word = (d, i) => d.slice(10 + 64 * i, 10 + 64 * (i + 1)), adr = (d, i) => "0x" + word(d, i).slice(24), num = (d, i) => BigInt("0x" + word(d, i));
+    const W = lc(V.WETH_ADDR), U = lc(V.USDC_ADDR), row = (id) => V.VD_VENUES.find((r) => r.id === id);
+    const FACT = "0x" + "fa".repeat(20), PAIR = "0x" + "aa".repeat(20), wei = (usd) => BigInt(Math.round(usd / ETH * 1e18)), usdc = (usd) => BigInt(Math.round(usd * 1e6));
+    const J = (x, status = 200) => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json" } });
+    /* p (و p2، استخرِ دوم): { via: صرافیِ V2 یا aerodrome, c: ضدجفت, rc: ذخیره‌ی ضدجفت, rt: ذخیره‌ی توکن } و v3: [[ضدجفت، پولی که برای هر فروش می‌دهد]]
+       bad(مرحله، شماره‌ی همان مرحله) → پاسخِ خرابِ کلِ درخواست؛ lag(…) → جوابِ درست ولی با این‌قدر میلی‌ثانیه تأخیر؛
+       rowErr(مرحله) → کدِ خطای یکی از ردیف‌ها */
+    let D = null, seq = 0;
+    const stageOf = (b) => { const d = b[0].params[0].data; if (b[0].id !== 0) return d === V.SEL_TOTAL_SUPPLY ? "supply" : "read";
+      const v3 = b.find((r) => r.id !== 0 && lc(r.params[0].to) === lc(row("uniswap-v3").to)); return !v3 ? "near" : adr(v3.params[0].data, 1) === W ? "restW" : "restU"; };
+    const chain = async (u, o) => {
+      const b = JSON.parse(o.body), st = Array.isArray(b) ? stageOf(b) : "single"; D.log.push(st);
+      const nth = D.log.filter((x) => x === st).length, broken = D.bad && D.bad(st, nth, o), lag = D.lag && D.lag(st, nth);
+      if (broken) return await broken;
+      if (lag) await new Promise((r) => setTimeout(r, lag));
+      const hurt = D.rowErr && D.rowErr(st);
+      return J(b.map((r, i) => {
+        const d = r.params[0].data, to = lc(r.params[0].to), p = D.p, no = { id: r.id, error: { code: 3, message: "execution reverted", data: "0x" } }, yes = (x) => ({ id: r.id, result: "0x" + x });
+        if (hurt && i === b.length - 1) return hurt.result === undefined ? { id: r.id, error: hurt } : { id: r.id, result: hurt.result };
+        if (r.id === 0) return D.deadCanary && D.deadCanary(st) ? { id: 0, error: { code: 3 } } : yes(w(Math.round(ETH * 0.01 * 1e6)) + w(0).repeat(3));
+        if (d === V.SEL_TOTAL_SUPPLY) return D.supply === undefined ? yes(w(SUPPLY)) : { id: r.id, result: D.supply };
+        if (d === V.SEL_ROUTER_FACTORY) return yes(w(FACT));
+        if (d.startsWith(V.SEL_V2_GET_PAIR)) return yes(w(adr(d, 1) === p.c ? PAIR : 0));
+        if (d.startsWith(V.SEL_SOLIDLY_GET_POOL)) return yes(w(adr(d, 1) === p.c && num(d, 2) === 0n ? PAIR : 0));
+        if (d === V.SEL_TOKEN0) return yes(w(p.c));
+        if (d === V.SEL_GET_RESERVES) return yes(w(p.rc) + w(p.rt) + w(0));
+        const v2 = d.startsWith(V.SEL_V2), sol = d.startsWith(V.SEL_SOLIDLY);
+        if (v2 || sol) {
+          const amt = num(d, 0), at = [p, D.p2].find((x) => x && to === lc(row(x.via).to) && adr(d, 4) === x.c && !(sol && num(d, 5) !== 0n)), out = at ? at.rc * amt / (at.rt + amt) : null;
+          D.amounts.add(String(amt));
+          if (out == null) return sol ? yes(w(0x20) + w(2) + w(amt) + w(0)) : no;     // Solidly بی‌استخر صفر می‌دهد، V2 ریوِرت
+          return yes(w(0x20) + w(2) + w(amt) + w(out));
+        }
+        const v3 = to === lc(row("uniswap-v3").to) && num(d, 3) === 3000n && (D.v3 || []).find((x) => x[0] === adr(d, 1));
+        return v3 ? yes(w(v3[1]) + w(0).repeat(3)) : no;
+      }));
+    };
+    const pairs = (t, liq) => liq.map((usd) => ({ chainId: "base", dexId: "uniswap", labels: ["v2"], baseToken: { address: t, name: "Drained", symbol: "DRY" }, quoteToken: { symbol: "WETH" }, ...(usd >= 1000 ? {} : { priceUsd: "0.0001" }),
+      ...(usd === undefined ? {} : { liquidity: { usd, base: 1, quote: 0 } }) }));   // پولدارِ بی‌قیمت: مبلغِ [ds amount] ساخته نمی‌شود، ولی خالی هم نیست
+    // یک درخواستِ /vd برای توکنی تازه؛ liq: فهرستِ نقدینگی‌های DexScreener ([] = نمی‌شناسد)
+    const dry = { via: "uniswap-v2", c: W, rc: wei(0.0008), rt: SUPPLY * 9n / 10n };
+    const ask = async (d, liq = [], { q = "", gt = limited, ds, addr, e = envK } = {}) => {
+      const t = addr || "0x" + (0xd4100000 + ++seq).toString(16).padStart(40, "0");
+      D = { log: [], amounts: new Set(), p: dry, ...d };
+      _cgKeyDownUntil(0);
+      const b = await withFetch((u, o) => (isDs(u) ? (ds ? ds(t) : J(pairs(t, liq))) : isCg(u) || isGt(u) ? gt() : u.includes("/ds/") ? D.relay(t) : u.includes("relay.example") ? limited() : chain(u, o)), async () =>
+        await (await call("/vd/" + t + q, { headers: { "cf-connecting-ip": "192.0.2." + (150 + seq % 100) } }, e)).json());
+      const { ms, ...rest } = b;
+      return { b: rest, log: D.log.join(" "), t };
+    };
+    const FULL = "supply near read read read restW restU", NEAR = { v: "sell", pool: "near-empty" }, GT429 = { v: null, why: "meta:429" }, NOAMT = { v: null, why: "no-amount" };
+    const eq = (r, b, log, msg) => ok(JSON.stringify(r.b) === JSON.stringify(b) && (log === null || r.log === log), "[ds dry] " + msg + ", got " + JSON.stringify(r));
+
+    // ۱) HEX: DexScreener نمی‌شناسد؛ Seek، XCHAT، …: می‌شناسد و صفر می‌نویسد. هر دو از خودِ زنجیره → near-empty، بی ret
+    eq(await ask({}), NEAR, FULL, "a drained token nobody prices is called nearly empty from the chain itself");
+    ok([...D.amounts].join() === String(SUPPLY / 100n), "[ds dry] the amount is 1% of the supply, got " + [...D.amounts]);
+    eq(await ask({}, [0]), NEAR, FULL, "a pair listed with zero liquidity takes the same path");
+    eq(await ask({ p: { ...dry, c: U, rc: usdc(0.05) } }, [0.05]), NEAR, FULL, "a drained USDC pool counts too");
+    eq(await ask({ p: { ...dry, via: "aerodrome" } }, []), NEAR, "supply near read read restW restU", "and a drained Solidly pool (its factory needs one read less)");
+    // مرزِ ذخیره: ۹٫۹۸ دلار خالی است، ۱۰ دلار نه، و بعد از آن چیزی پرسیده نمی‌شود
+    eq(await ask({ p: { ...dry, rc: wei(9.98) } }, [19.9]), NEAR, FULL, "$9.98 in the pool is nearly empty");
+    eq(await ask({ p: { ...dry, rc: wei(10.01) } }, [19.9]), NOAMT, "supply near read read read", "$10.01 in the pool is not, and nothing more is asked");
+
+    // ۲) LUNA و GAME: استخرِ v2ِ خالی کنارِ استخرِ v3ِ پولدار → هیچ برچسبی
+    for (const [name, v3] of [["WETH", [[W, wei(23.5)]]], ["USDC", [[U, usdc(42.5)]]]]) eq(await ask({ v3 }), GT429, FULL, "a v3 pool with money in " + name + " forbids the label");
+    // مرز: ۱٪ِ عرضه ده سنت = کلِ عرضه حداکثر ده دلار
+    eq(await ask({ v3: [[U, usdc(0.1)]] }), GT429, FULL, "ten cents for 1% of the supply is money");
+    eq(await ask({ v3: [[U, usdc(0.099)], [W, wei(0.099)]] }), NEAR, FULL, "less than ten cents is dust");
+    // استخرِ خواندنیِ دوم: برنده (۹ دلار، توکنِ کم) خالی است ولی دومی ۵۰۰ دلار دارد و فقط چون پر از توکن است کوتِ کمتری می‌دهد
+    const nine = { ...dry, rc: wei(9), rt: SUPPLY / 1000n };
+    eq(await ask({ p: nine, p2: { via: "baseswap", c: W, rc: wei(500), rt: SUPPLY * 9n / 10n } }), GT429, FULL, "money in a second V2 pool forbids the label");
+    eq(await ask({ p: nine, p2: { via: "baseswap", c: W, rc: wei(0.5), rt: SUPPLY * 9n / 10n } }), NEAR, FULL, "a second emptied pool does not");
+
+    // ۳) استخرِ خواندنی کوت نمی‌دهد (توکنِ تازه‌ای که فقط v3 یا v4 دارد) → نامعلوم با دو درخواستِ سبک
+    eq(await ask({ p: null, v3: [[W, 5n]] }), GT429, "supply near", "a token without a V2 or Solidly pool stays unknown after two small requests");
+    for (const supply of ["0x", "0x" + w(0), "0x" + w(99)]) eq(await ask({ supply }), GT429, "supply", "totalSupply() = " + supply.slice(0, 12) + " (no token, or nothing to sell) ends there");
+
+    // ۴) «نتوانستیم بپرسیم» هرگز «پولی نیست» نمی‌شود. اندپوینتِ اول جواب نداد → دومی؛ بعد از اولین کوت، هر شکست = نامعلوم
+    const e500 = () => new Response("x", { status: 500 }), R429 = { code: 429, message: "compute units per second" };
+    eq(await ask({ bad: (st, n) => st === "supply" && n === 1 && e500() }), NEAR, "supply " + FULL, "a silent first endpoint is replaced by the second");
+    eq(await ask({ bad: (st, n) => st === "near" && n === 1 && e500() }), NEAR, "supply near " + FULL, "also when it drops the quotes");
+    eq(await ask({ bad: () => e500() }), GT429, "supply supply", "all endpoints down is unknown");
+    for (const st of ["read", "restW", "restU"]) eq(await ask({ bad: (x) => x === st && e500() }), GT429, null, "a failed '" + st + "' request is unknown, never nearly empty");
+    for (const st of ["near", "restW", "restU"]) {
+      eq(await ask({ rowErr: (x) => x === st && R429 }), GT429, null, "one unanswered row in '" + st + "' (rate limit inside the batch) is unknown");
+      eq(await ask({ rowErr: (x) => x === st && { result: "0x1234" } }), GT429, null, "one unreadable row in '" + st + "' is unknown");
+      eq(await ask({ deadCanary: (x) => x === st }), GT429, null, "a dead control quote in '" + st + "' is unknown");
+    }
+    eq(await ask({ rowErr: () => ({ code: -32000 }) , bad: (st) => st === "supply" && J([{ jsonrpc: "2.0", id: 1, result: "0x" + w(SUPPLY) }]) }), GT429, null, "a refused reserves read is unknown too");
+
+    // ۵) فقط وقتی خودِ DexScreener گفته پولی نیست. جفتِ پولدار، نقدینگیِ نانوشته یا جوابِ نیامده → هیچ تماسِ زنجیره
+    for (const [name, liq] of [["$20", [20]], ["a rich second pair", [0, 5e5]], ["no liquidity number", [0, undefined]]]) eq(await ask({}, liq), NOAMT, "", name + " in the DexScreener list → no chain call");
+    for (const [name, ds] of [["500", e500], ["429", () => J([], 429)], ["a throw", () => { throw new TypeError("down"); }], ["an object", () => J({ pairs: [] })], ["broken JSON", () => new Response("[")]])
+      eq(await ask({}, [], { ds }), GT429, "", "DexScreener answered " + name + " → we do not know, so no chain call");
+    ok(dsDry([]) && dsDry([{ liquidity: { usd: 0 } }]) && dsDry([{ liquidity: { usd: 19.99 } }]) && [null, undefined, {}, "x", [null], [{}], [{ liquidity: {} }], [{ liquidity: { usd: "0" } }], [{ liquidity: { usd: NaN } }], [{ liquidity: { usd: 20 } }]].every((x) => !dsDry(x)),
+       "[ds dry] an empty list or numbers under $20, nothing else");
+    ok(DS_DRY_MAX_USD === 2 * V.VD_NEAR_EMPTY_USD, "[ds dry] both sides of a pool: twice the one-sided label threshold");
+    ok(ethers.id("totalSupply()").slice(0, 10) === V.SEL_TOTAL_SUPPLY, "[ds dry] totalSupply() selector recomputed with ethers");
+    // رله: جوابِ خالی‌اش وقتی تماسِ مستقیم شکست بخورد کافی است؛ جوابِ مستقیمِ پولدار برنده است
+    const envRl = { ...envK, GT_RELAY_URL: "https://relay.example", GT_RELAY_KEY: "k" }, relay = () => J([]);
+    eq(await ask({ relay }, [], { e: envRl, ds: e500 }), NEAR, FULL, "the relay's empty list is enough when the direct call fails");
+    eq(await ask({ relay }, [5e5], { e: envRl }), NOAMT, "", "a rich pair in the direct answer wins over the relay's empty list");
+
+    // ۶) مهلت: هیچ درخواستی بعد از آن شروع نمی‌شود و جواب از آن رد نمی‌شود
+    const hang = (o, ms) => new Promise((res, rej) => { const k = setTimeout(() => res(null), ms); o.signal.addEventListener("abort", () => { clearTimeout(k); rej(new DOMException("aborted", "AbortError")); }); });
+    const direct = async (d, left) => { D = { log: [], amounts: new Set(), p: dry, ...d }; const t0 = Date.now(); const r = await V.fetchDrainedPool("0x" + "d4".repeat(20), { fetchImpl: chain, deadlineAt: t0 + left, rpcs: ["https://a.example", "https://b.example"] }); return { r, log: D.log.join(" "), ms: Date.now() - t0 }; };
+    let z = await direct({}, 2000);
+    ok(z.r === "near-empty" && z.log === FULL, "[ds dry] control: enough time, got " + JSON.stringify(z));
+    z = await direct({}, 390);
+    ok(z.r === null && z.log === "", "[ds dry] no time: nothing is asked, got " + JSON.stringify(z));
+    for (const [slow, log] of [["supply", "supply"], ["near", "supply near"], ["read", "supply near read"], ["restW", FULL]]) {
+      z = await direct({ bad: (st, n, o) => st === slow && n === 1 && hang(o, 5000) }, 700);
+      ok(z.r === null && z.log === log && z.ms < 900, "[ds dry] a silent '" + slow + "' never passes the deadline, got " + JSON.stringify(z));
+    }
+    for (const [late, nth, log] of [["supply", 1, "supply"], ["read", 3, "supply near read read read"]]) {
+      z = await direct({ lag: (st, n) => st === late && n === nth && 350 }, 700);
+      ok(z.r === null && z.log === log, "[ds dry] too late for the next question after '" + late + "' means unknown, got " + JSON.stringify(z));
+    }
+
+    // ۷) کش: برچسب کنارِ حکم می‌ماند و درخواستِ بعدی به زنجیره نمی‌رود؛ نامعلوم هرگز کش نمی‌شود
+    const shelf = new Map();
+    globalThis.caches = { default: { match: async (r) => { const v = shelf.get(r.url); return v ? v.clone() : undefined; }, put: async (r, v) => { shelf.set(r.url, v); } } };
+    try {
+      const bad = await ask({ bad: (st) => st === "restU" && e500() }); eq(bad, GT429, null, "unknown first");
+      eq(await ask({}, [], { addr: bad.t }), NEAR, FULL, "the next request asks again");
+      eq(await ask({}, [], { addr: bad.t }), NEAR, "", "and its answer is cached with the label");
+    } finally { delete globalThis.caches; }
+
+    // ۸) GT سالم → این مسیر نیست؛ گذرِ ساعتی و سولانا هرگز
+    const well = await ask({}, [], { gt: gtBody });
+    ok(!("pool" in well.b) && D.log.length > 0 && !D.log.includes("supply") && log.every((l) => !isDs(l.u)), "[ds dry] a healthy price source never takes this path, got " + JSON.stringify(well));
+    await withFetch(() => { throw new Error("no call expected"); }, async () => {
+      const r = await idx.ogFetchVerdictDetail("0x" + "d5".repeat(20), null, Date.now() + 2000, envK, {}, "meta:429", { used: () => 0, capHit: () => false });
+      ok(r.v === null && r.why === "meta:429" && log.length === 0, "[ds dry] the hourly pass hands no flag over, so it costs nothing there, got " + JSON.stringify([r, log.length]));
+    });
+    _cgKeyDownUntil(0); D = { log: [], amounts: new Set(), p: dry };
+    await withFetch((u, o) => (isDs(u) ? J([]) : isCg(u) || isGt(u) ? limited() : chain(u, o)), async () => {
+      const r = await (await call("/vd/" + SOLM, ipH(), envK)).json();
+      ok(r.v === null && !D.log.includes("supply"), "[ds dry] Solana never takes it, got " + JSON.stringify([r, D.log]));
+    });
+
+    const flag = async (a, ds) => { _cgKeyDownUntil(0); return await withFetch((u) => (isDs(u) ? ds() : limited()), () => idx.ogFetchMetaDetail(a, envK)); };
+    ok((await flag(USDC, () => J([]))).dry === true && (await flag(SOLM, () => J([]))).dry === false && (await flag(USDC, e500)).dry === false, "[ds dry] the flag is Base only, and only from an answered request");
+
+    // ۹) صفحه، ربات، کارت و ابزارِ تشخیص همان را می‌بینند
+    globalThis.caches = { default: { match: async () => undefined, put: async (r, v) => { shelf.set(r.url, v); } } };
+    try {
+      shelf.clear(); _cgKeyDownUntil(0); D = { log: [], amounts: new Set(), p: dry };
+      const pg = "0x" + "d7".repeat(20), of = () => [...shelf].filter(([k]) => k.includes("zaexa-verdict")).map(([, v]) => v);
+      await withFetch((u, o) => (isDs(u) ? J([]) : isCg(u) || isGt(u) ? limited() : chain(u, o)), async () => {
+        const res = await call("/t/" + pg, ipH(), envK); await res.text();
+        for (let i = 0; i < 40 && !of().length; i++) await new Promise((r) => setTimeout(r, 25));   // حکمِ صفحه جدا از بدنه می‌رسد
+        ok(res.status === 200 && of().length === 1 && (await of()[0].clone().json()).pool === "near-empty", "[ds dry] the token page asks the chain too, got " + D.log.join(" "));
+      });
+    } finally { delete globalThis.caches; }
+    _cgKeyDownUntil(0); D = { log: [], amounts: new Set(), p: dry };
+    const card = "0x" + "d6".repeat(20), world = (liq) => (u, o) => (isDs(u) ? J(pairs(card, liq)) : isCg(u) || isGt(u) ? limited() : chain(u, o));
+    await withFetch(world([0]), async () => {
+      const r = await idx.tokenVerdict(card, envK, { waitUntil() {} }, Date.now() + 2000);
+      ok(r.v === "sell" && r.pool === "near-empty" && r.symbol === "DRY" && r.ret === undefined, "[ds dry] the bot gets the same answer, got " + JSON.stringify(r));
+      const png = await call("/og/t/" + card + ".png", ipH(), envK);
+      ok(png.status === 200 && /max-age=900/.test(png.headers.get("cache-control")), "[ds dry] the preview card carries a verdict, got " + png.headers.get("cache-control"));
+    });
+    await withFetch(world([30]), async () => {
+      const png = await call("/og/t/" + card + ".png", ipH(), envK);
+      ok(png.status === 200 && /max-age=60\b/.test(png.headers.get("cache-control")), "[ds dry] control: without the flag the card has none, got " + png.headers.get("cache-control"));
+    });
+    let pr = (await ask({}, [], { q: "?probe=1" })).b;
+    ok(pr.v === null && pr.dry === "near-empty", "[ds dry] ?probe=1 shows what the chain said, got " + JSON.stringify(pr).slice(0, 160));
+    pr = (await ask({ v3: [[W, wei(23.5)]] }, [], { q: "?probe=1" })).b;
+    ok(pr.dry === "unproven", "[ds dry] ?probe=1 says when it proved nothing, got " + JSON.stringify(pr).slice(0, 160));
+    pr = (await ask({}, [5e5], { q: "?probe=1" })).b;
+    ok(!("dry" in pr), "[ds dry] and is silent when the question was never asked");
+    _cgKeyDownUntil(0);
+    console.log("[ds dry] nobody prices the token and DexScreener itself sees no money in any pool (empty list, or every pair under $20): /vd sells 1% of the supply on the chain; the best V2 or Solidly pool holds under $10 and every other exchange pays under ten cents → sell + near-empty, no return number; "
+      + "a v3 pool with money, $10 in the pool, an unread row, a dead control, a failed request, no time or a silent DexScreener → unknown as before and never cached; healthy source, hourly pass and Solana untouched; bot, preview card and ?probe=1 agree");
+  }
+
   // ---------- [vd src] ----------
   {
     const dsOk = () => new Response("[]", { status: 200 });

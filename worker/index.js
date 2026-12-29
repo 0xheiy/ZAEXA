@@ -212,7 +212,7 @@ async function gtUpstream(rest, env, opts) {
   return { res, src: "gt" };
 }
 
-import { ogTags, ogTitle, pickTokenMeta, pickDsMeta, pickCmcMeta, ogBig } from "./og.js";
+import { ogTags, ogTitle, pickTokenMeta, pickDsMeta, dsDry, pickCmcMeta, ogBig } from "./og.js";
 import { pageVd, tokenSeo, ogGuarded } from "./tokseo.js";
 import { tokFacts, readTokenShardEntries, sitemapKeep, SITEMAP_MIN_DAYS, SITEMAP_FRESH_DAYS, SITEMAP_SHARD_KEEP, IDX_SHARDS as TIDX_SHARDS, idxPassStep, SOL_CHIP_INNER, RH_CHIP_INNER } from "./tokfacts.js";
 import { ogImageResponse } from "./og-image.js";
@@ -221,7 +221,7 @@ import { badgesRoute, runBadgesPass, baseRpcList, BADGES_CRON } from "./badges.j
 import { tokenCardPng, renderable, logoFromJpeg } from "./og-token.js";
 import { logoResponse } from "./logo-image.js";
 import { isFaviconPath, faviconResponse } from "./favicon-images.js";
-import { measureNearEmpty, VD_NEAR_EMPTY_RET_PCT, fetchVerdict, fetchBetterRet, VD_RET_RECHECK_PCT, fetchCounterSell, poolDirectedProof, v4OneWayProof, oneWayCounterFor, VD_VENUES, VD_RPCS, VD_V4_STAGE_COUNTERS,
+import { measureNearEmpty, VD_NEAR_EMPTY_RET_PCT, fetchVerdict, fetchBetterRet, fetchDrainedPool, VD_RET_RECHECK_PCT, fetchCounterSell, poolDirectedProof, v4OneWayProof, oneWayCounterFor, VD_VENUES, VD_RPCS, VD_V4_STAGE_COUNTERS,
   WETH_ADDR, USDC_ADDR, sellAmountFrom, canaryCall, canaryUsdPerEth, VD_MAX_ENDPOINTS } from "./verdict.js";
 import { fetchVerdictRh, RH_VD } from "./verdict_rh.js";
 import {
@@ -792,7 +792,8 @@ async function ogFetchMetaDetail(addr, env, chainKey, asn) {
      ۲۹ دسامبر — چکِ فروشِ Base با همین متا هم اجرا می‌شود: dsAmountMeta. */
   if (!out.meta && out.why !== "meta:timeout") {
     const ds = await dsFetchMeta(addr, ck, env);   // robinhood: dsFetchMeta فقط base/solana را می‌شناسد → null
-    if (ds) return { meta: ds, why: null };
+    if (ds.meta) return { meta: ds.meta, why: null, dry: ds.dry };
+    out.dry = ds.dry; // متا نیست ولی DexScreener جواب داده که استخری نمی‌شناسد (HEX)
   }
   return out;
 }
@@ -827,8 +828,11 @@ async function dsAmountMeta(addr, meta, env, deadlineAt) {
    یا نمی‌شود فهمید؛ در هر دو حال «برای صد دلار مسیرِ فروش هست» را نسنجیده‌ایم. */
 export const DS_AMT_MIN_RET_PCT = 20;
 
+// → { meta, dry }؛ dry فقط روی Base و فقط وقتی خودِ DexScreener جواب داده (dsDry). هر شکست → { meta: null, dry: false }
 async function dsFetchMeta(addr, chain, env) {
-  if (chain !== "base" && chain !== "solana") return null;
+  let out = { meta: null, dry: false };
+  if (chain !== "base" && chain !== "solana") return out;
+  const read = (pairs) => ({ meta: pickDsMeta(pairs, addr, chain), dry: chain === "base" && dsDry(pairs) });
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), OG_TIMEOUT_MS);
   try {
@@ -840,17 +844,17 @@ async function dsFetchMeta(addr, chain, env) {
         const r = await fetch(rl.base + "/ds/" + path,
           { headers: { accept: "application/json", "x-zaexa-relay": rl.key }, signal: ac.signal });
         if (r.ok) {
-          const m = pickDsMeta(await r.json(), addr, chain);
-          if (m) return m;
+          out = read(await r.json());
+          if (out.meta) return out;
         }
-      } catch (e) { if (ac.signal.aborted) return null; }
+      } catch (e) { if (ac.signal.aborted) return out; }
     }
     const up = await fetch("https://api.dexscreener.com/" + path,
       { headers: { accept: "application/json" }, signal: ac.signal });
-    if (!up.ok) return null;
-    return pickDsMeta(await up.json(), addr, chain);
+    if (!up.ok) return out;
+    return read(await up.json());
   } catch (e) {
-    return null;
+    return out;
   } finally {
     clearTimeout(timer);
   }
@@ -1797,8 +1801,11 @@ function withPoolLabel(obj, on) {
   if (on) obj.pool = "near-empty";
   return obj;
 }
-async function ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx, metaWhy, meterHooks) {
-  if (!meta) return { v: null, why: typeof metaWhy === "string" ? metaWhy : "internal" }; // بدونِ متادیتا حتی یک تلاش هم لازم نیست
+/* dry (۲۹ دسامبر، از ogFetchMetaDetail): GeckoTerminal جواب نداده و DexScreener در هیچ استخری پولی نمی‌بیند، پس مبلغِ «صد دلار»
+   ساختنی نیست. فقط یک پرسش می‌ماند، از خودِ زنجیره: استخرش واقعاً خالی است؟ (fetchDrainedPool). بله → "sell" با همان برچسبِ
+   near-empty، بی ret؛ هر چیزِ دیگر → همان نامعلومِ قبلی با همان why. گذرِ ساعتی dry نمی‌دهد. */
+async function ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx, metaWhy, meterHooks, dry) {
+  if (!meta && dry !== true) return { v: null, why: typeof metaWhy === "string" ? metaWhy : "internal" }; // بدونِ متادیتا حتی یک تلاش هم لازم نیست
   const chain = chainOf(addr);
   if (chain === "solana") {
     /* ⚠️ اینجا toLowerCase نمی‌شود — mint سولانا حساسِ به حروف است،
@@ -1823,6 +1830,12 @@ async function ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx, metaWhy, m
   const raw = await cachedVerdict(
     "/v1/" + network + "/" + addr.toLowerCase(),
     async () => {
+      if (dry === true) {
+        baseWhy = metaWhy || "no-amount";
+        if (await fetchDrainedPool(addr, { deadlineAt, fetchImpl: fetch, rpcs: baseRpcsFor(env) }) !== "near-empty") return null;
+        cacheOut.pool = "near-empty";
+        return "sell";
+      }
       /* کلیدهای واقعیِ v4 — فقط داخلِ خودِ computeFn خوانده می‌شوند، نه
          بیرون از cachedVerdict: یک ضربه‌ی کش اصلاً به آن‌ها نیازی ندارد، پس
          این‌جا خواندنِ KV و برنامه‌ریزیِ ایندکس هر دو فقط وقتی واقعاً اتفاق
@@ -2857,11 +2870,11 @@ async function ogTokenRoute(request, url, env, ctx, addr) {
     }
     if (!rateOk(request, "og", RL_LIMIT, RL_WINDOW_MS)) return ogGenericFallback(request, url);
     const deadlineAt = Date.now() + OG_BUDGET_MS;
-    const { meta } = await ogFetchMetaDetail(addr, env);
+    const { meta, dry } = await ogFetchMetaDetail(addr, env);
     if (!meta || !meta.symbol || !renderable(meta.symbol)) return ogGenericFallback(request, url);
     const chain = chainKey === "solana" ? "Solana" : "Base";
     const [vd, lg] = await Promise.all([
-      ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx).catch(() => null),
+      ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx, undefined, undefined, dry).catch(() => null),
       ogFetchLogo(meta.imageUrl).catch(() => ({ logo: null, why: "fetch" })),
     ]);
     const { verdict, cause: gCause, pool: gPool } = ogGuarded(vd, chain);   // همان گاردِ صفحه
@@ -3184,8 +3197,8 @@ export async function tokenVerdict(addr, env, ctx, deadlineAt, opts) {
       symbol: m.meta && m.meta.symbol ? m.meta.symbol : undefined };
   }
   if (chain === "base") {
-    const { meta, why: metaWhy } = await ogFetchMetaDetail(addr, env);
-    const { v, why, cause, ret, via, pool } = await ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx, metaWhy);
+    const { meta, why: metaWhy, dry } = await ogFetchMetaDetail(addr, env);
+    const { v, why, cause, ret, via, pool } = await ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx, metaWhy, undefined, dry);
     return withPoolLabel({ chain, v, why, cause, ret, via, symbol: meta && meta.symbol ? meta.symbol : undefined },
       v === "sell" && pool === "near-empty");
   }
@@ -3431,7 +3444,7 @@ async function diagVerdict(request, url, env, ctx) {
   // این تابع را «تعمیر» نکند تا با /vd هم‌رنگ شود؛ آن هم‌رنگی خودِ این
   // ابزارِ تشخیصی را کور می‌کند.
   if (url.searchParams.get("probe") === "1") {
-    const { meta } = await ogFetchMetaDetail(addr, env);
+    const { meta, dry } = await ogFetchMetaDetail(addr, env);
     const collect = [];
     /* 🔴 کلیدهای واقعیِ ذخیره‌شده *باید* اینجا هم داده شوند. بدونشان این
        ابزار دقیقاً همان چیزی را نمی‌بیند که برای دیدنش هست: مسیرِ واقعی
@@ -3449,12 +3462,15 @@ async function diagVerdict(request, url, env, ctx) {
     const amtMeta = await dsAmountMeta(addr, meta, env, t0 + OG_BUDGET_MS); // همان مبلغی که مسیرِ واقعی می‌گیرد (ogFetchVerdictDetail)
     const v = await fetchVerdict(addr, amtMeta || meta,
       { deadlineAt: t0 + OG_BUDGET_MS, fetchImpl: fetch, collect, rpcs: baseRpcsFor(env), v4Keys, whyOut });
+    // نه قیمت، نه پولی در فهرستِ DexScreener: همان پرسشی که مسیرِ واقعی از زنجیره می‌کند، و جوابش
+    const dryPool = dry === true ? (await fetchDrainedPool(addr, { deadlineAt: t0 + OG_BUDGET_MS, fetchImpl: fetch, rpcs: baseRpcsFor(env) }) || "unproven") : undefined;
     const covered = await baseVenueCovered(addr, env);
     return vdDone(200, {
       v, ms: Date.now() - t0, venues: collect, covered, v4Keys: v4Keys.length,
       why: whyOut.why, errName: whyOut.errName,
       // فقط وقتی GeckoTerminal جواب نداده: مبلغ از DexScreener ساخته شد ("ds") یا چرا نشد
       amt: meta && meta.src === "ds" ? (amtMeta ? "ds" : meta.amtUsd == null ? "ds:price" : "ds:decimals") : undefined,
+      dry: dryPool,
     });
   }
 
@@ -6306,7 +6322,8 @@ export default {
         const chainLbl = pageChain === "solana" ? "Solana" : pageChain === "robinhood" ? "Robinhood Chain" : "Base";
         return injectOg(res, url, addr, storedP.then((s) => s.meta), storedP.then((s) => s.vd), chainLbl, storedP.then((s) => s.tf));
       }
-      const metaPromise = withinLimit ? ogFetchMeta(addr, env, pageChain, request.cf?.asn) : null;
+      const metaD = withinLimit ? ogFetchMetaDetail(addr, env, pageChain, request.cf?.asn) : null;
+      const metaPromise = metaD && metaD.then((d) => d.meta);
       /* verdict فقط بعد از متادیتا معنا دارد (به decimals/priceUsd همان
          نیاز دارد)، پس زنجیر می‌شود، نه موازیِ کامل — ولی چون خودش هم یک
          Promise جداست، صفحه هنوز پشتِ آن صف نمی‌ایستد؛ هر دو Promise با
@@ -6315,7 +6332,7 @@ export default {
          ساخته نمی‌شود — دقیقاً همان استدلالِ metaPromise بالا. */
       /* Robinhood: چکِ فروشِ سمتِ سرور نداریم → verdict همیشه null («not confirmed»)؛ هیچ تماسِ verdictِ Base نمی‌رود */
       const vdPromise = metaPromise
-        ? (pageChain === "robinhood" ? metaPromise.then(() => null) : metaPromise.then((m) => ogFetchVerdictDetail(addr, m, deadlineAt, env, ctx)))
+        ? (pageChain === "robinhood" ? metaPromise.then(() => null) : metaD.then((d) => ogFetchVerdictDetail(addr, d.meta, deadlineAt, env, ctx, d.why, undefined, d.dry)))
         : null;
       /* ۲۶ نوامبر — «Token facts»: ردیف‌های گزارش + هم‌نام‌ها از KV (فقط KV، بدونِ تماسِ بالادستی)،
          زیرِ همان مهلتِ OG_BUDGET_MS؛ تایم‌اوت/خطا → null و صفحه مثلِ قبل. */
@@ -6365,7 +6382,7 @@ export default {
 export { injectOg, pageChainOf, PATH_OK, QUERY_OK, ttlFor, EV_OK, EV_DETAIL_OK, EV_SURFACE_OK, EV_MAX_BODY, pairsRowsFor };
 export { rateOk, rlHits, RL_LIMIT, RL_WINDOW_MS };
 export { foreignSite, hourBudgetOk, hourSpend, V4_ONDEMAND_PER_HOUR, CG_KEYED_PER_HOUR };
-export { OG_NETWORK, OG_TIMEOUT_MS, ogFetchMeta, ogFetchVerdict, ogFetchMetaMany };
+export { OG_NETWORK, OG_TIMEOUT_MS, ogFetchMeta, ogFetchMetaDetail, ogFetchVerdict, ogFetchMetaMany };
 export { baseVenueCovered, baseVenueCoveredDetail, ogFetchVerdictDetail };
 export { solNosellVeto };
 export { UPSTREAM_FREE, UPSTREAM_KEYED };

@@ -1458,6 +1458,69 @@ export async function fetchBetterRet(tokenAddr, meta, first, opts) {
 }
 
 /* ---------------------------------------------------------------------
+   fetchDrainedPool — «استخر خالی شده»، وقتی هیچ منبعی قیمتِ توکن را نمی‌داند
+   =========================================================================
+   ۲۹ دسامبر — مبلغِ «صد دلار» قیمت می‌خواهد. وقتی سهمیه‌ی GeckoTerminal پر است،
+   توکنِ تخلیه‌شده هیچ‌جا قیمت ندارد: DexScreener یا نمی‌شناسدش (HEX، PATOSHI) یا
+   نقدینگی‌اش را صفر می‌نویسد. پس درست همان توکن‌هایی که باید هشدار می‌گرفتند
+   «نامعلوم» می‌شدند (زنده: ۱۸ از ۲۰). این‌جا مبلغ ۱٪ِ کلِ عرضه است و قیمت لازم ندارد:
+     ۱. از V2 و Solidly (تنها استخرهایی که ذخیره‌شان را می‌خوانیم)، آن‌که بیشترین پول
+        را می‌دهد باید همان برچسبِ اندازه‌گیری‌شده را بگیرد (measureNearEmpty: زیرِ
+        ۱۰ دلار در سمتِ WETH یا USDC)؛
+     ۲. هیچ صرافیِ دیگری، با WETH یا USDC، برای همین ۱٪ به ده سنت نرسد. هیچ استخری
+        فروشِ بزرگ‌تر را گران‌تر نمی‌خرد، پس کلِ عرضه هم آن‌جا به ۱۰ دلار نمی‌رسد. (زنده:
+        LUNA و GAME استخرِ V2ِ خالی دارند، ولی استخرِ v3شان ۲۳ و ۴۲ دلار می‌دهد → بی‌برچسب.)
+   ضدجفت‌های دیگر (VIRTUAL، USDT، …) را کالر از فهرستِ DexScreener می‌بندد (dsDry در og.js).
+   🔴 خروجی فقط "near-empty" یا null است: هرگز nosell، هرگز عددِ برگشت. هر پرسشی که
+   بی‌جواب بماند یعنی null؛ «نتوانستیم بپرسیم» هرگز «پولی نیست» نمی‌شود. */
+export const SEL_TOTAL_SUPPLY = "0x18160ddd"; // totalSupply()
+export const VD_DRY_SHARE = 100;              // یک‌صدمِ عرضه
+const READABLE_IDS = VD_VENUES.filter((v) => v.kind === "V2" || v.kind === "SOLIDLY").map((v) => v.id);
+const OTHER_IDS = ALL_VENUE_IDS.filter((id) => !READABLE_IDS.includes(id));
+export async function fetchDrainedPool(tokenAddr, opts) {
+  try {
+    const o = opts || {}, now = o.now || Date.now, fetchImpl = o.fetchImpl || fetch;
+    const left = () => (o.deadlineAt == null ? Infinity : o.deadlineAt - now());
+    const wait = () => Math.min(o.timeoutMs || 900, left()); // این مسیر هرگز از مهلتِ درخواست رد نمی‌شود
+    for (const rpc of (o.rpcs || VD_RPCS).slice(0, VD_MAX_ENDPOINTS)) {
+      if (left() < 400) return null;
+      const s = await ethCallsOnce(fetchImpl, rpc, [{ to: tokenAddr, data: SEL_TOTAL_SUPPLY }], wait());
+      if (!s || s[0] == null) continue;                    // این اندپوینت جواب نداد → بعدی
+      if (!/^0x[0-9a-fA-F]{64}$/.test(s[0])) return null;  // توکن نیست
+      const amt = BigInt(s[0]) / BigInt(VD_DRY_SHARE);
+      if (amt <= 0n) return null;
+
+      // کوت‌های مثبت به دلار، از زیاد به کم؛ null = اندپوینت یا دست‌کم یکی از ردیف‌ها بی‌جواب ماند
+      const ask = async (outs, ids) => {
+        const items = outs.flatMap((out) => buildProbeFor(tokenAddr, out, amt, ids).map((p) => ({ ...p, stage: out === WETH_ADDR ? "weth" : "usdc" })));
+        const batch = await callBatch(fetchImpl, rpc, canaryCall(), items, wait(), null, "drained");
+        const ethUsd = canaryUsdPerEth(batch);
+        if (ethUsd == null) return null;
+        const quotes = [];
+        for (let i = 0; i < items.length; i++) {
+          const e = batch.items[i], v = decodeItemValue(e), { id, key, stage } = items[i];
+          if (e.error ? !PROVEN_NEGATIVE_CODES.has(e.error.code) : v == null && e.result !== "0x") return null;
+          if (v > 0n) quotes.push({ usd: stage === "weth" ? Number(v) / 1e18 * ethUsd : Number(v) / 1e6, src: { id, key, stage, rpc, ethUsd } });
+        }
+        return quotes.sort((a, b) => b.usd - a.usd);
+      };
+
+      if (left() < 400) return null;
+      const near = await ask([WETH_ADDR, USDC_ADDR], READABLE_IDS);
+      if (!near) continue;
+      if (!near.length || left() < 400) return null;       // استخری که ذخیره‌اش خواندنی باشد کوت نداد → نمی‌دانیم
+      if (await measureNearEmpty(tokenAddr, near[0].src, null, { ...o, timeoutMs: wait() }) !== "near-empty" || left() < 400) return null;
+      const rest = await Promise.all([ask([WETH_ADDR], OTHER_IDS), ask([USDC_ADDR], OTHER_IDS)]);
+      if (rest.some((r) => !r)) return null;
+      return near.slice(1).concat(...rest).some((q) => q.usd * VD_DRY_SHARE >= VD_NEAR_EMPTY_USD) ? null : "near-empty";
+    }
+    return null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/* ---------------------------------------------------------------------
    poolDirectedProof — اثباتِ کلید-واقعیِ استخر، فقط رویِ nosellِ خامِ Base
    =========================================================================
    ۲۷ سپتامبر — سه توکن («PAID»، «YAP»، «UCHI») بدونِ هیچ دلیلی «nosell»
