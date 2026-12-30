@@ -33,6 +33,8 @@ import { keccak256, hexToBytes, bytesToHex, utf8Bytes } from "./keccak.js";
 // بایت‌کدِ runtime همان V4RoundTrip.sol (تولیدشده؛ contracts/script/build_roundtrip.sh) — فقط در stateOverride می‌نشیند
 import { V4RT_ADDRESS, V4RT_CODE } from "./v4_roundtrip_code.js";
 
+import { MULTICALL3, encodeAggregate3, decodeAggregate3 } from "./multicall3.js";
+
 // quoteExactInputSingle((address tokenIn,address tokenOut,uint256 amountIn,uint24 fee,uint160 sqrtPriceLimitX96))
 export const SEL_CL_UINT24 = "0xc6a5026a";
 // quoteExactInputSingle((address tokenIn,address tokenOut,uint256 amountIn,int24 tickSpacing,uint160 sqrtPriceLimitX96))
@@ -1192,6 +1194,71 @@ export async function callBatch(fetchImpl, rpcUrl, canary, probeItems, timeoutMs
   };
 }
 
+/* ---------------------------------------------------------------------
+   گذرِ سبک — همه‌ی پرسش‌های یک مرحله در یک eth_call (Multicall3)
+   =========================================================================
+   ۲۹ دسامبر — هر مرحله ۳۲ تا ۳۶ eth_callِ جداست و اندپوینت‌ها تک‌تک می‌شمارند، پس کلِ سایت حدودِ یک
+   چک در دو ثانیه جا داشت. همان پرسش‌ها در یک تماس، زنده روی publicnode، tenderly، drpc و
+   mainnet.base.org سنجیده شد (شش توکن، هر دو مرحله): هیچ کوتی گم یا اضافه نشد، اختلاف ≤۰٫۰۹٪.
+   🔴 فقط مثبت. یک استخرِ بی‌نقدینگیِ Slipstream کلِ گسِ تماسش را می‌سوزاند و پرسش‌های بعدی بی‌گس می‌مانند، پس
+   «این‌جا کوتی نیامد» شاهدِ هیچ‌چیز نیست: ردیفِ ناموفق {error:{code:-1}} می‌شود (نه کدِ ریوِرت، تا هرگز اثباتِ
+   منفی نباشد) و همه‌ی حکم‌های منفی و نامعلوم همچنان از مسیرِ کاملِ پایین می‌آیند.
+   دو کاناری: اولی مثلِ همیشه (اندپوینت زنده است؛ قیمتِ اتر)، آخری یعنی گس تا ته رسید (whole). ردیف‌های
+   Slipstream آخرِ صف‌اند تا اگر سوزاندند، فقط خودشان آسیب ببینند. */
+export const VD_LIGHT_TIMEOUT_MS = 700;
+export const VD_LIGHT_MIN_LEFT_MS = 1200; // کمتر از این مانده باشد، وقتِ مسیرِ کامل را نمی‌خوریم
+const quoted = (e) => { const v = e && !e.error && typeof e.result === "string" ? decodeQuote("CL_UINT24", e.result) : null; return v != null && v > 0n; };
+export async function callLight(fetchImpl, rpcUrl, canary, probeItems, timeoutMs) { // {batch, whole} | {out} چرا نشد
+  if (probeItems.length === 0 || probeItems.some((p) => p.override)) return { out: "skip" }; // aggregate3 جای stateOverride ندارد
+  const kinds = probeItems.map((p) => VENUE_KIND_BY_ID.get(p.id)), late = (i) => (kinds[i] === "CL_INT24" ? 1 : 0);
+  const order = probeItems.map((_, i) => i).sort((a, b) => late(a) - late(b) || a - b);
+  const calls = [canary, ...order.map((i) => probeItems[i]), canary];
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), timeoutMs);
+  let status = 0, rows = null;
+  try {
+    const res = await fetchImpl(rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, signal: ac.signal,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: MULTICALL3, data: encodeAggregate3(calls) }, "latest"] }) });
+    status = res ? res.status : 0;
+    const body = status === 200 ? await res.json() : null;
+    rows = body && !body.error ? decodeAggregate3(body.result, calls.length) : null;
+  } catch (e) { /* شبکه، مهلت یا بدنه‌ی خراب: پایین‌تر همان «نشد» */ } finally { clearTimeout(timer); }
+  if (!rows) return { out: "rpc:" + status };
+  const pick = (r) => (r.ok ? { result: r.data } : { error: { code: -1 } });
+  const items = new Array(probeItems.length), first = pick(rows[0]);
+  order.forEach((i, n) => { items[i] = Object.assign({ kind: kinds[i], poolId: probeItems[i].poolId || null }, pick(rows[n + 1])); });
+  if (!quoted(first)) return { out: "canary-dead" };
+  return { batch: { canary: first, items }, whole: quoted(pick(rows[rows.length - 1])) };
+}
+
+/* هر دو مرحله هم‌زمان، هر کدام از یک اندپوینت: مثبت به مرحله‌ی دیگر یا اندپوینتِ دیگر وابسته نیست، پس یک اندپوینتِ
+   محدودشده نیمی از شانس را می‌گیرد نه همه را. اگر هر دو جواب دادند، عددِ برگشت از بهترشان است (HOODc: ۱۰٪ با WETH،
+   ۹۹٫۹٪ با USDC). خروجی: {hit:{ret, src}|null, usdc: مرحله‌ی دلاری کامل پرسیده شد؟, out: برچسبِ تشخیصی}. */
+export async function lightSell(tokenAddr, amt, o) {
+  const canary = canaryCall(), rpcs = o.rpcs, timeoutMs = Math.min(o.timeoutMs || VD_LIGHT_TIMEOUT_MS, VD_LIGHT_TIMEOUT_MS);
+  const ask = async (stage, outAddr, rpc) => {
+    const items = buildProbe(tokenAddr, outAddr, amt, { v4Keys: o.v4Keys });
+    const r = await callLight(o.fetchImpl, rpc, canary, items, timeoutMs);
+    if (!r.batch) return { stage, out: r.out };
+    if (verdictFrom(r.batch) !== "sell") return { stage, out: r.whole ? "none" : "short", whole: r.whole };
+    const it = items[bestPositiveIndex(r.batch)];
+    return { stage, out: "sell", whole: r.whole, ret: retPctFrom(r.batch, stage),
+      src: { id: it.id, key: it.key, stage, rpc, ethUsd: stage === "weth" ? canaryUsdPerEth(r.batch) : null } };
+  };
+  const [w, u] = await Promise.all([ask("weth", WETH_ADDR, rpcs[0]), ask("usdc", USDC_ADDR, rpcs[1] || rpcs[0])]);
+  const hits = [w, u].filter((x) => x.out === "sell").sort((a, b) => (b.ret || 0) - (a.ret || 0));
+  return { hit: hits[0] ? { ret: hits[0].ret, src: hits[0].src } : null, usdc: u.out === "sell" || u.whole === true, out: w.out + "/" + u.out };
+}
+
+/* یک مرحله برای جایی که فقط کوتِ مثبت به کارش می‌آید (برگشتِ بهتر، دو جهش): اول سبک؛ اگر مثبتی نداد و گس هم تا ته
+   نرسیده بود، یا اصلاً جوابی نیامد، همان batchِ همیشگی. */
+async function positiveBatch(light, fetchImpl, rpcUrl, canary, items, timeoutMs, collect, stage) {
+  if (light) {
+    const r = await callLight(fetchImpl, rpcUrl, canary, items, Math.min(timeoutMs, VD_LIGHT_TIMEOUT_MS));
+    if (r.batch && (r.whole || bestPositiveIndex(r.batch) >= 0)) return r.batch;
+  }
+  return callBatch(fetchImpl, rpcUrl, canary, items, timeoutMs, collect, stage);
+}
+
 export async function fetchVerdict(tokenAddr, meta, opts) {
   const o = opts || {};
   // opts.whyOut فقط وقتی شیء است فعال می‌شود — دقیقاً همان الگوی
@@ -1253,6 +1320,16 @@ export async function fetchVerdict(tokenAddr, meta, opts) {
         return true;
       }
       return false;
+    }
+
+    // گذرِ سبک (فقط opts.light === true؛ گذرِ ساعتی و پروبِ تشخیصی همان مسیرِ کامل‌اند). بی‌نتیجه = انگار نبوده
+    if (o.light === true && rpcs.length > 0 && (deadlineAt == null || deadlineAt - now() >= VD_LIGHT_MIN_LEFT_MS)) {
+      const L = await lightSell(tokenAddr, amt, { fetchImpl, rpcs, timeoutMs, v4Keys: o.v4Keys });
+      if (retOut) { retOut.light = L.out; retOut.usdcAsked = L.usdc; }
+      if (L.hit) {
+        if (retOut) { retOut.ret = L.hit.ret; retOut.src = L.hit.src; }
+        return "sell";
+      }
     }
 
     const canary = canaryCall();
@@ -1375,7 +1452,7 @@ export async function fetchCounterSell(tokenAddr, counterAddr, venueId, meta, op
 
       // جهشِ اول — فقط همان یک venue ای که استخرِ ضدجفت رویش زنده است.
       const leg1Items = venueId === null ? buildProbe(tokenAddr, counterAddr, amt) : buildProbeFor(tokenAddr, counterAddr, amt, [venueId]);
-      const batch1 = await callBatch(fetchImpl, rpc, canary, leg1Items, timeoutMs, collect, "counter1");
+      const batch1 = await positiveBatch(o.light === true, fetchImpl, rpc, canary, leg1Items, timeoutMs, collect, "counter1");
       if (batch1 == null) continue; // نامعلومِ سطحِ اتصال → اندپوینتِ بعدی
 
       const canaryAlive =
@@ -1389,7 +1466,7 @@ export async function fetchCounterSell(tokenAddr, counterAddr, venueId, meta, op
       if (deadlineHit()) return { v: null };
       // جهشِ دوم — همان اندپوینت، همه‌ی venueها (بدونِ کلیدِ واقعیِ v4).
       const leg2Items = buildProbe(counterAddr, WETH_ADDR, best1);
-      const batch2 = await callBatch(fetchImpl, rpc, canary, leg2Items, timeoutMs, collect, "counter2");
+      const batch2 = await positiveBatch(o.light === true, fetchImpl, rpc, canary, leg2Items, timeoutMs, collect, "counter2");
       if (batch2 == null) return { v: null }; // شکستِ جهشِ دوم چیزی اثبات نمی‌کند، نه یک اندپوینتِ دیگر
 
       const best2 = bestPositive(batch2);
@@ -1435,8 +1512,9 @@ export async function fetchBetterRet(tokenAddr, meta, first, opts) {
     let best = null;
     const take = (g) => { if (g && g.ret > ((best || first).ret || 0)) best = g; };
     const viaUsdc = async () => {
+      if (first.usdcAsked === true) return null; // گذرِ سبک همین را پرسیده و بهترش را برداشته
       const items = buildProbe(tokenAddr, USDC_ADDR, amt, { v4Keys: o.v4Keys });
-      const batch = await callBatch(o.fetchImpl || fetch, src.rpc, canaryCall(), items, timeoutMs, null, "usdc");
+      const batch = await positiveBatch(o.light === true, o.fetchImpl || fetch, src.rpc, canaryCall(), items, timeoutMs, null, "usdc");
       const ret = batch ? retPctFrom(batch, "usdc") : null;
       if (ret == null) return null;
       const it = items[bestPositiveIndex(batch)];

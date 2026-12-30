@@ -24,7 +24,7 @@ const order = (o = {}) => plainObj(A.orderOf({ owner: ME, chainId: 8453, sellTok
 
 test("one advanced file, its name is its own hash, and the page asks for exactly that file", () => {
   assert.equal(files.length, 1); assert.equal(files[0], `advanced.${createHash("sha256").update(src).digest("hex").slice(0, 8)}.js`);
-  assert.ok(html.includes(`ADV_SRC="/${files[0]}";`));
+  assert.ok(html.includes(`ADV_SRC="/${files[0]}"`));
 });
 test("the digest is the one the live contract knows", () => {
   assert.equal(E.TypedDataEncoder.hashDomain(plainObj(A.typedOrder(8453, {}).domain)), "0xa7259882c89bda34e1417774aa2a5e0c342a07e09cf9e413d32ac28a8b26931f", "Base, read on chain");

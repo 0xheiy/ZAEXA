@@ -212,7 +212,7 @@ async function gtUpstream(rest, env, opts) {
   return { res, src: "gt" };
 }
 
-import { ogTags, ogTitle, pickTokenMeta, pickDsMeta, dsDry, pickCmcMeta, ogBig } from "./og.js";
+import { ogTags, ogTitle, pickTokenMeta, pickDsMeta, dsDry, DS_DRY_MAX_USD, pickCmcMeta, ogBig } from "./og.js";
 import { pageVd, tokenSeo, ogGuarded } from "./tokseo.js";
 import { tokFacts, readTokenShardEntries, sitemapKeep, SITEMAP_MIN_DAYS, SITEMAP_FRESH_DAYS, SITEMAP_SHARD_KEEP, IDX_SHARDS as TIDX_SHARDS, idxPassStep, SOL_CHIP_INNER, RH_CHIP_INNER } from "./tokfacts.js";
 import { ogImageResponse } from "./og-image.js";
@@ -419,7 +419,7 @@ function foreignSite(request) {
 const HOUR_MS = 3600000;
 const V4_ONDEMAND_PER_HOUR = 30;   // ایندکسِ v4 به درخواستِ بازدیدکننده (هر کدام تا یک نوشتنِ KV از ۱۰۰۰ِ روز)
 const CG_KEYED_PER_HOUR = 30;      // تماسِ کلیددارِ /cg/mcap (سهمیه: ۱۰هزار در ماه)؛ بیشتر از آن بی‌کلید می‌رود
-const CMC_KEYED_PER_HOUR = 60;     // تماسِ کلیددارِ /cmc/kline (فقط پشتیبانِ نمودار)؛ بیشتر از آن بی‌کلید
+const CMC_KEYED_PER_HOUR = 60;     // تماسِ کلیددارِ /cmc/kline (پشتیبانِ نمودار) و /cmc/swaps (Large tradesِ 1W و 1M)؛ بیشتر از آن بی‌کلید
 const hourSpend = new Map();
 function hourBudgetOk(name, limit, now = Date.now()) {
   let e = hourSpend.get(name);
@@ -735,6 +735,10 @@ export const VD_CACHE_HOST = "zaexa-verdict.internal";
    signal.aborted می‌گوید تایم‌اوت بود یا نه) از «بدنه‌ی غیرقابلِ‌پارس/شکلِ
    بد» فقط با دو مرحله‌ی جدا ممکن است — یک try مشترک هر دو را زیرِ یک
    catch گم می‌کرد. */
+/* ۲۹ دسامبر — GeckoTerminal جواب داده ولی قیمتی برای توکن ندارد و همه‌ی پولِ استخرهایش (همه‌ی ضدجفت‌ها) ناچیز است: PATOSHI با price
+   خالی و ۰٫۰۰۳ دلار ذخیره «نامعلوم» می‌ماند، چون DexScreener فقط وقتی پرسیده می‌شود که GT جواب نداده باشد. همان پرچمِ dsDry:
+   فقط اجازه‌ی پرسیدن از خودِ زنجیره (fetchDrainedPool)، نه حکم. */
+const gtDry = (ck, m) => ck === "base" && !!m && m.priceUsd == null && m.liquidityUsd != null && m.liquidityUsd < DS_DRY_MAX_USD;
 async function ogFetchMetaDetail(addr, env, chainKey, asn) {
   // شبکه از رویِ خودِ آدرس، نه از رویِ OG_NETWORK — از امروز این تابع هم
   // برای Base هم برای سولانا صدا زده می‌شود (/t/<mint سولانا> دیگر ۴۰۴
@@ -752,8 +756,9 @@ async function ogFetchMetaDetail(addr, env, chainKey, asn) {
     try {
       const hit = await store.match(new Request(target, { method: "GET" }));
       if (hit) {
-        const meta = pickTokenMeta(await hit.json());
-        return { meta, why: meta ? null : "meta:shape" };
+        const meta = pickTokenMeta(await hit.json()), r = { meta, why: meta ? null : "meta:shape" };
+        if (gtDry(ck, meta)) r.dry = true;
+        return r;
       }
     } catch (e) { /* کش خراب = بی‌کش، نه بی‌کارت */ }
   }
@@ -776,6 +781,7 @@ async function ogFetchMetaDetail(addr, env, chainKey, asn) {
         try {
           const meta = pickTokenMeta(await up.json());
           out = { meta, why: meta ? null : "meta:shape" };
+          if (gtDry(ck, meta)) out.dry = true;
         } catch (e) {
           out = { meta: null, why: "meta:shape" };
         }
@@ -1804,7 +1810,13 @@ function withPoolLabel(obj, on) {
 /* dry (۲۹ دسامبر، از ogFetchMetaDetail): GeckoTerminal جواب نداده و DexScreener در هیچ استخری پولی نمی‌بیند، پس مبلغِ «صد دلار»
    ساختنی نیست. فقط یک پرسش می‌ماند، از خودِ زنجیره: استخرش واقعاً خالی است؟ (fetchDrainedPool). بله → "sell" با همان برچسبِ
    near-empty، بی ret؛ هر چیزِ دیگر → همان نامعلومِ قبلی با همان why. گذرِ ساعتی dry نمی‌دهد. */
-async function ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx, metaWhy, meterHooks, dry) {
+async function ogFetchVerdictDetail(...args) {
+  const seen = {}, r = await verdictDetail(seen, ...args);
+  // برچسبِ گذرِ سبک («sell/none»، «rpc:429/sell») — فقط برای سنجش از بیرون (هدرِ x-zaexa-vd)، هرگز در بدنه یا کش
+  if (seen.light) r.light = seen.light;
+  return r;
+}
+async function verdictDetail(seen, addr, meta, deadlineAt, env, ctx, metaWhy, meterHooks, dry) {
   if (!meta && dry !== true) return { v: null, why: typeof metaWhy === "string" ? metaWhy : "internal" }; // بدونِ متادیتا حتی یک تلاش هم لازم نیست
   const chain = chainOf(addr);
   if (chain === "solana") {
@@ -1861,14 +1873,16 @@ async function ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx, metaWhy, m
       const retOut = {};
       const amtMeta = await amtP;
       const result = await fetchVerdict(addr, amtMeta || meta,
-        { deadlineAt, fetchImpl: fetch, rpcs: baseRpcsFor(env), v4Keys, whyOut, retOut });
+        // گذرِ ساعتی (meterHooks) سبک نمی‌خواهد: آن‌جا سقف تعدادِ درخواست است، نه بارِ هر اندپوینت
+        { deadlineAt, fetchImpl: fetch, rpcs: baseRpcsFor(env), v4Keys, whyOut, retOut, light: !meterHooks });
       baseWhy = whyOut.why;
+      seen.light = retOut.light;
       /* ۲۹ دسامبر — برگشتِ کم شاید فقط عمقِ همان استخری باشد که اول جواب داد. پیش از قاعده‌ی مبلغِ DexScreener و پیش از برچسبِ
          near-empty، چون هر دو از همین عدد تصمیم می‌گیرند. خودِ حکم عوض نمی‌شود. جای زمانیِ برچسب پیش از این پرسش سنجیده می‌شود،
          تا همین پرسش استخرِ واقعاً خالی را سبز نکند (خواندنِ ذخیره خودش هم مهلت را نگاه می‌کند). */
       const labelRoom = deadlineAt == null || deadlineAt - Date.now() >= 1200;
       if (result === "sell" && !(retOut.ret >= VD_RET_RECHECK_PCT) && passBudgetHasRoom(meterHooks, RET_RECHECK_PASS_MAX_USED)) {
-        const better = await fetchBetterRet(addr, amtMeta || meta, retOut, { deadlineAt, fetchImpl: fetch, v4Keys });
+        const better = await fetchBetterRet(addr, amtMeta || meta, retOut, { deadlineAt, fetchImpl: fetch, v4Keys, light: !meterHooks });
         if (better) { retOut.ret = better.ret; if (better.src) retOut.src = better.src; }
       }
       /* 🔴 با مبلغِ DexScreener فقط یک "sell"ِ کنترل‌شده پذیرفته است. قیمتِ غلط یعنی مبلغِ خیلی بزرگ، و مبلغِ خیلی بزرگ یک توکنِ
@@ -2430,6 +2444,7 @@ async function baseRpcRoute(request, env) {
 const SOL_RPC_METHODS_ALLOWED = new Set([
   "getBalance", "getTokenAccountsByOwner", "getSignatureStatuses", "sendTransaction",
   "simulateTransaction", "getAccountInfo", "getTokenLargestAccounts", "getEpochInfo", "getMultipleAccounts",
+  "getLatestBlockhash",   // ۳۰ دسامبر: سفارشِ لیمیتِ سولانا تراکنشش را خودِ مرورگر می‌سازد (web/sol-limit.<hash>.js)
 ]);
 
 // کلیدِ عمومیِ سولانا: base58 که دقیقاً ۳۲ بایت دیکد شود (نه فقط طولِ رشته)
@@ -2449,6 +2464,7 @@ function solRpcParamsOk(method, params) {
   if(method==="getAccountInfo")return Array.isArray(params)&&params.length===2&&isSolMintStr(params[0])&&["jsonParsed","base64"].includes(params[1]?.encoding)&&Object.keys(params[1]).length===1;
   if(method==="getTokenLargestAccounts")return Array.isArray(params)&&params.length===1&&isSolMintStr(params[0]);
   if(method==="getEpochInfo")return Array.isArray(params)&&params.length===0;
+  if(method==="getLatestBlockhash")return Array.isArray(params)&&params.length===1&&!!params[0]&&typeof params[0]==="object"&&params[0].commitment==="confirmed"&&Object.keys(params[0]).length===1;
   if (method === "getBalance") {
     return Array.isArray(params) && params.length >= 1 && isBase58Str(params[0], 32, 44);
   }
@@ -3198,8 +3214,8 @@ export async function tokenVerdict(addr, env, ctx, deadlineAt, opts) {
   }
   if (chain === "base") {
     const { meta, why: metaWhy, dry } = await ogFetchMetaDetail(addr, env);
-    const { v, why, cause, ret, via, pool } = await ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx, metaWhy, undefined, dry);
-    return withPoolLabel({ chain, v, why, cause, ret, via, symbol: meta && meta.symbol ? meta.symbol : undefined },
+    const { v, why, cause, ret, via, pool, light } = await ogFetchVerdictDetail(addr, meta, deadlineAt, env, ctx, metaWhy, undefined, dry);
+    return withPoolLabel({ chain, v, why, cause, ret, via, light, symbol: meta && meta.symbol ? meta.symbol : undefined },
       v === "sell" && pool === "near-empty");
   }
   return { chain: null, v: null, why: "internal" };
@@ -3497,7 +3513,7 @@ async function diagVerdict(request, url, env, ctx) {
     ret: v === "sell" && typeof ret === "number" ? ret : undefined,
     via: v === "sell" && (via === "counter" || via === "pool-key") ? via : undefined,
     pool: v === "sell" && pool === "near-empty" ? "near-empty" : undefined,
-  });
+  }, raw.light ? { "x-zaexa-vd": raw.light } : undefined);
 }
 
 /* =====================================================================
@@ -4672,8 +4688,8 @@ async function reportRunRoute(request, env, ctx) {
    🔴 کلید فقط در هدرِ درخواستِ بالادست می‌رود — هرگز در URL، پاسخ یا لاگ.
    ⚠️ زمان‌ها در پاسخِ واقعی میلی‌ثانیه‌اند (مستندات می‌گوید ثانیه)؛ هر دو را می‌پذیریم.
    فقط پاسخِ موفق کش می‌شود؛ «خالی» و خطا هرگز. */
-const CMC_KLINE_KEYED = "https://pro-api.coinmarketcap.com/v1/k-line/candles";
-const CMC_KLINE_FREE = "https://pro-api.coinmarketcap.com/public-api/v1/k-line/candles";
+const CMC_HOST = "https://pro-api.coinmarketcap.com", CMC_FREE = CMC_HOST + "/public-api";
+const CMC_KLINE_PATH = "/v1/k-line/candles";
 const CMC_KLINE_TIMEOUT_MS = 6000;
 // tf -> [interval, limit, cacheSeconds]
 const CMC_KLINE_TF = {
@@ -4681,7 +4697,31 @@ const CMC_KLINE_TF = {
   "1D": ["15min", 96, 300],
   "1W": ["1h", 168, 900],
   "1M": ["4h", 180, 1800],
+  /* ۲۹ دسامبر — برای «بازهٔ تاریخ». پلنِ رایگان from/to را رد می‌کند (error 1013، سنجیده)، ولی بی‌آن‌ها تا ۶۰۰ شمعِ آخر
+     می‌دهد: ۶ روز، ۲۵ روز، ۱۰۰ روز، ۲۰ ماه. صفحه ریزترین ردیفی را می‌خواهد که تا اولِ بازه برسد و خودش می‌بُرد؛
+     پس کلیدِ کش به بازه‌ی کاربر وابسته نیست. */
+  "r15m": ["15min", 600, 900],
+  "r1h": ["1h", 600, 1800],
+  "r4h": ["4h", 600, 3600],
+  "r1d": ["1d", 600, 7200],
 };
+// زنجیره و توکنِ یک درخواستِ /cmc/*؛ null = نامعتبر. نامِ Robinhood در CMC هم «robinhood» است (زنده سنجیده، ۲۹ دسامبر)
+function cmcTarget(url) {
+  const chain = url.searchParams.get("chain") || "", addr = url.searchParams.get("address") || "";
+  if ((chain === "base" || chain === "robinhood") && EVM_ADDR.test(addr)) return { chain, addr: addr.toLowerCase() };
+  if (chain === "solana" && SOL_MINT.test(addr)) return { chain, addr };   // بزرگ‌وکوچکی مهم است
+  return null;
+}
+// اول با کلید (فقط در هدر، تا سقفِ ساعتی)، بعد یک بار بی‌کلید. null = هیچ‌کدام جواب نداد
+async function cmcAsk(env, path, q) {
+  const key = cmcKey(env), accept = "application/json";
+  if (key && hourBudgetOk("cmckey", CMC_KEYED_PER_HOUR)) {
+    const body = await cmcKlineCall(CMC_HOST + path + q, { accept, "X-CMC_PRO_API_KEY": key });
+    if (body) return { body, src: "cmc-key" };
+  }
+  const body = await cmcKlineCall(CMC_FREE + path + q, { accept });
+  return body ? { body, src: "cmc-free" } : null;
+}
 async function cmcKlineCall(url, headers) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), CMC_KLINE_TIMEOUT_MS);
@@ -4728,15 +4768,10 @@ async function cmcKlineRoute(request, url, ctx, env) {
     return fail(429, "too many requests", { "retry-after": "60" });
   if (request.method !== "GET") return fail(405, "only GET");
 
-  const chain = url.searchParams.get("chain") || "";
-  let addr = url.searchParams.get("address") || "";
-  const tf = url.searchParams.get("tf") || "";
+  const at = cmcTarget(url), tf = url.searchParams.get("tf") || "";
   const cfg = Object.prototype.hasOwnProperty.call(CMC_KLINE_TF, tf) ? CMC_KLINE_TF[tf] : null;
-  if (chain === "base" && EVM_ADDR.test(addr)) addr = addr.toLowerCase();
-  else if (chain === "solana" && SOL_MINT.test(addr)) { /* بزرگ‌وکوچکی مهم است */ }
-  else return fail(400, "bad request");
-  if (!cfg) return fail(400, "bad request");
-  const [interval, limit, ttl] = cfg;
+  if (!at || !cfg) return fail(400, "bad request");
+  const { chain, addr } = at, [interval, limit, ttl] = cfg;
 
   const store = cacheStore();
   const cacheKey = new Request("https://cmc-kline.zaexa.internal/" + chain + "/" + addr + "/" + tf);
@@ -4750,19 +4785,10 @@ async function cmcKlineRoute(request, url, ctx, env) {
   }
 
   if (foreignSite(request)) return fail(403, "origin not allowed");   // ۲۲ دسامبر: مثلِ /cg/mcap — فقط جوابِ کش‌شده
-  const q = "?platform=" + chain + "&address=" + encodeURIComponent(addr) +
-    "&interval=" + interval + "&limit=" + limit + "&unit=usd";
-  let body = null, src = "";
-  const key = cmcKey(env);
-  if (key && hourBudgetOk("cmckey", CMC_KEYED_PER_HOUR)) {
-    body = await cmcKlineCall(CMC_KLINE_KEYED + q, { accept: "application/json", "X-CMC_PRO_API_KEY": key });
-    if (body) src = "cmc-key";
-  }
-  if (!body) {
-    body = await cmcKlineCall(CMC_KLINE_FREE + q, { accept: "application/json" });
-    if (body) src = "cmc-free";
-  }
-  if (!body) return fail(502, "upstream");
+  const got = await cmcAsk(env, CMC_KLINE_PATH, "?platform=" + chain + "&address=" + encodeURIComponent(addr) +
+    "&interval=" + interval + "&limit=" + limit + "&unit=usd");
+  if (!got) return fail(502, "upstream");
+  const { body, src } = got;
 
   const candles = cmcKlineNormalise(body);
   if (!candles.length) return fail(404, "empty");
@@ -4774,6 +4800,94 @@ async function cmcKlineRoute(request, url, ctx, env) {
     "x-zaexa-src": src,
   };
   const payload = JSON.stringify({ candles });
+  if (store) {
+    const put = store.put(cacheKey, new Response(payload, { status: 200, headers }));
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(put);
+    else await put;
+  }
+  return new Response(payload, { status: 200, headers });
+}
+
+/* ۲۹ دسامبر: /cmc/swaps — معامله‌های بزرگِ ۷ یا ۳۰ روزِ اخیرِ یک توکن، برای نمودارِ 1W و 1M (GeckoTerminal فقط ۲۴ ساعت می‌دهد).
+   زنده سنجیده شد (Base، Solana، Robinhood): فهرستِ CMC بی‌startTime حدودِ ۹۰ روز عقب می‌رود (با startTime پلنِ رایگان 1013 می‌دهد)،
+   تازه‌ترین اول، حداکثر ۱۰۰ ردیف در صفحه؛ lastId یعنی ردیفِ دیگری هم هست. به‌جای ورق‌زدن، آستانه را بالا می‌بریم تا کلِ بازه در
+   یک صفحه جا شود: جواب «همه‌ی معامله‌های ≥ min از since تا حالا» است، نه تکه‌ای که صفحه آن را کامل جلوه دهد.
+   ex:true معامله‌ای است که خودِ CMC از قیمت کنار می‌گذارد (آربیتراژ، لانچ، رفت‌وبرگشت در یک تراکنش؛ یک‌سومِ ردیف‌های WETH) → حذف.
+   پاسخ: {min, since, trades:[[ثانیه، ۱ خرید | ۰ فروش، دلار], …]}؛ نه کیف، نه تراکنش. */
+const CMC_SWAPS_PATH = "/v1/dex/tokens/transactions";
+const CMC_SWAPS_TF = { "1W": [7 * 86400, 900], "1M": [30 * 86400, 3600] };   // tf -> [طولِ بازه، کش]
+const CMC_SWAPS_TRIES = 3;
+// رو به بالا به ۱، ۲ یا ۵ در توانی از ۱۰: کلیدِ کش کم‌شمار و عددِ «این مقدار یا بیشتر» گرد می‌ماند
+function niceUsd(x) {
+  const p = 10 ** Math.floor(Math.log10(x)), m = x / p;
+  return Math.round(p * (m <= 1.000001 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10));
+}
+function cmcSwapsRows(body, addr, chain) {
+  const d = body && body.data, list = d && Array.isArray(d.swaps) ? d.swaps : null;
+  if (!list) return null;
+  const nm = (x) => (chain === "solana" ? String(x || "") : String(x || "").toLowerCase());
+  const by = new Map();
+  let oldest = Infinity;
+  for (const s of list) {
+    if (!s) continue;
+    let t = Number(s.ts);
+    if (t > 1e12) t = Math.floor(t / 1000);
+    if (!(t > 0)) continue;
+    if (t < oldest) oldest = t;
+    const usd = Number(s.v);
+    if (s.ex === true || !Number.isFinite(usd) || !(usd > 0) || (s.tp !== "buy" && s.tp !== "sell")) continue;
+    // tp از دیدِ t0 است؛ در سنجش همیشه توکنِ پرسیده‌شده بود، ولی اگر سمتِ دیگر نشست خرید و فروش جابه‌جاست
+    const mine = nm(s.t0a) === addr ? true : nm(s.t1a) === addr ? false : null;
+    if (mine === null) continue;
+    const buy = (s.tp === "buy") === mine ? 1 : 0, k = s.tx + "/" + buy, e = by.get(k);
+    if (e) e[2] += usd;   // یک تراکنش که در چند استخر خرد شده، یک معامله است
+    else by.set(k, [t, buy, usd]);
+  }
+  const rows = [...by.values()].map(([t, b, u]) => [t, b, Math.round(u)]).sort((a, b) => a[0] - b[0]);
+  return { rows, oldest, more: typeof d.lastId === "string" && d.lastId !== "" };
+}
+async function cmcSwapsRoute(request, url, ctx, env) {
+  if (!rateOk(request, "cmc", RL_LIMIT, RL_WINDOW_MS))
+    return fail(429, "too many requests", { "retry-after": "60" });
+  if (request.method !== "GET") return fail(405, "only GET");
+  const at = cmcTarget(url), tf = url.searchParams.get("tf") || "", want = url.searchParams.get("min") || "";
+  const cfg = Object.prototype.hasOwnProperty.call(CMC_SWAPS_TF, tf) ? CMC_SWAPS_TF[tf] : null;
+  if (!at || !cfg || !/^[0-9]{1,9}$/.test(want)) return fail(400, "bad request");
+  const { chain, addr } = at, [span, ttl] = cfg, first = niceUsd(Math.max(100, Number(want)));
+
+  const store = cacheStore();
+  const cacheKey = new Request("https://cmc-swaps.zaexa.internal/" + chain + "/" + addr + "/" + tf + "/" + first);
+  if (store) {
+    const hit = await store.match(cacheKey);
+    if (hit) {
+      const h = new Headers(hit.headers);
+      h.set("x-zaexa-src", "cache");
+      return new Response(hit.body, { status: 200, headers: h });
+    }
+  }
+  if (foreignSite(request)) return fail(403, "origin not allowed");
+
+  const t0 = Date.now(), now = Math.floor(t0 / 1000), from = now - span;
+  let best = null, src = "", min = first;
+  for (let i = 0; i < CMC_SWAPS_TRIES && Date.now() - t0 < CMC_KLINE_TIMEOUT_MS; i++) {
+    const got = await cmcAsk(env, CMC_SWAPS_PATH, "?platform=" + chain + "&address=" + encodeURIComponent(addr) + "&minVolume=" + min + "&limit=100");
+    const page = got && cmcSwapsRows(got.body, addr, chain);
+    if (!page) break;
+    const full = !page.more || page.oldest <= from;   // کلِ بازه در همین صفحه است
+    // آستانه‌ی بالاتر چیزی نیافت ولی قبلی یافته بود: همان تکه‌ی راست از «هیچ» گویاتر است (since اولِ آن تکه را می‌گوید)
+    if (!best || page.rows.length) { best = { min, since: full ? from : page.oldest, rows: page.rows }; src = got.src; }
+    if (full) break;
+    min = niceUsd(min * Math.max(2, span / Math.max(1, now - page.oldest)));
+  }
+  if (!best) return fail(502, "upstream");
+
+  const headers = {
+    ...CORS,
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "public, max-age=" + ttl,
+    "x-zaexa-src": src,
+  };
+  const payload = JSON.stringify({ min: best.min, since: best.since, trades: best.rows.filter((r) => r[0] >= from) });
   if (store) {
     const put = store.put(cacheKey, new Response(payload, { status: 200, headers }));
     if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(put);
@@ -6174,6 +6288,7 @@ export default {
     if (url.pathname === "/gt" || url.pathname.startsWith("/gt/"))
       return proxyGt(request, url, ctx, env);
     if (url.pathname === "/cmc/kline") return cmcKlineRoute(request, url, ctx, env);
+    if (url.pathname === "/cmc/swaps") return cmcSwapsRoute(request, url, ctx, env);
     if (url.pathname.startsWith("/cg/mcap/")) return cgMcapRoute(request, url, ctx, env);
     if (url.pathname.startsWith("/pnl/")) return pnlRoute(request, url, ctx, env);
     if (url.pathname === "/exit/holdings" || url.pathname.startsWith("/exit/holdings/")) return exitHoldingsRoute(request, url, ctx, env);

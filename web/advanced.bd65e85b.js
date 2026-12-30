@@ -14,7 +14,7 @@
 (function(){
 "use strict";
 const K=window.ZxLimit.kit;
-const {low,fields,parsePx,plain,show,outFor,pxFor,px2num,rank,normSig,pctTxt,left,link,sendTx,until,walletStep,wrap,sign,meta,tokensFor}=K;
+const {low,fields,parsePx,plain,show,outFor,pxFor,px2num,rank,normSig,pctTxt,left,link,sendTx,until,walletStep,sign,meta,tokensFor}=K;
 const NETS={8453:1,4663:1},SINK="https://order-sink-v2.orbs.network/",RELAY="/orbs/new",PARTNER="external",ZERO="0x"+"0".repeat(40),MAX=2n**256n-1n;
 const REPERMIT="0x00002a9C4D9497df5Bd31768eC5d30eEf5405000",REACTOR="0x000000b33fE4fB9d999Dd684F79b110731c3d000",
   EXECUTOR="0x000642A0966d9bd49870D9519f76b5cf823f3000",ADAPTER="0xada00982E8a888a6aa9BFb270591cb54cE7190d0";
@@ -80,7 +80,7 @@ const cfgOk=()=>{const h=S.cfg[CHAIN.id];return h?h.ok:null;};
 
 /* ---------- وضعیت ---------- */
 const S={on:false,built:false,key:"",lo:"",hi:"",chipLo:10,chipHi:null,slip:1000,days:7,seq:0,timer:null,mid:null,at:0,noPx:null,live:null,blind:false,
-  cfg:{},funds:null,orders:null,ordersErr:false,acct:null,code:{},ethIn:false,tick:null,midAt:0,oseq:0,html:null};
+  cfg:{},funds:null,orders:null,ordersErr:false,acct:null,code:{},tick:null,midAt:0,oseq:0,html:null};
 const ready=()=>tokenIn&&tokenOut&&low(routable(tokenIn).address)!==low(routable(tokenOut).address);
 const selling=()=>rank(tokenIn)<=rank(tokenOut); // فروختنِ توکن به پول؛ برعکسش «حدِ ضرر» معنی ندارد
 const market=()=>S.mid&&Date.now()-S.at<=RATE_TTL?S.mid:null; // واحدِ خامِ دریافتی بر واحدِ خامِ پرداختی
@@ -93,7 +93,8 @@ function plan(){
   return t&&{amt,...t};
 }
 const isOpen=o=>stateOf(o)==="open";
-const need=a=>a+(S.orders||[]).filter(o=>isOpen(o)&&low(o.sellToken)===low(routable(tokenIn).address)).reduce((s,o)=>s+BigInt(o.sellAmount),0n);
+const openSum=()=>(S.orders||[]).filter(o=>isOpen(o)&&tokenIn&&low(o.sellToken)===low(routable(tokenIn).address)).reduce((s,o)=>s+BigInt(o.sellAmount),0n);
+const need=a=>a+openSum();
 
 /* ---------- نما ---------- */
 const CSS=`
@@ -159,19 +160,14 @@ function paint(force){
   $("amtOut").closest(".leg").querySelector(".legTop span").textContent="You receive about"+(lo?", at the stop-loss":hi?", at the take-profit":"");
   $("advTgtRow").hidden=!(p&&p.lower&&p.upper);$("advTgt").textContent=p&&p.lower&&p.upper?`about ${net(p.upper)} ${q}`:"—";
   const base=lo||hi;$("advFloor").textContent=ok&&base?`${show(px2num(base)*(1-S.slip/10000))} ${q}`:"—";
-  const s=tokenIn?esc(tokenIn.symbol):"tokens";
-  $("advInfo").innerHTML=`Orbs, a separate service, watches the price and sells for you. It cannot help if the pool is emptied or sales are blocked. Your ${s} stays in your wallet until then.`;
+  const s=tokenIn?esc(routable(tokenIn).symbol):"tokens";
+  $("advInfo").innerHTML=K.ethNote("Orbs",openSum())+`Orbs, a separate service, watches the price and sells for you. It cannot help if the pool is emptied or sales are blocked. Your ${s} stays in your wallet until then.`;
 }
 
 /* ---------- قیمتِ بازار ---------- */
-function normalize(){ // قرارداد اترِ بومی برنمی‌دارد: پرداخت با WETH است؛ دریافت اترِ واقعی می‌ماند
-  if(tokenIn&&tokenIn.native){S.ethIn=true;tokenIn=WETH_TOKEN();paintToken("in",tokenIn);paintBalances();}
-  const nat=allTokens().find(t=>t.native);
-  if(S.ethIn&&nat&&tokenOut&&!tokenOut.native&&low(tokenOut.address)===low(WETH_ADDR)){tokenOut=nat;S.ethIn=false;paintToken("out",tokenOut);paintBalances();}
-}
 function schedule(){
   clearTimeout(S.timer);const seq=++S.seq;
-  setNotice("");normalize();
+  setNotice("");
   const key=[CHAIN.id,tokenIn&&tokenIn.address,tokenOut&&tokenOut.address].join();
   if(key!==S.key){S.key=key;S.lo=S.hi="";S.chipLo=10;S.chipHi=null;S.mid=null;S.noPx=null;S.funds=null;}
   S.live=null;S.blind=false;exitSeq++;renderExit(null);
@@ -240,16 +236,9 @@ function button(set){
   if(lo&&off(lo)>-NEAR)return set("The stop-loss must be below the market",false);
   if(hi&&off(hi)<NEAR)return set("The take-profit must be above the market",false);
   if(!plan())return set("Enter a larger amount",false);
-  const bal=balances[balKey(tokenIn)];
-  if(bal!==undefined&&bal<amt){
-    const nat=balances.native,miss=amt-bal;
-    if(low(tokenIn.address)===low(WETH_ADDR)&&nat!==undefined&&nat>=miss+3n*10n**14n)return set(`Wrap ${fmt(miss,18,6)} ETH first`,true,()=>wrap(miss));
-    return set(`Insufficient ${tokenIn.symbol}`,false);
-  }
-  const al=allowNow();
-  if(al===null||S.code[account]===undefined||S.orders===null&&!S.ordersErr)return set("Checking your wallet…",false);
-  if(al<need(amt))return set(`Approve ${tokenIn.symbol}`,true,approve);
-  return set(lo&&hi?"Place both in one order":lo?"Place stop-loss":"Place take-profit",true,place);
+  const allow=allowNow();
+  K.fund(set,amt,{allow,open:openSum(),known:allow!==null&&S.code[account]!==undefined&&(S.orders!==null||S.ordersErr),approve,
+    say:lo&&hi?"Place both in one order":lo?"Place stop-loss":"Place take-profit",place});
 }
 
 /* ---------- کارهای کیف ---------- */
@@ -258,7 +247,8 @@ const approve=()=>walletStep("Approval failed",async()=>{
   const tx=await sendTx(routable(t).address,iErc.encodeFunctionData("approve",[REPERMIT,cap]));
   setBusy(true,"Approving…");if(tx)setNotice(note("ok",`Approval sent — ${link(tx.hash)}`));
   const ok=await until(async()=>{await readFunds();const a=allowNow();return tokenIn!==t||a!==null&&a>=want;},90000);
-  setNotice(ok?note("ok",`<b>${esc(t.symbol)} approved.</b> Now place the order.`):note("warn","<b>Approval not confirmed yet.</b> Check your wallet, then press again."));
+  if(ok)K.walked();
+  setNotice(ok?note("ok",`<b>${esc(routable(t).symbol)} approved.</b> Now place the order.`):note("warn","<b>Approval not confirmed yet.</b> Check your wallet, then press again."));
 });
 /* کیفِ ۷۷۰۲ کد دارد؛ قراردادِ Orbs امضایش را از خودِ همان کد می‌پرسد. اگر همین حالا قبول نمی‌کند، روزِ فروش هم قبول نمی‌کند —
    یعنی حدِ ضرری که هیچ‌وقت کار نمی‌کند. پس پیش از ثبت همان پرسش را خودمان می‌کنیم؛ جوابِ نامعلوم هم یعنی ثبت نشود. */
@@ -290,6 +280,7 @@ async function place(){
       if((S.orders||[]).some(o=>o.nonce===message.nonce))done=true;
     }
     if(done){
+      K.walked(true);
       $("amtIn").value="";$("amtOut").value="";paintAmtClear();
       const when=[lo&&`falls to ${esc(lo)}`,hi&&`rises to ${esc(hi)}`].filter(Boolean).join(" or ");
       setNotice(note("ok",`<b>Order placed.</b> Orbs sells your ${esc(a.symbol)} if it ${when} ${esc(b.symbol)}. It stops watching in ${n} day${n>1?"s":""}.`));
@@ -308,7 +299,8 @@ async function cancel(uid){
     const i=new E.Interface(ABI),tx=await sendTx(REPERMIT,i.encodeFunctionData("cancel",[[uid]]));
     setBusy(true,"Cancelling…");if(tx)setNotice(note("ok",`Cancel sent — ${link(tx.hash)}`));
     const ok=await until(async()=>{await readSpent([o]);return o.spent===MAX;},90000);
-    setNotice(ok?note("ok","<b>Order cancelled.</b>"):note("warn","<b>Not confirmed yet.</b> The order may still be open. Check your wallet, then look at the list."));
+    const weth=low(o.sellToken)===low(WETH_ADDR);
+    setNotice(ok?note("ok","<b>Order cancelled.</b>"+(weth?" Your WETH stays in your wallet. Swap turns it back into ETH, one to one.":"")):note("warn","<b>Not confirmed yet.</b> The order may still be open. Check your wallet, then look at the list."));
     await loadOrders();
   });
 }
@@ -404,8 +396,6 @@ function toggle(on){
   if(on){S.key="";S.acct=undefined;S.tick=setInterval(tick,POLL);renderOrders();}
   else{
     clearTimeout(S.timer);++S.seq;S.live=null;
-    if(S.ethIn&&tokenIn&&low(tokenIn.address)===low(WETH_ADDR)){const n=allTokens().find(t=>t.native);if(n){tokenIn=n;paintToken("in",tokenIn);paintBalances();}}
-    S.ethIn=false;
   }
   try{sessionStorage.setItem("zaexa.mode.v1",on?"adv":"swap");}catch{}
   if(activeChain!=="solana")scheduleQuote();

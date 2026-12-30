@@ -55,6 +55,10 @@ function ok(cond, what) {
 }
 
 const ORIGIN = "https://zaexa.com";
+/* ۲۹ دسامبر — گذرِ سبکِ چکِ فروش (یک eth_callِ تکی به Multicall3). تست‌هایی که تماس‌های مسیرِ کامل را می‌شمارند آن را بی‌جواب می‌گذارند،
+   تا هم مسیرِ کامل واقعاً اجرا شود هم شمارش‌ها همان بمانند؛ خودِ گذرِ سبک در [vd light] سنجیده می‌شود. */
+const isLight = (init) => typeof init?.body === "string" && init.body.startsWith('{"jsonrpc":"2.0","id":1,"method":"eth_call","params":[{"to":"0xcA11bde05977b3631167028862bE2a173976CA11"');
+const noLight = () => new Response("{}", { status: 429 });
 let sent = [];       // URLهایی که به بالادست رفت
 let reply = null;    // پاسخی که بالادست می‌دهد (یا خطایی که پرتاب می‌کند)
 
@@ -2172,6 +2176,7 @@ function isSolidlyReqId(id) { return PROBE_KIND_BY_ID.get(id) === "SOLIDLY"; }
   const TOKEN_SELL = "0x" + "2".repeat(40);
   let calls = 0;
   globalThis.fetch = async (u, o) => {
+    if (isLight(o)) return noLight();
     calls++;
     const reqs = JSON.parse(o.body);
     const body = reqs.map((r) =>
@@ -5769,7 +5774,7 @@ const REPORT_LOCS_EXPECTED = expectedReportLocs();
 
   // و) سیم‌کشی — هر سه مسیری که به fetchVerdict می‌رسند باید واقعاً
   // env.BASE_RPC را اول امتحان کنند، سرتاسری از رویِ worker.fetch.
-  function makeWireFetch(UF, SECRET, rpcCalls) {
+  function makeWireFetch(UF, SECRET, rpcCalls, lightCalls = []) {
     return async (url, init) => {
       const u = String(url);
       if (u.startsWith(UF)) {
@@ -5778,6 +5783,7 @@ const REPORT_LOCS_EXPECTED = expectedReportLocs();
           decimals: 18, price_usd: "2000",
         } } });
       }
+      if (isLight(init)) { lightCalls.push(u); return noLight(); }
       rpcCalls.push(u);
       if (u === SECRET) {
         const reqs = JSON.parse(init.body);
@@ -5795,8 +5801,8 @@ const REPORT_LOCS_EXPECTED = expectedReportLocs();
     const ADDR1 = "0x" + "c".repeat(40);
     const SECRET1 = "https://priv-base-rpc-wire1.example/token/WIREPATH1?api-key=WIREQUERY1";
     const savedFetch = globalThis.fetch;
-    const rpcCalls = [];
-    globalThis.fetch = makeWireFetch(UF1, SECRET1, rpcCalls);
+    const rpcCalls = [], lightCalls = [];
+    globalThis.fetch = makeWireFetch(UF1, SECRET1, rpcCalls, lightCalls);
     const res = await call("/vd/" + ADDR1,
       { headers: { "cf-connecting-ip": "203.0.113.151" } }, { ASSETS, BASE_RPC: SECRET1 });
     ok(res.status === 200, "/vd/<addr> with BASE_RPC set should be 200, got " + res.status);
@@ -5805,6 +5811,8 @@ const REPORT_LOCS_EXPECTED = expectedReportLocs();
        "/vd/<addr> (ogFetchVerdict's fetchVerdict call) did not use env.BASE_RPC first: " + JSON.stringify(body));
     ok(rpcCalls.length === 1 && rpcCalls[0] === SECRET1,
        "env.BASE_RPC must be the only/first RPC endpoint hit for /vd/<addr>, got: " + JSON.stringify(rpcCalls));
+    ok(lightCalls.length === 2 && lightCalls[0] === SECRET1 && lightCalls[1] === "https://base.publicnode.com",
+       "[vd light] the two one-call questions go to env.BASE_RPC and the next endpoint, got: " + lightCalls.length);
     globalThis.fetch = savedFetch;
   }
 
@@ -7753,6 +7761,7 @@ console.log("[v4 pool selection] v4PoolsFromGt now ranks by sellers24 (numeric o
       const u = String(url);
       if (u.endsWith("/pools")) return pools9();
       if (u.startsWith(UF_C9)) return gtMetaFor9("Empty Pool Token");
+      if (isLight(init)) return noLight();
       const parsed = JSON.parse(init.body);
       if (Array.isArray(parsed)) {
         return jsonRes9(parsed.map((r) => r.id === 0
@@ -7918,6 +7927,7 @@ console.log("[v4 pool selection] v4PoolsFromGt now ranks by sellers24 (numeric o
     let ethCallCount = 0;
     function countingWrap(inner) {
       return async (url, init) => {
+        if (isLight(init)) return noLight();
         try {
           const parsed = init && init.body ? JSON.parse(init.body) : null;
           if (parsed && !Array.isArray(parsed) && parsed.method === "eth_call") ethCallCount++;
@@ -15379,6 +15389,9 @@ function stripAllowedWording(t) {
       [{ method: "getMultipleAccounts", params: [[], { encoding: "base64" }] }, "bad-params"],
       [{ method: "getMultipleAccounts", params: [Array(33).fill(PUBKEY), { encoding: "base64" }] }, "bad-params"],
       [{ method: "getMultipleAccounts", params: [["short"], { encoding: "base64" }] }, "bad-params"],
+      // ۳۰ دسامبر — بلاک‌هشِ تازه برای سفارشِ لیمیتِ سولانا: فقط همین یک شکل
+      ...[[], [{}], ["confirmed"], [null], [{ commitment: "processed" }], [{ commitment: "confirmed", minContextSlot: 1 }], [{ commitment: "confirmed" }, 1], { commitment: "confirmed" }]
+        .map((params) => [{ method: "getLatestBlockhash", params }, "bad-params"]),
       [{ method: "getTokenAccountsByOwner", params: [PUBKEY, { mint: MINT_A }, { encoding: "base64" }] }, "bad-params"],
       [{ method: "getTokenAccountsByOwner", params: [PUBKEY, { programId: PUBKEY }, { encoding: "jsonParsed" }] }, "bad-params"],
       [{ method: "getTokenAccountsByOwner", params: [PUBKEY, { mint: MINT_A, programId: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" }, { encoding: "jsonParsed" }] }, "bad-params"],
@@ -15417,6 +15430,12 @@ function stripAllowedWording(t) {
     }
     ok(netCalls === 0, "[sol swap routes] a rejected /sol/rpc must never touch the network");
     globalThis.fetch = savedFetch;
+
+    {
+      const sent = []; globalThis.fetch = async (u, o) => { sent.push(JSON.parse(o.body)); return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { value: { blockhash: "x", lastValidBlockHeight: 7 } } }), { status: 200 }); };
+      const r = await call("/sol/rpc", { method: "POST", body: JSON.stringify({ method: "getLatestBlockhash", params: [{ commitment: "confirmed" }] }) }), b = await r.json();
+      ok(r.status === 200 && b.result.value.lastValidBlockHeight === 7 && sent.length === 1 && sent[0].method === "getLatestBlockhash" && JSON.stringify(sent[0].params) === '[{"commitment":"confirmed"}]', "[sol swap routes] getLatestBlockhash passes in its one shape, got " + JSON.stringify([r.status, b, sent]));
+    }
 
     // موفق — نتیجه در {result} پیچیده می‌شود
     globalThis.fetch = async () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { value: 4200000000 } }),
@@ -16244,6 +16263,7 @@ function stripAllowedWording(t) {
     const J = (x, status = 200) => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json" } });
     // زنجیره: price و dec واقعیِ توکن؛ sell=false → هر ردیف ریوِرت؛ decimals → جوابِ دلخواه برای همان یک eth_call
     const chain = (t) => Object.assign(t, { decCalls: 0, batches: 0, amounts: [], answer: async (o) => {
+      if (isLight(o)) return noLight();
       const b = JSON.parse(o.body);
       if (!Array.isArray(b)) {
         ok(b.method === "eth_call" && b.params[0].data === "0x313ce567" && b.params[1] === "latest", "[ds amount] the only single call is decimals(), got " + o.body);
@@ -16274,7 +16294,7 @@ function stripAllowedWording(t) {
     // ۱) قیمت و decimals سالم، کوتِ موفق → sell با ret؛ یک decimals و یک batch، بی هیچ تماسِ دیگر
     let t = chain({ price: 0.00245, dec: 18 }), b = await vd(BRETT, LIVE, t);
     ok(same(b, { v: "sell", ret: 99.7 }) && t.decCalls === 1 && t.batches === 1, "[ds amount] price source busy: the sell check still runs, got " + JSON.stringify([b, t.decCalls, t.batches]));
-    ok(log.filter((l) => isDs(l.u)).length === 1 && log.length === 5, "[ds amount] one keyed, one free, one DexScreener, one decimals(), one quote batch, got " + JSON.stringify(log.map((l) => l.u)));
+    ok(log.filter((l) => isDs(l.u)).length === 1 && log.length === 7, "[ds amount] one keyed, one free, one DexScreener, one decimals(), two one-call questions and one quote batch, got " + JSON.stringify(log.map((l) => l.u)));
     // GT این توکن را نمی‌شناسد (۴۰۴) ولی DexScreener می‌شناسد → همان مسیر
     t = chain({ price: 0.00245, dec: 18 }); b = await vd(BRETT, LIVE, t, { gt: () => new Response("{}", { status: 404 }) });
     ok(same(b, { v: "sell", ret: 99.7 }), "[ds amount] a token GeckoTerminal does not know is checked too, got " + JSON.stringify(b));
@@ -16443,6 +16463,17 @@ function stripAllowedWording(t) {
     // مرزِ ذخیره: ۹٫۹۸ دلار خالی است، ۱۰ دلار نه، و بعد از آن چیزی پرسیده نمی‌شود
     eq(await ask({ p: { ...dry, rc: wei(9.98) } }, [19.9]), NEAR, FULL, "$9.98 in the pool is nearly empty");
     eq(await ask({ p: { ...dry, rc: wei(10.01) } }, [19.9]), NOAMT, "supply near read read read", "$10.01 in the pool is not, and nothing more is asked");
+
+    // PATOSHI (زنده، ۲۹ دسامبر): GeckoTerminal جواب می‌دهد ولی قیمت null و ذخیره ۰٫۰۰۳ دلار است؛ DexScreener اصلاً پرسیده نمی‌شود
+    { const gtRow = (a) => () => J({ data: { attributes: { name: "Patoshi", symbol: "PATOSHI", decimals: 18, price_usd: null, total_reserve_in_usd: "0.00297", ...a } } }), nods = () => { throw new Error("DexScreener must not be asked"); };
+      eq(await ask({}, [], { gt: gtRow({}), ds: nods }), NEAR, FULL, "a token GeckoTerminal knows but cannot price, with dust in its pools, is asked from the chain too");
+      for (const [msg, a] of [["with $25 in its pools", { total_reserve_in_usd: "25" }], ["with an unknown reserve", { total_reserve_in_usd: null }], ["with an empty reserve field", { total_reserve_in_usd: "" }]])
+        eq(await ask({}, [], { gt: gtRow(a), ds: nods }), NOAMT, "", "but not " + msg);
+      eq(await ask({ v3: [[U, usdc(42.5)]] }, [], { gt: gtRow({}), ds: nods }), NOAMT, FULL, "and money in any pool still forbids the label");
+      { const r = await ask({}, [], { gt: gtRow({ price_usd: "0.0001" }), ds: nods }); ok(!r.log.includes("supply") && r.log.includes("restW"), "[ds dry] a token with a price keeps the ordinary $100 check, got " + JSON.stringify(r)); }
+      ok(DS_DRY_MAX_USD === 20, "[ds dry] the same $20 line for both sources");
+      const sc = globalThis.caches; globalThis.caches = { default: { match: async (r) => (r.url.includes("/networks/base/tokens/") ? gtRow({})() : undefined), put: async () => {} } };
+      try { eq(await ask({}, [], { gt: nods, ds: nods }), NEAR, FULL, "a record from the edge cache follows the same rule"); } finally { if (sc === undefined) delete globalThis.caches; else globalThis.caches = sc; } }
 
     // ۲) LUNA و GAME: استخرِ v2ِ خالی کنارِ استخرِ v3ِ پولدار → هیچ برچسبی
     for (const [name, v3] of [["WETH", [[W, wei(23.5)]]], ["USDC", [[U, usdc(42.5)]]]]) eq(await ask({ v3 }), GT429, FULL, "a v3 pool with money in " + name + " forbids the label");
@@ -16811,6 +16842,15 @@ function stripAllowedWording(t) {
         const res405 = await call("/cmc/kline?chain=base&address=" + USDC + "&tf=1D", { method: "POST", headers: { "cf-connecting-ip": "198.51.100.250" } }, envC);
         ok(res405.status === 405 && log.length === 0, "[cmc kline] POST -> 405 with zero calls, got " + res405.status);
       });
+      // چ۲) ۲۹ دسامبر — ردیف‌های «بازهٔ تاریخ» و Robinhood
+      for (const [tf, iv, ttl] of [["r15m", "15min", 900], ["r1h", "1h", 1800], ["r4h", "4h", 3600], ["r1d", "1d", 7200]]) {
+        shelf.clear();
+        await withFetch(() => jb(FX.sol_token_15min_ok), async () => {
+          const res = await KL("chain=robinhood&address=" + ADDR + "&tf=" + tf, envC);
+          ok(res.status === 200 && log.length === 1 && log[0].u === KEYED + "?platform=robinhood&address=" + USDC + "&interval=" + iv + "&limit=600&unit=usd" && res.headers.get("cache-control") === "public, max-age=" + ttl,
+             "[cmc kline] " + tf + " on Robinhood asks 600 candles of " + iv + ", got " + JSON.stringify(log.map((l) => l.u)));
+        });
+      }
       // ح) CMC_KEY ندارد → مستقیم بی‌کلید
       shelf.clear();
       await withFetch(() => jb(FX.sol_token_15min_ok), async () => {
@@ -16840,6 +16880,65 @@ function stripAllowedWording(t) {
       if (savedCaches === undefined) delete globalThis.caches; else globalThis.caches = savedCaches;
     }
     console.log("[cmc kline] GET /cmc/kline: keyed success (one call, key in the header only, seconds, sorted, cmc-key); body error_code 500 / non-200 / throw -> one keyless call (cmc-free); both fail -> 502; empty -> 404 and never cached; bad chain/address/tf -> 400 with zero upstream calls; POST 405; identical request served from cache with zero upstream calls; no CMC_KEY -> straight to keyless");
+  }
+
+  // ---------- [cmc swaps] ----------
+  /* ۲۹ دسامبر — /cmc/swaps: معامله‌های بزرگِ ۷ و ۳۰ روز. ردیف‌ها از جوابِ زنده‌ی همان روز؛ صفحه‌ها ساختگی‌اند تا مرزها سنجیده شوند. */
+  {
+    const FS = JSON.parse(fs.readFileSync(new URL("../web/test/fixtures/cmc_swaps.json", import.meta.url), "utf8"));
+    const CK = "SECRET-CMC-KEY-FOR-SWAPS", envC = { ASSETS, CMC_KEY: CK }, RHW = "0x0bd7d308f8e1639fab988df18a8011f41eacad73", BR = "0x532f27101965dd16442e59d40670faf5ebb142e4";
+    const KEYED = "https://pro-api.coinmarketcap.com/v1/dex/tokens/transactions", FREE = "https://pro-api.coinmarketcap.com/public-api/v1/dex/tokens/transactions";
+    const jb = (o, st = 200) => new Response(JSON.stringify(o), { status: st, headers: { "content-type": "application/json" } });
+    const page = (swaps, lastId) => jb({ data: { swaps, ...(lastId ? { lastId } : {}) }, status: { error_code: "0" } }), down = () => jb({ status: { error_code: "500" } });
+    const now = Math.floor(Date.now() / 1000), DAY = 86400, minOf = (u) => Number(new URL(u).searchParams.get("minVolume"));
+    let n = 0;
+    const tr = (daysAgo, usd, o = {}) => ({ ts: String((now - Math.round(daysAgo * DAY)) * 1000), tp: "buy", t0a: BR, t1a: "0x4200000000000000000000000000000000000006", v: usd, ex: false, tx: "0x" + (++n).toString(16), ...o });
+    const shelf = new Map(), savedCaches = globalThis.caches;
+    globalThis.caches = { default: { match: async (r) => { const v = shelf.get(r.url); return v ? v.clone() : undefined; }, put: async (r, v) => { shelf.set(r.url, v); } } };
+    const SW = (q, e = envC, init = ipH()) => call("/cmc/swaps?" + q, init, e);
+    // یک پرسش از دنیایی که answer(min, شماره‌ی تماس) جوابِ هر صفحه است
+    const ask = async (q, answer) => { shelf.clear(); let i = 0; return await withFetch((u) => answer(minOf(u), ++i, u), async () => { const res = await SW(q); const raw = await res.text(); return { st: res.status, raw, b: JSON.parse(raw), urls: log.map((l) => l.u), hdr: log.map((l) => l.h["X-CMC_PRO_API_KEY"]), res }; }); };
+    const Q = "chain=base&address=" + BR + "&tf=1W&min=";
+    try {
+      // الف) ردیف‌های واقعی: ex حذف، میلی‌ثانیه به ثانیه، سمت از دیدِ توکن، بی کیف و تراکنش
+      const real = FS.rh.map((x) => ({ ...x, ts: String((now - 3600) * 1000 + (Number(x.ts) % 1000)) }));
+      let r = await ask("chain=robinhood&address=" + RHW.toUpperCase().replace("0X", "0x") + "&tf=1M&min=50000", () => page(real));
+      ok(r.st === 200 && r.urls.length === 1 && r.urls[0] === KEYED + "?platform=robinhood&address=" + RHW + "&minVolume=50000&limit=100" && r.hdr[0] === CK, "[cmc swaps] one keyed request, key in the header only, got " + JSON.stringify(r.urls));
+      ok(JSON.stringify(r.b) === JSON.stringify({ min: 50000, since: now - 30 * DAY, trades: [[now - 3600, 1, 59325]] }) || Math.abs(r.b.since - (now - 30 * DAY)) < 3, "[cmc swaps] CoinMarketCap's own excluded rows are dropped, got " + r.raw);
+      ok(r.b.trades.length === 1 && r.b.trades[0].join() === [now - 3600, 1, 59325].join() && !/0x|SECRET|coinmarketcap/.test(r.raw) && r.res.headers.get("x-zaexa-src") === "cmc-key" && r.res.headers.get("cache-control") === "public, max-age=3600", "[cmc swaps] [seconds, 1 buy | 0 sell, dollars], no wallet, transaction or key, got " + r.raw);
+      r = await ask(Q + "5000", () => page([{ ...FS.base[0], ts: String((now - DAY) * 1000) }])); ok(r.b.trades.length === 1 && r.b.trades[0][1] === 0 && r.b.trades[0][2] === 5229, "[cmc swaps] a sale is a sale, got " + r.raw);
+      // ب) یک تراکنش در چند استخر = یک معامله؛ توکن در سمتِ t1 = جهت برعکس؛ ردیفِ خراب کنار می‌رود؛ ترتیبِ زمانی
+      r = await ask(Q + "500", () => page([tr(1, 600, { tx: "0xaa" }), tr(1, 900, { tx: "0xaa" }), tr(1, 700, { tx: "0xaa", tp: "sell" }), tr(3, 800, { t0a: "0x" + "77".repeat(20), t1a: BR }), tr(2, 800, { t0a: "0x" + "77".repeat(20) }), tr(2, "x"), tr(2, -5), tr(2, 900, { tp: "add" }), null, tr(2, 900, { ts: "nope" })]));
+      ok(JSON.stringify(r.b.trades.map((x) => x.slice(1))) === JSON.stringify([[0, 800], [1, 1500], [0, 700]]), "[cmc swaps] merged by transaction and side, oldest first, got " + r.raw);
+      // پ) صفحه‌ی پر که به اولِ بازه نمی‌رسد → آستانه‌ی بالاتر، نه ورق‌زدن؛ جواب کامل است و min تازه را می‌گوید
+      r = await ask(Q + "1000", (min) => (min < 10000 ? page([tr(0.1, 1500), tr(1, 1200)], "more") : page([tr(0.5, 20000), tr(6, 11000)])));
+      ok(r.urls.map(minOf).join() === "1000,10000" && r.b.min === 10000 && r.b.trades.length === 2 && Math.abs(r.b.since - (now - 7 * DAY)) < 3, "[cmc swaps] a page that covers 1 day of 7 raises the size sevenfold (to a round number), got " + JSON.stringify([r.urls.map(minOf), r.b]));
+      r = await ask(Q + "1000", (min) => page([tr(0.1, min * 2), tr(6.9, min * 2)], "more")); ok(r.urls.map(minOf).join() === "1000,2000,5000" && r.b.min === 5000 && Math.abs(r.b.since - (now - 6.9 * DAY)) < 3, "[cmc swaps] at most three requests, then the part we have, with its real start, got " + JSON.stringify([r.urls.map(minOf), r.b]));
+      r = await ask(Q + "1000", () => page([tr(0.1, 1500), tr(7.5, 1200)], "more")); ok(r.urls.length === 1 && r.b.trades.length === 1 && Math.abs(r.b.since - (now - 7 * DAY)) < 3, "[cmc swaps] a full page that reaches past the start is complete, and older rows are cut, got " + r.raw);
+      r = await ask(Q + "1000", (min) => (min === 1000 ? page([tr(0.1, 1500), tr(3, 1200)], "more") : page([]))); ok(r.b.min === 1000 && r.b.trades.length === 2 && Math.abs(r.b.since - (now - 3 * DAY)) < 3, "[cmc swaps] a higher size that finds nothing does not hide what the lower one found, got " + r.raw);
+      r = await ask(Q + "1000", () => page([])); ok(r.st === 200 && r.b.min === 1000 && r.b.trades.length === 0 && Math.abs(r.b.since - (now - 7 * DAY)) < 3, "[cmc swaps] nothing found is an answer, got " + r.raw);
+      // ت) شکست: اولی → ۵۰۲ و کش نمی‌شود؛ دومی → همان تکه‌ی درستِ اول؛ کلید افتاد → یک بار بی‌کلید
+      r = await ask(Q + "1000", down); ok(r.st === 502 && r.b.error === "upstream" && shelf.size === 0 && r.urls.length === 2, "[cmc swaps] no answer is 502 and never cached, got " + r.st + " " + shelf.size);
+      r = await ask(Q + "1000", (min) => (min === 1000 ? page([tr(0.1, 1500), tr(3, 1200)], "more") : down())); ok(r.st === 200 && r.b.min === 1000 && Math.abs(r.b.since - (now - 3 * DAY)) < 3, "[cmc swaps] a failed second request keeps the first part, got " + r.raw);
+      r = await ask(Q + "1000", (min, i, u) => (u.startsWith(FREE + "?") ? page([tr(1, 1500)]) : down())); ok(r.res.headers.get("x-zaexa-src") === "cmc-free" && r.hdr[1] === undefined && r.b.trades.length === 1, "[cmc swaps] keyless once when the key fails, got " + JSON.stringify(r.urls));
+      r = await ask(Q + "1000", () => jb({ data: { nope: 1 }, status: { error_code: "0" } })); ok(r.st === 502, "[cmc swaps] another shape is not 'no trades', got " + r.st);
+      // ث) کش بر اساسِ عددِ گرد؛ سایتِ دیگر فقط جوابِ کش‌شده
+      r = await ask(Q + "850", () => page([tr(1, 1500)])); ok(minOf(r.urls[0]) === 1000 && r.res.headers.get("cache-control") === "public, max-age=900", "[cmc swaps] $850 is asked as $1,000");
+      await withFetch(() => { throw new Error("must be cached"); }, async () => {
+        const evil = { headers: { ...ipH().headers, origin: "https://evil.example" } };
+        ok((await SW(Q + "1000")).headers.get("x-zaexa-src") === "cache" && (await SW(Q + "600", envC, evil)).status === 200 && log.length === 0, "[cmc swaps] $600 to $1,000 share one cached answer");
+        ok((await SW(Q.replace("1W", "1M") + "1000", envC, evil)).status === 403 && (await SW(Q.replace("chain=base", "chain=robinhood") + "1000", envC, evil)).status === 403, "[cmc swaps] another range or network never gets this answer");
+        ok((await SW(Q + "9000", envC, evil)).status === 403 && log.length === 0, "[cmc swaps] another site gets only what is cached");
+        for (const q of [Q, Q + "abc", Q + "-5", Q + "1.5", Q + "1e5", Q + "12345678901", "chain=base&address=" + BR + "&tf=1D&min=1000", "chain=eth&address=" + BR + "&tf=1W&min=1000", "chain=solana&address=" + BR + "&tf=1W&min=1000", "chain=base&address=0x1&tf=1W&min=1000"])
+          ok((await SW(q)).status === 400 && log.length === 0, "[cmc swaps] bad input is 400 with no request: " + q);
+        ok((await SW(Q + "1000", envC, { method: "POST", ...ipH() })).status === 405, "[cmc swaps] only GET");
+      });
+      r = await ask(Q + "1", () => page([])); ok(minOf(r.urls[0]) === 100, "[cmc swaps] never under $100, got " + minOf(r.urls[0]));
+    } finally {
+      if (savedCaches === undefined) delete globalThis.caches; else globalThis.caches = savedCaches;
+    }
+    console.log("[cmc swaps] GET /cmc/swaps: all trades of a size or more over 7 or 30 days on Base, Solana and Robinhood; when one page of 100 does not reach the start the size goes up (at most 3 requests) instead of showing a cut list as whole; since says how far back it goes; rows CoinMarketCap itself excludes are dropped, a split transaction is one trade; " +
+      "failure is 502 and never cached; the key stays in the header; no wallet or transaction in the answer");
   }
 
   // ---------- [cg mcap] ----------
@@ -20329,33 +20428,36 @@ console.log(fails === 0
   const thinW = [to3, 3000, "T", fx(5, 18), W, fx(0.005, 18)], dustW2 = [to2, null, "T", fx(5, 18), W, fx(0.0000005, 18)];
   const goodU = [to3, 500, "T", fx(5e5, 18), U, fx(1e6, 6)], goodV = [to2, null, "T", fx(1e5, 18), V, fx(2e5, 18)], goodC = [to3, 500, "T", fx(5e5, 18), C, fx(10, 8)];
   let Wd = null, seq = 0;
+  const quote = (r) => {
+    const d = r.params[0].data, to = lc(r.params[0].to);
+    if (r.id === 0) return "0x" + w(20000000) + w(0) + w(0) + w(0);      // کاناری: ۰٫۰۱ WETH = ۲۰$
+    if (to === to2 && d === vd.SEL_ROUTER_FACTORY) { Wd.reads++; return "0x" + w(FACT2); }
+    if (to === FACT2) { const i = Wd.pools.findIndex((p) => p[0] === to2 && [p[2], p[4]].includes(adr(d, 0)) && [p[2], p[4]].includes(adr(d, 1))); Wd.reads++; return "0x" + w(i < 0 ? 0 : pairAddr(i)); }
+    const pi = Wd.pools.findIndex((_, i) => to === pairAddr(i));
+    if (pi >= 0) { Wd.reads++; const p = Wd.pools[pi]; return d === vd.SEL_TOKEN0 ? "0x" + w(p[2]) : "0x" + w(p[3]) + w(p[5]) + w(0); }
+    const v2 = to === to2 && d.startsWith(vd.SEL_V2), v3 = to === to3 && d.startsWith(vd.SEL_CL_UINT24);
+    const [a, b, amt] = v2 ? [adr(d, 3), adr(d, 4), BigInt("0x" + word(d, 0))] : v3 ? [adr(d, 0), adr(d, 1), BigInt("0x" + word(d, 2))] : [];
+    const p = a && Wd.pools.find((x) => x[0] === to && (v2 || x[1] === Number("0x" + word(d, 3))) && ((x[2] === a && x[4] === b) || (x[2] === b && x[4] === a)));
+    if (!p) return null;
+    const [x, y] = p[2] === a ? [p[3], p[5]] : [p[5], p[3]], out = y * amt / (x + amt);
+    return v2 ? "0x" + w(0x20) + w(2) + w(amt) + w(out) : "0x" + w(out) + w(0) + w(0) + w(0);
+  };
+  const legOf = (d) => (adr(d, 0) === Wd.t ? "T" : NAME[adr(d, 0)]) + ">" + NAME[adr(d, 1)];
   const rpc = async (body) => {
     const items = body.filter((r) => r.id !== 0 || body.length === 1);
-    const quote = (r) => {
-      const d = r.params[0].data, to = lc(r.params[0].to);
-      if (r.id === 0) return "0x" + w(20000000) + w(0) + w(0) + w(0);      // کاناری: ۰٫۰۱ WETH = ۲۰$
-      if (to === to2 && d === vd.SEL_ROUTER_FACTORY) { Wd.reads++; return "0x" + w(FACT2); }
-      if (to === FACT2) { const i = Wd.pools.findIndex((p) => p[0] === to2 && [p[2], p[4]].includes(adr(d, 0)) && [p[2], p[4]].includes(adr(d, 1))); Wd.reads++; return "0x" + w(i < 0 ? 0 : pairAddr(i)); }
-      const pi = Wd.pools.findIndex((_, i) => to === pairAddr(i));
-      if (pi >= 0) { Wd.reads++; const p = Wd.pools[pi]; return d === vd.SEL_TOKEN0 ? "0x" + w(p[2]) : "0x" + w(p[3]) + w(p[5]) + w(0); }
-      const v2 = to === to2 && d.startsWith(vd.SEL_V2), v3 = to === to3 && d.startsWith(vd.SEL_CL_UINT24);
-      const [a, b, amt] = v2 ? [adr(d, 3), adr(d, 4), BigInt("0x" + word(d, 0))] : v3 ? [adr(d, 0), adr(d, 1), BigInt("0x" + word(d, 2))] : [];
-      const p = a && Wd.pools.find((x) => x[0] === to && (v2 || x[1] === Number("0x" + word(d, 3))) && ((x[2] === a && x[4] === b) || (x[2] === b && x[4] === a)));
-      if (!p) return null;
-      const [x, y] = p[2] === a ? [p[3], p[5]] : [p[5], p[3]], out = y * amt / (x + amt);
-      return v2 ? "0x" + w(0x20) + w(2) + w(amt) + w(out) : "0x" + w(out) + w(0) + w(0) + w(0);
-    };
     // نامِ batch: از چه به چه (T>W، T>U، T>V، V>W، ...)؛ ردیفِ اول همیشه uniswap-v3 است
     const first = items.find((r) => lc(r.params[0].to) === to3);
-    if (first && body.length > 1) Wd.log.push((adr(first.params[0].data, 0) === Wd.t ? "T" : NAME[adr(first.params[0].data, 0)]) + ">" + NAME[adr(first.params[0].data, 1)]);
+    const leg = first && body.length > 1 ? legOf(first.params[0].data) : null;
+    if (leg && !leg.startsWith("undefined")) Wd.log.push(leg);   // درخواستِ عمداً کندِ یک آزمونِ قبلی ممکن است در دنیای بعدی برسد
     if (Wd.after && Wd.log.length > 1) return await Wd.after();
     return json(body.map((r) => { const v = quote(r); return v == null ? { id: r.id, error: REVERT } : { id: r.id, result: v }; }));
   };
   const fetchW = async (url, init) => {
     if (!init || !init.body) return json({ data: { attributes: { name: "Best Return", symbol: "BR", total_reserve_in_usd: "500000", decimals: Wd.dec, price_usd: Wd.price } } });
+    if (isLight(init)) return Wd.light ? await Promise.race([Wd.light(url, init), new Promise((_, no) => init.signal && init.signal.addEventListener("abort", () => { Wd.cut = Date.now(); no(new Error("aborted")); }))]) : noLight();
     Wd.rpc++; return await rpc(JSON.parse(init.body));
   };
-  const world = (pools, o = {}) => { const t = o.t || "0x" + (0xbe570000 + ++seq).toString(16).padStart(40, "0"); Wd = { t, dec: 18, price: "2", log: [], reads: 0, rpc: 0, ...o, t: lc(t), pools: pools.map((p) => p.map((x) => (x === "T" ? lc(t) : x))) }; return t; };
+  const world = (pools, o = {}) => { const t = o.t || "0x" + (0xbe570000 + ++seq).toString(16).padStart(40, "0"); Wd = { t, dec: 18, price: "2", log: [], llog: [], reads: 0, rpc: 0, ...o, t: lc(t), pools: pools.map((p) => p.map((x) => (x === "T" ? lc(t) : x))) }; return t; };
   const savedF = globalThis.fetch, savedC = globalThis.caches, metaB = { decimals: 18, priceUsd: 2, symbol: "BR", name: "Best Return" };
   let ipB = 0;
   const ask = async (pools, o) => { const t = world(pools, o); const { ms, ...b } = await (await call("/vd/" + t, { headers: { "cf-connecting-ip": "198.51.100." + (100 + (++ipB)) } })).json(); return { b, log: Wd.log.slice().sort().join(" "), reads: Wd.reads, rpc: Wd.rpc }; };
@@ -20419,6 +20521,73 @@ console.log(fails === 0
     for (const a of [[T9, metaB, null], [T9, metaB, { ret: 9, src: null }], [T9, null, S0], [T9, { priceUsd: null, decimals: 18 }, S0], [T9, metaB, { ret: 9, src: { rpc: "" } }]]) ok(await vd.fetchBetterRet(...a, { fetchImpl: sp }) === null, "[vd best return] bad input is null");
     ok(await vd.fetchBetterRet(T9, metaB, S0, { fetchImpl: sp, deadlineAt: Date.now() + 300 }) === null && spy.length === 0, "[vd best return] no time or no input means no request, got " + spy.length);
     for (const v of [undefined, "", "uniswap-v4", "nope"]) ok((await vd.fetchCounterSell(T9, vd.VD_COUNTERS[0], v, metaB, { fetchImpl: sp, rpcs: ["https://r.example"] })).v === null && spy.length === 0, "[vd best return] only an explicit null asks every exchange (" + v + ")");
+
+    /* ---- [vd light] ۲۹ دسامبر — همه‌ی پرسش‌های یک مرحله در یک eth_call. همان استخرها، پشتِ یک aggregate3 که با ethersِ واقعی باز و
+       بسته می‌شود نه با کدِ خودمان. hurt(rows, calls) جواب را خراب می‌کند: ردیفِ [موفق؟، داده] یا یک Response. ---- */
+    const MC = new ethers.Interface(["function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[])"]);
+    const DEAD = [false, "0x"], to24 = lc(vd.VD_VENUES.find((r) => r.kind === "CL_INT24").to);
+    const lightNode = (hurt) => async (url, init) => {
+      const q = JSON.parse(init.body), calls = [...MC.decodeFunctionData("aggregate3", q.params[0].data)[0]], n = calls.length;
+      const rows = calls.map((c, i) => { const v = quote({ id: i === 0 || i === n - 1 ? 0 : 1, params: [{ to: c.target, data: c.callData }] }); return v == null ? DEAD : [true, v]; });
+      Wd.llog.push({ at: Date.now(), url, leg: legOf(calls.find((c, i) => i > 0 && lc(c.target) === to3).callData), calls });
+      if (calls.some((c, i) => !c.allowFailure && !rows[i][0])) return json({ jsonrpc: "2.0", id: q.id, error: { code: 3, message: "Multicall3: call failed" } });   // مثلِ خودِ قرارداد
+      const r = hurt ? await hurt(rows, calls, Wd.llog.length) : rows;
+      return r instanceof Response ? r : json({ jsonrpc: "2.0", id: q.id, result: MC.encodeFunctionResult("aggregate3", [r]) });
+    };
+    const askL = async (pools, hurt, o) => { const t = world(pools, { light: lightNode(hurt), ...o }), t0 = Date.now(); const res = await call("/vd/" + t, { headers: { "cf-connecting-ip": "198.51.101." + (1 + (++ipB)) } }); const { ms, ...b } = await res.json();
+      return { b, full: Wd.log.slice().sort().join(" "), light: Wd.llog.map((x) => x.leg).sort().join(" "), h: res.headers.get("x-zaexa-vd"), ms: Date.now() - t0, llog: Wd.llog }; };
+    const eqL = (r, b, light, full, msg) => ok(JSON.stringify(r.b) === JSON.stringify(b) && r.light === light && r.full === full, "[vd light] " + msg + ", got " + JSON.stringify([r.b, r.light, r.full, r.h]));
+    // استخرِ خوب: دو تماس (هر مرحله یکی، هم‌زمان، از دو اندپوینت) و هیچ batchی
+    const L1 = await askL([[to3, 500, "T", fx(5e5, 18), W, fx(500, 18)]]);
+    eqL(L1, { v: "sell", ret: 100 }, "T>U T>W", "", "a good pool costs two chain calls and no batch"); ok(L1.h === "sell/none", "[vd light] the header says what happened, got " + L1.h);
+    ok(L1.llog.map((x) => x.url).sort().join() === [...vd.VD_RPCS].sort().join(), "[vd light] the two stages ask two endpoints");
+    // محتوای تماس دقیقاً همان پرسش‌های مسیرِ کامل است: نه یکی کمتر، نه بیشتر؛ کاناری اول و آخر؛ Slipstream آخرِ صف
+    { const t = Wd.t, amt = vd.sellAmountFrom("2", 18), one = (c) => lc(c.target || c.to) + "|" + (c.callData || c.data), c0 = one(vd.canaryCall());
+      for (const [leg, out] of [["T>W", vd.WETH_ADDR], ["T>U", vd.USDC_ADDR]]) {
+        const got = L1.llog.find((x) => x.leg === leg).calls.map(one), want = vd.buildProbe(t, out, amt).map(one);
+        ok(got[0] === c0 && got[got.length - 1] === c0 && got.length === want.length + 2 && JSON.stringify(got.slice(1, -1).sort()) === JSON.stringify(want.slice().sort()), "[vd light] " + leg + " asks exactly what the full path asks");
+        const k = got.slice(1, -1).map((x) => (vd.VD_VENUES.find((r) => lc(r.to) === x.split("|")[0]) || {}).kind === "CL_INT24"); ok(k.lastIndexOf(false) < k.indexOf(true), "[vd light] Slipstream goes last");
+      } }
+    // HOODc: عددِ بهتر از همان دو تماس؛ LUNA: ضدجفت‌ها هم سبک، و دلار دوباره پرسیده نمی‌شود
+    eqL(await askL([thinW, goodU]), { v: "sell", ret: 100 }, "T>U T>W", "", "the better of the two stages is reported");
+    eqL(await askL([thinW, goodV, deepV]), { v: "sell", ret: 99.9 }, "T>C T>U T>V T>W V>W", "", "the counter pools are asked the same way and USDC only once");
+    eqL(await askL([dustW2]), { v: "sell", pool: "near-empty" }, "T>C T>U T>V T>W", "", "a drained token keeps its label");
+    // هیچ استخری: گذرِ سبک هیچ حکمی نمی‌دهد؛ جواب همان جوابِ مسیرِ کامل است
+    const none = await ask([]), noneL = await askL([]);
+    eqL(noneL, none.b, "T>U T>W", none.log, "without a quote the full path decides"); ok(noneL.h === "none/none" && noneL.b.v === null, "[vd light] and says so, got " + noneL.h);
+    { const cn = vd.canaryCall(), items = vd.buildProbe("0x" + "9".repeat(40), vd.WETH_ADDR, 10n ** 18n); Wd.pools = [];
+      const r = await vd.callLight(async (u, i) => await lightNode()(u, i), "https://r.example", cn, items, 500);
+      ok(r.whole === true && r.batch.items.every((x) => x.error && x.error.code === -1) && vd.verdictFrom(r.batch) === null, "[vd light] rows that all failed can never add up to nosell");
+      ok((await vd.callLight(async () => { throw new Error("must not be asked"); }, "https://r.example", cn, [...items, { ...items[0], override: {} }], 500)).out === "skip", "[vd light] a question with a state override never goes in"); }
+    // گسِ سوخته: از یک ردیف به بعد همه بی‌جواب، کاناریِ آخر هم. مثبتِ پیش از آن معتبر است؛ «چیزی نبود» نه
+    const burnt = (k) => (rows) => rows.map((x, i) => (i < k(rows) ? x : DEAD));
+    eqL(await askL([[to3, 500, "T", fx(5e5, 18), W, fx(500, 18)]], burnt((r) => r.length - 5)), { v: "sell", ret: 100 }, "T>U T>W", "", "a quote that came before the gas ran out counts");
+    const hid = await askL([thinW, goodV, deepV], (rows, calls, n) => (n > 2 ? burnt(() => 1)(rows) : rows));
+    eqL(hid, { v: "sell", ret: 99.9 }, "T>C T>U T>V T>W V>W", "T>C T>V V>W", "when the gas ran out, silence is not an answer: the full question is asked");
+    const all0 = await askL([[to3, 500, "T", fx(5e5, 18), W, fx(500, 18)]], burnt(() => 1)); eqL(all0, { v: "sell", ret: 100 }, "T>U T>W", "T>W", "and the verdict itself falls back too"); ok(all0.h === "short/short", all0.h);
+    const isU = (calls) => calls.some((c) => lc(c.target) === to3 && adr(c.callData, 1) === U && adr(c.callData, 0) !== W);
+    const usd0 = await askL([thinW, goodU], (rows, calls, n) => (n <= 2 && isU(calls) ? burnt(() => 1)(rows) : rows));
+    eqL(usd0, { v: "sell", ret: 100 }, "T>C T>U T>U T>V T>W", "", "a dollar stage that ran out of gas is asked again"); ok(usd0.h === "sell/short", usd0.h);
+    // کاناریِ اول مرده: این اندپوینت قابلِ‌اعتماد نیست، حتی اگر کوتی داده باشد
+    const liar = await askL([thinW], (rows) => [DEAD, ...rows.slice(1, 5).map(() => [true, "0x" + w(10n ** 21n) + w(0) + w(0) + w(0)]), ...rows.slice(5)]);
+    ok(liar.b.v === "sell" && liar.b.ret === 9.1 && liar.h === "canary-dead/canary-dead" && liar.full.includes("T>W"), "[vd light] quotes without a live control are ignored, got " + JSON.stringify([liar.b, liar.h, liar.full]));
+    // تماس شکست خورد، به هر شکل → همان جوابِ مسیرِ کامل
+    for (const [name, hurt, h] of [["429", () => new Response("{}", { status: 429 }), "rpc:429/rpc:429"], ["500", () => new Response("x", { status: 500 }), "rpc:500/rpc:500"], ["broken JSON", () => new Response("{"), "rpc:200/rpc:200"],
+      ["a JSON-RPC error", () => json({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "x" } }), "rpc:200/rpc:200"], ["a row missing", (rows) => rows.slice(1), "rpc:200/rpc:200"], ["a 500 that looks right", (rows) => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: MC.encodeFunctionResult("aggregate3", [rows]) }), { status: 500 }), "rpc:500/rpc:500"], ["not hex", () => json({ jsonrpc: "2.0", id: 1, result: "nope" }), "rpc:200/rpc:200"], ["a throw", () => { throw new Error("net"); }, "rpc:0/rpc:0"]]) {
+      const r = await askL([thinW, goodU], hurt); ok(r.b.v === "sell" && r.b.ret === 100 && r.full === "T>C T>U T>V T>W" && r.h === h, "[vd light] " + name + " falls back to the full path, got " + JSON.stringify([r.b, r.full, r.h])); }
+    // یک اندپوینت محدود است، دیگری نه: نیمه‌ی سالم کافی است
+    const half = await askL([thinW, goodU], (rows, calls) => (calls.some((c) => lc(c.target) === to3 && adr(c.callData, 1) === W && adr(c.callData, 0) !== W) ? new Response("{}", { status: 429 }) : rows));
+    eqL(half, { v: "sell", ret: 100 }, "T>U T>W", "", "one busy endpoint does not stop the other"); ok(half.h === "rpc:429/sell", half.h);
+    // آویزان: ۷۰۰ms و بعد مسیرِ کامل، داخلِ مهلت
+    const hung = await askL([[to3, 500, "T", fx(5e5, 18), W, fx(500, 18)]], () => new Promise((r) => setTimeout(() => r(new Response("{}", { status: 500 })), 1500)));
+    const cut = Wd.cut - Wd.llog[0].at;
+    ok(hung.b.ret === 100 && hung.full === "T>W" && cut >= 690 && cut < 860, "[vd light] a silent endpoint costs 0.7 s, then the full path answers, got " + JSON.stringify([hung.b, hung.full, cut]));
+    // گذرِ ساعتی و درخواستِ کم‌مهلت اصلاً نمی‌پرسند
+    { let t = world([thinW, goodU], { light: lightNode() }); await mi.ogFetchVerdictDetail(t, metaB, Date.now() + 2000, env, {}, undefined, { used: () => Wd.rpc, capHit: () => false }); const a = Wd.llog.length;
+      t = world([thinW, goodU], { light: lightNode() }); const r = await mi.ogFetchVerdictDetail(t, metaB, Date.now() + 1100, env, {}, undefined, undefined);
+      ok(a === 0 && Wd.llog.every((x) => x.leg !== "T>W") && r.v === "sell", "[vd light] the hourly pass and a late request go straight to the full path, got " + a + " " + JSON.stringify(Wd.llog.map((x) => x.leg))); }
+    console.log("[vd light] all questions of a stage in one eth_call (Multicall3, read back with real ethers): a normal sell costs 2 chain calls instead of 34+, HOODc and LUNA get their number from 2 and 5; it can only say sell (two controls, Slipstream last, a failed row is never a revert), " +
+      "so no quote, burnt gas, a dead control or any failure means the full path answers as before; at most 0.7 s; never in the hourly pass; the x-zaexa-vd header names no endpoint");
     console.log("[vd best return] a sell whose first pool returns under 90% of $100 is asked again on USDC, VIRTUAL and cbBTC straight from the chain (at most 5 requests, inside the deadline, in the hourly pass only with budget to spare): 9.1% -> 100% and 99.9%, " +
       "a dust WETH pool no longer calls a token with a deep VIRTUAL pool nearly empty, a drained one keeps its label, a failed second question keeps the first number");
   } finally {

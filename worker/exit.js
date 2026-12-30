@@ -20,6 +20,7 @@
 import { REPORT_MIN_RESERVE_USD } from "./report.js";
 import { VD_VENUES, WETH_ADDR, buildProbeFor, decodeQuote } from "./verdict.js";
 import { OG_IMAGE_PATH, ogEscape } from "./og.js";
+export { MULTICALL3, SEL_AGGREGATE3, encodeAggregate3, decodeAggregate3 } from "./multicall3.js";
 
 // ---- ثابت‌ها (آینه‌ی web/index.html؛ تستِ [exit og] یکی‌بودنشان را می‌سنجد) ----
 export const EXIT_MIN_RESERVE_USD = REPORT_MIN_RESERVE_USD;
@@ -28,11 +29,9 @@ export const EXIT_BATCH = 25;
 export const EXIT_GAP_MED = 5;
 export const EXIT_GAP_BIG = 20;
 export const EXIT_EXECUTOR = "0x5f3FCcfF3339DAa9eA7D2EBC3f77017D65467132";
-export const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
 // سقفِ feeBps در قرارداد (SwapExecutor.MAX_FEE_BPS)
 export const EXIT_FEE_BPS_MAX = 100;
 export const SEL_FEE_BPS = "0x24a9d853";       // feeBps()
-export const SEL_AGGREGATE3 = "0x82ad56cb";    // aggregate3((address,bool,bytes)[])
 
 // ---- بودجه‌ی خودِ خلاصه ----
 // ساب‌ریکوئستِ صریحِ یک محاسبه (سقفِ پلتفرم ~۵۰). معمولی: هلدینگ ۱ + قیمت ⌈n/25⌉ + کوت ۱ = ۳ تا ۶.
@@ -186,54 +185,7 @@ export function exitSummaryValid(s) {
     && (s.lostPct === null || Number.isFinite(s.lostPct));
 }
 
-// ---- Multicall3 ----
-const W = (h) => String(h).padStart(64, "0");
-const wAddr = (a) => W(String(a).toLowerCase().replace(/^0x/, ""));
-const wNum = (n) => W(BigInt(n).toString(16));
-const padData = (hex) => hex + "0".repeat((64 - (hex.length % 64)) % 64);
 
-// calls: [{ to, data }] → کالدیتای aggregate3 با allowFailure=true برای همه
-export function encodeAggregate3(calls) {
-  const n = calls.length;
-  const tuples = calls.map((c) => {
-    const d = String(c.data).replace(/^0x/, "");
-    return wAddr(c.to) + wNum(1) + wNum(0x60) + wNum(d.length / 2) + padData(d);
-  });
-  let off = n * 32;
-  const offs = tuples.map((t) => { const o = off; off += t.length / 2; return wNum(o); });
-  return SEL_AGGREGATE3 + wNum(0x20) + wNum(n) + offs.join("") + tuples.join("");
-}
-
-// خروجیِ aggregate3 → [{ ok, data }] یا null (هر ناجوری = null، نه آرایه‌ی نصفه)
-export function decodeAggregate3(hex, expectN) {
-  try {
-    if (typeof hex !== "string" || !/^0x([0-9a-fA-F]{2})*$/.test(hex)) return null;
-    const body = hex.slice(2);
-    const total = body.length / 2;
-    const u = (o) => {
-      if (o < 0 || o + 32 > total) throw new Error("oob");
-      const v = BigInt("0x" + body.slice(o * 2, o * 2 + 64));
-      if (v > 0xffffffffn) throw new Error("big");
-      return Number(v);
-    };
-    const arr = u(0);
-    const n = u(arr);
-    if (n > 5000 || (expectN != null && n !== expectN)) return null;
-    const base = arr + 32;
-    const out = [];
-    for (let i = 0; i < n; i++) {
-      const t = base + u(base + 32 * i);
-      const ok = u(t) === 1;
-      const b = t + u(t + 32);
-      const len = u(b);
-      if (b + 32 + len > total) return null;
-      out.push({ ok, data: "0x" + body.slice((b + 32) * 2, (b + 32 + len) * 2) });
-    }
-    return out;
-  } catch (e) {
-    return null;
-  }
-}
 
 // ---- پروبِ فروشِ «کلِ موجودی → WETH» روی همه‌ی صرافی‌هایی که سرور بلد است (همان encoderهای verdict.js) ----
 const KIND_BY_ID = new Map(VD_VENUES.map((v) => [v.id, v.kind]));

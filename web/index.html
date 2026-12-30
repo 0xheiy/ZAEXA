@@ -2092,6 +2092,7 @@ footer .fine{max-width:78ch;margin:46px 0 0;font-size:11.5px;color:var(--tx3);li
   .legTop:has(>#swapWatch){width:0;min-width:100%}   /* پیلِ بلند کارت را هُل نمی‌دهد (همان ترفندِ #swapNetworkBar) */
   .legTop:has(>#swapWatch)>span:first-child{flex:none}
   .legTop:has(>#swapWatch)>.sellPill{min-width:0;overflow:hidden}
+  .swapCard.lim .sellPill .pb{display:none}   /* «You receive at least» بلندتر است؛ درصد در Exit check هست */
   .legTop:has(>#swapWatch)>b{margin-left:auto}
   #swapNetworkBar>.swapModes{flex:1 1 auto;margin-right:0}
   .swapModes button{flex:1 1 auto;padding:7px 4px;text-align:center}
@@ -3224,6 +3225,7 @@ window.__fbSk=function(n){
     <div class="fact"><span class="k">Compared with direct route</span><span class="v mono" id="solDirectF">—</span></div>
     </div>
     <div class="impactWarn" id="solImpactWarn" role="status" hidden>You would lose most of the value to price impact.</div>
+    <div class="impactWarn" id="solLimWarn" role="status" hidden></div>
     <div class="swapDone" id="solSwapDone" hidden></div>
     <!-- F — نوارِ مسیرِ ژوپیتر، عیناً سبکِ routeBar/rbTrack/rbLegend بالا؛
          فقط وقتی کوتی هست دیده می‌شود (idle=hidden، نه اسکلتِ خالی). -->
@@ -3351,9 +3353,10 @@ window.__fbSk=function(n){
 
       <details class="faqItem">
         <summary><span class="faqQ"></span>How do limit orders work?</summary>
-        <div class="faqA"><p>On Base and Robinhood Chain, choose Limit on the swap form and set your price. You sign the order, which costs no gas, and your tokens stay in your wallet until it fills. The first order with a token also needs an approval, which is a normal transaction. That approval goes to CoW Protocol's contract, not ours, and by default it covers only your open orders.<br><br>
+        <div class="faqA"><p>Choose Limit on the swap form and set your price. On Base and Robinhood Chain you sign the order, which costs no gas, and your tokens stay in your wallet until it fills. The first order with a token also needs an approval, which is a normal transaction. That approval goes to CoW Protocol's contract, not ours, and by default it covers only your open orders.<br><br>
+          On Solana an order is a small account on the chain, so placing or cancelling one is a normal transaction. It also takes a deposit of about 0.001 SOL, which returns to your wallet when the order fills, expires or is cancelled. If you pay with SOL, that amount is set aside as wrapped SOL in your own wallet. A later swap with SOL releases it, and the order then waits until you fund it again. If the order expires, the page offers to turn that SOL back.<br><br>
           CoW Protocol fills the order, and a fill is not guaranteed. The market has to cover your price and the network cost, the tokens must still be in your wallet, and it must happen before the order expires. When it fills, you get your price or better. ZAEXA adds no fee; CoW may keep part of anything above your price.<br><br>
-          Your browser sends the order straight to CoW, not to us. Orders are public there, with your wallet address. You can cancel an open order with a signature.</p></div>
+          On Base and Robinhood Chain your browser sends the order straight to CoW, not to us, and you cancel an open order with a signature. Orders are public on every network, with your wallet address.</p></div>
       </details>
 
       <details class="faqItem">
@@ -5455,7 +5458,7 @@ function paintSellPill(kind,x,targetId){
     }else{
       const zeroish=tc.state==="zeroish";
       const kept=Math.min(100,Math.max(0,100-l));
-      html="✓ Sellable · "+(zeroish?"~100":kept.toFixed(1))+"% back";
+      html="<span>✓ Sellable<span class=\"pb\"> · "+(zeroish?"~100":kept.toFixed(1))+"% back</span></span>";
       cls=(l<5||zeroish)?"ok":(l<15?"warn":"no");
       title=x.state==="verified"?"Ran on chain":"From quotes";
     }
@@ -6073,10 +6076,17 @@ function priceToken(t){
   return WETH_TOKEN()||t;
 }
 /* ۱۸ اکتبر: پشتیبانِ نمودار — وقتی GeckoTerminal شکست می‌خورد، k-lineِ CoinMarketCap از Worker.
-   مسیرِ موفقِ GT هیچ درخواستِ /cmc/ نمی‌زند. */
+   مسیرِ موفقِ GT هیچ درخواستِ /cmc/ نمی‌زند.
+   ۲۹ دسامبر — بازهٔ تاریخ: CMC در پلنِ رایگان تاریخ نمی‌پذیرد ولی ۶۰۰ شمعِ آخر را می‌دهد. ریزترین ردیفی که تا اولِ بازه می‌رسد
+   (و از شمعِ خودِ بازه ریزتر نیست) خواسته و همین‌جا بریده می‌شود. */
+const CMC_BACK=[["r15m",900],["r1h",3600],["r4h",14400],["r1d",86400]];
+function cmcTf(cfg){
+  if(!cfg.before)return cfg.key;
+  const age=Date.now()/1000-cfg.start,hit=CMC_BACK.find(([,s])=>s>=cfg.bucket&&age/s<=598);
+  return (hit||CMC_BACK[CMC_BACK.length-1])[0];
+}
 async function cmcSeries(chain,address,cfg){
-  if(BOOT_RH)throw new Error("cmc: not on Robinhood");   // Worker /cmc فقط Base/Solana
-  const r=await withTimeout(fetch("/cmc/kline?chain="+encodeURIComponent(chain)+"&address="+encodeURIComponent(address)+"&tf="+encodeURIComponent(cfg.key),
+  const r=await withTimeout(fetch("/cmc/kline?chain="+encodeURIComponent(chain)+"&address="+encodeURIComponent(address)+"&tf="+encodeURIComponent(cmcTf(cfg)),
     {headers:{accept:"application/json"}}),9000);
   if(!r.ok)throw new Error("cmc "+r.status);
   const j=await r.json();
@@ -6087,8 +6097,9 @@ async function cmcSeries(chain,address,cfg){
     if(isFinite(o)&&isFinite(h)&&isFinite(l)&&o>0&&h>0&&l>0){p.o=o;p.h=h;p.l=l;}
     if(isFinite(v)&&v>=0)p.v=v;
     return p;})
-    .filter(p=>isFinite(p.t)&&isFinite(p.c)&&p.c>0).sort((a,b)=>a.t-b.t);
+    .filter(p=>isFinite(p.t)&&isFinite(p.c)&&p.c>0&&(!cfg.before||p.t>=cfg.start&&p.t<cfg.before)).sort((a,b)=>a.t-b.t);
   if(!out.length)throw new Error("empty");
+  out.meta={net:chain,pool:null,addr:String(address),lower:chain!=="solana"};   // بی‌استخر: فقط برای Large tradesِ 1W و 1M
   return out;
 }
 /* ۸ دسامبر — شمع/حجم/معامله‌ها. نقطه‌ی سری: {t,c} (قدیمی) یا {t,o,h,l,c,v} (v حجمِ دلاری).
@@ -6179,8 +6190,8 @@ async function usdSeries(token,cfg,allowTrades){
     if(!raw.length&&!pts.fromTrades)throw new Error("empty");
     return pts;
   }catch(e){
-    if(cfg.before)throw e;   // روزِ انتخابی: CMC تاریخ نمی‌شناسد
-    try{return await cmcSeries("base",token.address,cfg);}catch{throw e;}   // پیامِ خطای اصلیِ GT می‌ماند
+    // پیامِ خطای اصلیِ GT می‌ماند. meta (بی‌استخر) تا Large tradesِ 1W و 1M آدرسِ توکن را داشته باشد
+    try{return await cmcSeries(CHAIN.gtNetwork,token.address,cfg);}catch{throw e;}
   }
 }
 // شمع وارون، h/l جابه‌جا
@@ -6240,7 +6251,7 @@ function pairRatio(sIn,sOut){
   if(!sOut)return invSeries(sIn);   // خروجی استیبل
   const m=new Map(sIn.map(p=>[p.t,p]));
   const fin=p=>isFinite(p.o)&&isFinite(p.h)&&isFinite(p.l);
-  return sOut.map(p=>{const a=m.get(p.t);if(!a)return null;
+  const out=sOut.map(p=>{const a=m.get(p.t);if(!a)return null;
     const q={t:p.t,c:p.c/a.c};
     /* ۹ دسامبر — هیچ‌کدام استیبل نیست: اگر هر دو نقطه OHLC دارند، o/c دقیق‌اند و h/l *تخمین*‌اند
        (بیشینه/کمینه‌ی نسبتِ «هر دو در اوج/کف» لزوماً همزمان نبوده) → hlEst */
@@ -6249,6 +6260,8 @@ function pairRatio(sIn,sOut){
       q.o=o;q.h=Math.max(o,q.c,p.h/a.h);q.l=Math.min(o,q.c,p.l/a.l);q.hlEst=true;
     }
     return q;}).filter(Boolean);
+  if(sOut.meta)out.meta=sOut.meta;   // ۲۹ دسامبر — Large tradesِ جفتِ بی‌استیبل: معامله‌های توکنِ دریافتی
+  return out;
 }
 // F — chartMsg/drawChart گرفتنِ عنصرها را می‌گذارند رویِ opts.msgEl/opts.plotEl
 // (پیش‌فرض همان panel("chartMsg")/panel("plot") امروز) تا solLoadChart همین
@@ -6294,7 +6307,6 @@ async function loadChart(){
     chartTries=0;
   }catch(e){
     if(seq!==chartSeq)return;
-    if(dated){chartMsg("Price history for this range is unavailable.");return;}   // CMC تاریخ ندارد؛ تلاشِ دوباره‌ی خودکار هم نه
     /* جابه‌جاکردن توکن ورودی و خروجی نمودار را «درست» نمی‌کرد؛ فقط باعث
        یک تلاش دوباره می‌شد و آن تلاش معمولاً جواب می‌داد. یعنی شکست گذرا
        بود و ما کاربر را وادار می‌کردیم دستی دوباره تلاش کند. حالا خودمان
@@ -6306,8 +6318,10 @@ async function loadChart(){
       chartRetry=setTimeout(()=>{if(seq===chartSeq){gtAutoRun=auto;loadChart();}},1400*chartTries);
       return;
     }
-    chartMsg("Price history is unavailable right now. Quotes and routing below are live and unaffected.");
     if(rateLimited(e)&&!auto)gtChartWait=true;   // دور ۲ — با پایانِ پس‌کشیدنِ GT یک‌بار خودکار دوباره بار می‌شود
+    /* ۲۹ دسامبر — بازهٔ تاریخ هم مثلِ نمودارِ زنده تلاش می‌کند: محدودیتِ چندثانیه‌ایِ منبع «تاریخچه ندارد» نیست */
+    chartMsg(dated?(gtChartWait?"The price source is busy. This chart tries again in a few seconds.":"Price history for this range is unavailable right now.")
+      :"Price history is unavailable right now. Quotes and routing below are live and unaffected.");
   }
 }
 function fmtPx(n){
@@ -6357,12 +6371,15 @@ function drawChart(data,opts){
   host._zx={data,opts};
   const old=host.querySelector("svg");if(old)old.remove();
   const has=hasOhlc(data),candles=chartModePref()==="candles"&&has,marksOn=chartMarksPref();
-  host._zxLg=!data.dated&&(tf==="1H"||tf==="1D");   // دور ۳: معامله‌های بزرگ فقط برای ۲۴ ساعتِ اخیر (نه بازهٔ تاریخ، نه ۱W/۱M)
+  // دور ۳: بازهٔ تاریخ معاملهٔ بزرگ ندارد. ۲۹ دسامبر: ۱H/۱D از GT (۲۴ ساعتِ اخیر)، ۱W/۱M از /cmc/swaps
+  const lgFar=lgIsFar(tf,data);
+  host._zxLg=!data.dated&&(!lgFar||!!data.meta);
   chartModeUi(host,has,candles?"candles":"line");
   let note=host.parentNode.querySelector(":scope>.chartNote");
   if(!note){note=document.createElement("div");note.className="chartNote";note.hidden=true;host.after(note);}
   if(host.id==="plot")ownDayEnsure(note);
-  note.textContent="Built from the latest trades (last 24h).";note.hidden=!data.fromTrades;
+  note.textContent=[data.fromTrades?"Built from the latest trades (last 24h).":"",lgFar&&host._zxLg&&chartLargePref()?lgFarNote(tf,data):""].filter(Boolean).join(" ");
+  note.hidden=!note.textContent;
   const W=host.clientWidth||620,H=host.clientHeight||236;
   const PL=8,PR=56,PT=14,PB=22;
   const xs=W-PL-PR,ys=H-PT-PB;
@@ -6457,7 +6474,8 @@ function drawChart(data,opts){
     const slotOf=ts=>{if(!(ts>=data[0].t))return -1;let i=0;while(i+1<data.length&&data[i+1].t<=ts)i++;return i;};
     const bins=new Map(),bin=i=>{let b=bins.get(i);if(!b){b={lgBuy:[],lgSell:[],ownBuy:[],ownSell:[]};bins.set(i,b);}return b;};
     if(lgOn&&data.trades){
-      const lgMin=lgChartMin(data.meta&&data.meta.pool),lgLiq=lgChartLiq(data.meta&&data.meta.pool);
+      // ۱W/۱M: آستانه را سرور گذاشته و معامله‌ها از همه‌ی استخرهای توکن‌اند، پس «درصدِ استخر» بی‌معنی است
+      const lgMin=lgFar?0:lgChartMin(data.meta&&data.meta.pool),lgLiq=lgFar?null:lgChartLiq(data.meta&&data.meta.pool);
       const lg=data.trades.filter(t=>t.usd>=lgMin&&(t.buy||t.sell));
       for(const t of lg)t.share=lgLiq?t.usd/lgLiq*100:null;
       lg.sort((a,b)=>b.usd-a.usd);
@@ -6576,6 +6594,27 @@ function drawChart(data,opts){
   tip.onpointerleave=leave;
   host.appendChild(svg);
 }
+/* ۲۹ دسامبر — Large tradesِ 1W و 1M: Worker /cmc/swaps «همه‌ی معامله‌های ≥ min از since تا حالا» را می‌دهد و min را خودش آن‌قدر بالا
+   می‌برد که کلِ بازه جا شود؛ پس آستانه باید زیرِ نمودار گفته شود. data.lg: {busy} | {err} | {min,since,n}. */
+const lgIsFar=(tf,data)=>(tf==="1W"||tf==="1M")&&!data.fromTrades;
+function lgFarNote(tf,data){
+  const lg=data.lg;
+  if(!lg)return "";
+  if(lg.busy)return "Loading large trades…";
+  if(lg.err)return "Large trades could not be loaded right now.";
+  const span=tf==="1W"?7:30,cut=lg.since>Date.now()/1000-span*86400+7200;
+  const when=cut?"since "+new Date(lg.since*1000).toLocaleDateString("en-US",{month:"short",day:"numeric"}):"in the last "+span+" days";
+  const amt="$"+lg.min.toLocaleString("en-US");
+  return lg.n?`Large trades: ${amt} or more ${when}.`:`No trades of ${amt} or more ${when}.`;
+}
+async function bigSwaps(m,tf,min){
+  try{
+    const r=await withTimeout(fetch(`/cmc/swaps?chain=${encodeURIComponent(m.net)}&address=${encodeURIComponent(m.addr)}&tf=${tf}&min=${min}`,{headers:{accept:"application/json"}}),15000);
+    if(!r.ok)return null;
+    const j=await r.json();
+    return Array.isArray(j&&j.trades)&&j.min>0&&j.since>0?j:null;
+  }catch{return null;}
+}
 /* ۸ دسامبر — نشانگرهای معامله برای نمودارهایی که از OHLCV کشیده شده‌اند: یک‌بار معامله‌های استخر (بی‌پراکسی)،
    هر شکستی بی‌صدا؛ نمودارِ ساخته‌شده از معامله‌ها همان فهرست را دارد و درخواستِ دوم نمی‌زند. */
 async function chartMarks(data,host){
@@ -6583,13 +6622,21 @@ async function chartMarks(data,host){
   if(!chartLargePref())return;     // دور ۲ — «Large trades» خاموش (پیش‌فرض): هیچ درخواستِ /trades نمی‌رود
   if(data&&data.dated)return;      // بازهٔ تاریخ: معاملهٔ بزرگ نشان داده نمی‌شود
   if(!z||z.data!==data||!data.meta||data.trades)return;
-  const tf=(z.opts&&z.opts.tf)||timeframe;
-  if(tf!=="1H"&&tf!=="1D")return;
-  const m=data.meta,list=await poolTrades(m.net,m.pool,Math.max(LG_CHART_FLOOR,Math.floor(lgChartMin(m.pool))));
+  const tf=(z.opts&&z.opts.tf)||timeframe,m=data.meta,min=Math.max(LG_CHART_FLOOR,Math.floor(lgChartMin(m.pool)));
+  const again=()=>{const z2=host._zx;if(z2&&z2.data===data)drawChart(data,z2.opts);};
+  if(lgIsFar(tf,data)){
+    if(data.lg&&data.lg.busy)return;
+    data.lg={busy:true};again();
+    const r=await bigSwaps(m,tf,min);
+    data.lg=r?{min:r.min,since:r.since,n:r.trades.length}:{err:true};
+    if(r)data.trades=r.trades.map(([ts,buy,usd])=>({ts,px:NaN,usd,buy:!!buy,sell:!buy,who:null}));
+    return void again();
+  }
+  if(!m.pool)return;
+  const list=await poolTrades(m.net,m.pool,min);
   if(!list)return;
   data.trades=tradesNorm(list,m.addr,m.lower);
-  const z2=host._zx;
-  if(z2&&z2.data===data)drawChart(data,z2.opts);
+  again();
 }
 
 /* ---------------------------------------------------------------------
@@ -6623,7 +6670,7 @@ function zxRangeCfg(d){
   else if(span<=7*86400){tf="hour";agg=1;bucket=3600;fmt=TFS["1W"].fmt;key="1W";}
   else if(span<=31*86400){tf="hour";agg=4;bucket=14400;fmt=TFS["1M"].fmt;key="1M";}
   else{tf="day";agg=1;bucket=86400;fmt={month:"short",day:"numeric"};key="1M";}
-  return{tf,agg,key,fmt,limit:Math.min(1000,Math.max(2,Math.ceil(span/bucket))),before:d.end};
+  return{tf,agg,key,fmt,limit:Math.min(1000,Math.max(2,Math.ceil(span/bucket))),before:d.end,start:d.start,bucket};
 }
 function chartToolsUi(host,top){
   const first=top.firstElementChild;
@@ -6676,7 +6723,7 @@ function zxToolsSync(host){
   }
   const lb=t.querySelector("[data-lg]"),avail=host._zxLg!==false,lon=chartLargePref()&&avail;
   lb.classList.toggle("on",lon);lb.setAttribute("aria-pressed",String(lon));
-  lb.disabled=!avail;lb.title=avail?"":"Large trades cover the last 24 hours (1H and 1D)";
+  lb.disabled=!avail;lb.title=avail?"":zxDay&&zxDayOkNow()?"Large trades are not shown on a date range":"Large trades are not available for this pair";
   const db=t.querySelector("[data-day]");
   if(db){
     const d=!!zxDay&&zxDayOkNow();
@@ -8146,6 +8193,7 @@ let solAppDefaultFailedAt=0;
 let solAppDefaulted=false,solAppDefaultState="idle";   // idle|loading|done|failed
 function updateSwapViewForChain(){
   if(activeChain==="solana"&&orderUi())orderUi().toggle(false);
+  if(solOrder()&&(activeChain!=="solana"||tokenPage))solOrder().toggle(false);
   paintOrderMode();
   if(activeChain==="robinhood"){
     // فاز ۱: نمای سواپ فقط اعلان است (CSS با data-rh بقیه را پنهان می‌کند). هیچ‌چیزِ Base/Solana اینجا لمس نمی‌شود.
@@ -8609,7 +8657,7 @@ function solPaintLegs(){
   savedWatchSelection();
   const buy=solSide==="buy";                 // buy: SOL بالا (می‌پردازی) — sell: توکن بالا
   $("solTopLabel").textContent="You pay";
-  $("solBotLabel").textContent="You receive";
+  $("solBotLabel").textContent=solOrder()?"You receive at least":"You receive";
   const topSym=buy?solRefSymbol:(solTokenSymbol||"—");
   const botSym=buy?(solTokenSymbol||"—"):solRefSymbol;
   $("solTopSym").textContent=topSym;
@@ -8627,6 +8675,7 @@ function solPaintLegs(){
   $("solBotBtn").style.cursor=$("solBotBtn").disabled?"default":"pointer";
   solPaintBalance();
   solPaintFeeRows();
+  if(solOrder())solOrder().paint();
 }
 /* ۲۸ سپتامبر — D: ردیفِ «Network fee» (پیش از ساختِ تراکنش سقفِ بالا،
    بعدِ ساخت عددِ واقعیِ prioritizationFeeLamports+۵۰۰۰/امضا) و ردیفِ
@@ -10121,10 +10170,14 @@ function paintRouteIdle(){
 
 /* ۲۶ و ۲۷ دسامبر — سفارشِ لیمیت (CoW) و سفارشِ پیشرفته: حدِ ضرر و حدِ سود (Orbs). کدِ هر کدام در یک فایلِ جداست و فقط با
    اولین کلیک خوانده می‌شود؛ این‌جا فقط لودر و چند قلاب است. تا آن فایل‌ها نیامده‌اند orderUi() همیشه null است، یعنی سواپ
-   دست‌نخورده. فایلِ دوم ابزارهایش را از اولی می‌گیرد، پس ترتیبِ فهرست مهم است. */
-const LIMIT_SRC="/limit.0b09b7f8.js",ADV_SRC="/advanced.47ae12b6.js";
-const ORDER_MODES={limit:{files:[LIMIT_SRC],name:"Limit orders",ui:()=>window.ZxLimit},adv:{files:[LIMIT_SRC,ADV_SRC],name:"Stop-loss and take-profit orders",ui:()=>window.ZxAdv}};
+   دست‌نخورده. فایلِ دوم ابزارهایش را از اولی می‌گیرد، پس ترتیبِ فهرست مهم است.
+   ۳۰ دسامبر — سولانا فرمِ خودش را دارد (#solSwap)، پس فایل و قلابِ خودش: solOrder(). حدِ ضرر روی سولانا نیست. */
+const LIMIT_SRC="/limit.d26f6c13.js",ADV_SRC="/advanced.bd65e85b.js",SOL_LIMIT_SRC="/sol-limit.7df31c85.js";
+const ORDER_MODES={limit:{files:[LIMIT_SRC],name:"Limit orders",ui:()=>window.ZxLimit,sol:{files:[LIMIT_SRC,SOL_LIMIT_SRC],name:"Limit orders",ui:()=>window.ZxSolLimit}},
+  adv:{files:[LIMIT_SRC,ADV_SRC],name:"Stop-loss and take-profit orders",ui:()=>window.ZxAdv}};
+const orderMode=k=>{const m=ORDER_MODES[k];return !m?null:activeChain==="solana"?m.sol||null:m;}; // null = این حالت روی این شبکه نیست
 const orderUi=()=>window.ZxAdv&&ZxAdv.on()?ZxAdv:window.ZxLimit&&ZxLimit.on()?ZxLimit:null;
+const solOrder=()=>window.ZxSolLimit&&ZxSolLimit.on()?ZxSolLimit:null;
 const orderFiles=new Map();
 function loadOrderFile(src){
   if(!orderFiles.has(src))orderFiles.set(src,new Promise((ok,no)=>{
@@ -10136,24 +10189,24 @@ function loadOrderFile(src){
 }
 let orderWant="swap";
 function paintOrderMode(){
-  const ui=orderUi(),sol=activeChain==="solana";
+  const ui=activeChain==="solana"?solOrder():orderUi();
   $("modeSwap").setAttribute("aria-pressed",String(!ui));
   for(const [id,k] of [["modeLimit","limit"],["modeAdv","adv"]]){
-    const b=$(id),m=ORDER_MODES[k];
-    b.setAttribute("aria-pressed",String(!!ui&&ui===m.ui()));
-    if(sol)b.setAttribute("aria-disabled","true");else b.removeAttribute("aria-disabled");
-    b.title=sol?m.name+" are on Base and Robinhood Chain":k==="adv"?"Stop-loss and take-profit":"";
+    const b=$(id),m=orderMode(k);
+    b.setAttribute("aria-pressed",String(!!ui&&!!m&&ui===m.ui()));
+    if(m)b.removeAttribute("aria-disabled");else b.setAttribute("aria-disabled","true");
+    b.title=!m?ORDER_MODES[k].name+" are on Base and Robinhood Chain":k==="adv"?"Stop-loss and take-profit":"";
   }
 }
 async function setOrderMode(want){ // "swap" | "limit" | "adv"
-  const m=ORDER_MODES[want];
-  if(m&&activeChain==="solana")return void solSetNotice(note("warn",m.name+" are on Base and Robinhood Chain. Switch the network to use them."));
-  if(busy)return;
+  const sol=activeChain==="solana",m=orderMode(want);
+  if(ORDER_MODES[want]&&!m)return void solSetNotice(note("warn",ORDER_MODES[want].name+" are on Base and Robinhood Chain. Switch the network to use them."));
+  if(busy||solSwapBusy)return;
   orderWant=want;
   if(m)try{for(const f of m.files)await loadOrderFile(f);if(!m.ui())throw new Error("empty");}
-  catch{setNotice(note("warn","<b>"+m.name+" could not be loaded.</b> Check your connection and try again."));return;}
-  if(orderWant!==want||busy||m&&activeChain==="solana")return; // هنگامِ بارشدن کلیکِ دیگری یا شبکه‌ی دیگری آمد
-  const cur=orderUi(),next=m?m.ui():null;
+  catch{(sol?solSetNotice:setNotice)(note("warn","<b>"+m.name+" could not be loaded.</b> Check your connection and try again."));return;}
+  if(orderWant!==want||busy||solSwapBusy||sol!==(activeChain==="solana"))return; // هنگامِ بارشدن کلیکِ دیگری یا شبکه‌ی دیگری آمد
+  const cur=sol?solOrder():orderUi(),next=m?m.ui():null;
   if(cur&&cur!==next)cur.toggle(false);
   if(next)next.toggle(true);
   paintOrderMode();
@@ -15018,6 +15071,7 @@ async function openSolanaTokenPage(mint){
   $("solWalletMenu").hidden=true;
   // چیپِ شبکه در هدر باید «Solana» بگوید، نه «Base» — بدونِ ذخیره در انتخابِ کاربر
   if(activeChain!=="solana"){activeChain="solana";paintSrc();paintSrc2();}
+  if(solOrder())solOrder().toggle(false);
   solSwapReset(mint);
   const tokenSeq=solTokenSeq;
   $("solSwap").hidden=true;
@@ -15459,6 +15513,7 @@ function solPaintWallet(){
   }else{
     btn.textContent="Connect Solana wallet";
   }
+  if(solOrder())solOrder().sync();
   solUpdateSwapBtn();
   // ⚠️ عمداً بدون شرط: paintWallet() خودش chain-aware است (پایین‌تر) و
   // وقتی activeChain==="solana" و tokenPage نیستیم چیزی نمی‌نویسد جز
@@ -15630,6 +15685,7 @@ function solOnAmtInput(){
 }
 // E — تایپ در «You receive» یعنی ExactOut؛ همان دبانسِ solScheduleQuote.
 function solOnOutInput(){
+  if(solOrder())return solOrder().fromOut();
   solMode="exactOut";
   solScheduleQuote();
   solUpdateSwapBtn();
@@ -15680,6 +15736,7 @@ function solInvalidateQuote(){
 }
 function solScheduleQuote(){
   solInvalidateQuote();
+  if(solOrder())return solOrder().schedule();
   solQuoteTimer=setTimeout(solFetchQuote,400);
 }
 /* ۴ اکتبر — دلیلِ بسته‌ی شکستِ کوت از worker (reason)؛ هرگز متنِ آزادِ جوپیتر. نبودِ reason = upstream. */
@@ -16053,6 +16110,7 @@ function solRenderRouteBar(q){
   bar.hidden=false;
 }
 function solRenderReadout(){
+  if(solOrder())return;                      // در لیمیت «You receive» از قیمتِ سفارش می‌آید، نه از کوت
   const buy=solSide==="buy";
   const exactOut=solMode==="exactOut";
   const inSym=buy?solRefSymbol:(solTokenSymbol||"—");
@@ -16134,9 +16192,20 @@ function solRequiredInput(){
   const raw=solQuote&&(solQuote.swapMode==="ExactOut"?solQuote.otherAmountThreshold:solQuote.inAmount);
   return raw!=null?Number(raw)/10**(solInputDecimals()??9):Number($("solAmt").value)||0;
 }
+/* ۳۰ دسامبر — سفارشِ لیمیتی که با SOL می‌پردازد، آن SOL را در حسابِ wSOL نگه می‌دارد: هر سواپِ SOL آن حساب را می‌بندد، و سفارشِ منقضی خودش
+   پسش نمی‌دهد. هر دو را همین‌جا می‌گوییم؛ نشان را web/sol-limit.<hash>.js می‌نویسد تا نه درخواستی لازم باشد نه خواندنِ آن فایل. */
+function solPaintLimWarn(){
+  let f=null;try{f=JSON.parse(localStorage.getItem("zaexa.solwrap.v1")||"null");}catch{}
+  const el=$("solLimWarn"),mine=!!(f&&solAccount&&f.a===solAccount.address),live=mine&&Number(f.until)*1000>Date.now();
+  el.textContent=live?"Your open limit order uses SOL that is set aside. This swap releases it, so the order waits until you fund it again under Limit."
+    :"Your limit order is over, and its SOL is still set aside. Open Limit to take it back.";
+  el.hidden=!(mine&&(!live||$("solAmt").value&&(solInputMint()===SOL_MINT_ADDR||solOutputMint()===SOL_MINT_ADDR)));
+}
 function solUpdateSwapBtn(){
   const btn=$("solSwapBtn");
+  solPaintLimWarn();
   if(solSwapBusy)return;                      // حین امضا/ارسال دست نمی‌زنیم
+  if(solOrder())return solOrder().button();
   // روی /app تا وقتی کاربر توکنی انتخاب نکرده، هیچ mint‌ای نیست — دکمه
   // باید همین را بگوید، نه «Enter an amount» که گمراه‌کننده است.
   if(!tokenPage&&!solMintCur){btn.disabled=true;btn.textContent="Choose a token";return;}
@@ -17904,6 +17973,7 @@ $("copyAddrBtn").onclick=(e)=>{
   $("solNotices").onclick=e=>{if(e.target.closest('[data-act="solCancelConnect"]')){solDisconnectWallet(true);solSetNotice(note("warn","Connection cancelled. Your wallet is not connected."));}};
   $("solConnectionNotices").onclick=$("solNotices").onclick;
   $("solSwapBtn").onclick=()=>{
+    if(solOrder())return solOrder().click();
     if(!solAccount){solOpenWalletPicker();return;}
     // کلیکِ اول فقط مسلح می‌کند؛ سواپ نمی‌شود
     if(solNeedsArm()){solArmedMints.add(solSide==="buy"?solMintCur:solRefMint);solUpdateSwapBtn();return;}
@@ -18312,7 +18382,7 @@ $("setBtn").addEventListener("click",()=>{$("tourBtn").hidden=!!tokenPage;});
   if(!tokenPage&&!onExit){
     updateSwapViewForChain();
     // تعویضِ Base و Robinhood صفحه را از نو می‌خواند؛ کسی که روی Limit بود همان‌جا بماند
-    try{const m=sessionStorage.getItem("zaexa.mode.v1");if(activeChain!=="solana"&&ORDER_MODES[m])setOrderMode(m);}catch{}
+    try{const m=sessionStorage.getItem("zaexa.mode.v1");if(orderMode(m))setOrderMode(m);}catch{}
   }
   if(activeChain==="solana")document.documentElement.removeAttribute("data-bootchain");   // سولانا چیده شد
   if(!tokenPage&&!onExit)setTimeout(tourMaybe,800);   // [first-visit tour]

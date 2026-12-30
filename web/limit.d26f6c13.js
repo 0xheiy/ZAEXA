@@ -110,7 +110,7 @@ const REFUSED={
 for(const k of ["InvalidSignature","WrongOwner","InvalidEip1271Signature"])REFUSED[k]=()=>"CoW could not match the signature to your wallet. Smart contract wallets are not supported here yet.";
 
 /* ---------- وضعیت ---------- */
-const S={on:false,built:false,key:"",px:"",chip:0,days:7,seq:0,timer:null,mid:null,sup:null,live:null,funds:null,orders:null,ordersErr:false,acct:null,code:{},ethIn:false,tick:null,at:0,midAt:0,oseq:0};
+const S={on:false,built:false,key:"",px:"",chip:0,days:7,seq:0,timer:null,mid:null,sup:null,live:null,funds:null,orders:null,ordersErr:false,acct:null,code:{},tick:null,at:0,midAt:0,oseq:0};
 const cost=()=>isBuy(tokenIn,tokenOut);
 const ready=()=>tokenIn&&tokenOut&&low(routable(tokenIn).address)!==low(routable(tokenOut).address);
 // واحدِ خامِ دریافتی بر واحدِ خامِ پرداختی. قیمتی که پنج دقیقه تازه نشده (شبکه قطع، تبِ خواب) دیگر «بازار» نیست
@@ -124,7 +124,51 @@ function outNow(){
 const pxOfRate=r=>{const u=r*10**(tokenIn.decimals-tokenOut.decimals);return cost()?1/u:u;};
 function chipPx(pct){const r=rateNow();return r?plain(pxOfRate(r)*(cost()?1-pct/100:1+pct/100)):"";}
 const openOf=t=>(S.orders||[]).filter(o=>o.status==="open"&&low(o.sellToken)===low(routable(t).address));
-const need=a=>a+openOf(tokenIn).reduce((s,o)=>s+BigInt(o.sellAmount)-BigInt(o.executedSellAmount||0),0n);
+const openSum=()=>openOf(tokenIn).reduce((s,o)=>s+BigInt(o.sellAmount)-BigInt(o.executedSellAmount||0),0n);
+const need=a=>a+openSum();
+
+/* ---------- پرداخت با خودِ اتر ----------
+   CoW و Orbs فقط توکنِ ERC-20 می‌فروشند. کاربر «ETH» را انتخاب می‌کند و همان را می‌بیند؛ پیش از امضا همان مقدار یک‌به‌یک WETH می‌شود و در
+   کیفِ خودش می‌ماند. WETHِ آزادش (آن‌چه سفارشِ بازِ دیگری لازم ندارد) اول به کار می‌رود و هرگز بیشتر از مبلغِ همین سفارش تبدیل نمی‌شود. */
+const GAS_KEEP=3n*10n**14n;
+function ethGap(amt,open){ // چقدر اتر باید WETH شود؛ null = موجودی هنوز خوانده نشده
+  const w=balances[low(WETH_ADDR)];if(w===undefined)return null;
+  const free=w>open?w-open:0n;return free>=amt?0n:amt-free;
+}
+function ethNote(who,open){
+  if(!tokenIn||!tokenIn.native)return "";
+  const a=parsedAmountIn();
+  return account&&a!==null&&ethGap(a,open)===0n?"You already have the WETH for this order. ":`${who} takes WETH, so your ETH is turned into WETH first, one to one. `;
+}
+/* «قدمِ ۲ از ۳» فقط برای سفارشِ با اتر: تا سه بار کیف باز می‌شود و کاربر باید بداند کجای راه است. مبلغ یا حساب عوض شود، از نو. */
+let walk={k:"",n:0};
+const walkKey=()=>[CHAIN.id,account,$("amtIn").value].join();
+const walked=done=>{const k=walkKey();walk=done?{k:"",n:0}:{k,n:(walk.k===k?walk.n:0)+1};}; // done = سفارش ثبت شد: سفارشِ بعدی از نو می‌شمارد
+const stepTxt=(left,t)=>{const n=walk.k===walkKey()?walk.n:0;return n+left>1?`Step ${n+1} of ${n+left}: ${t}`:t;};
+/* قدمِ پول و اجازه، مشترکِ لیمیت و سفارشِ پیشرفته. true = دکمه پر شد؛ وگرنه say متنِ دکمه‌ی آخر را (با شماره‌ی قدم، اگر لازم بود) می‌سازد */
+function fund(set,amt,o){ // o={allow,open,known,approve,say}
+  const wait=()=>{set("Checking your wallet…",false);return true;},want=amt+o.open;
+  if(tokenIn.native){
+    const gap=ethGap(amt,o.open),nat=balances.native;
+    if(gap===null||nat===undefined||!o.known)return wait();
+    const ap=o.allow<want,left=(gap?1:0)+(ap?1:0)+1;
+    if(gap&&nat<gap+GAS_KEEP)set("Insufficient ETH",false);
+    else if(gap)set(stepTxt(left,`Wrap ${fmt(gap,18,6)} ETH`),true,()=>wrap(gap));
+    else if(ap)set(stepTxt(left,"Approve WETH"),true,o.approve);
+    else return set(stepTxt(1,o.say),true,o.place),true;
+    return true;
+  }
+  const bal=balances[balKey(tokenIn)];
+  if(bal!==undefined&&bal<amt){
+    const nat=balances.native,miss=amt-bal;
+    if(low(tokenIn.address)===low(WETH_ADDR)&&nat!==undefined&&nat>=miss+GAS_KEEP)set(`Wrap ${fmt(miss,18,6)} ETH first`,true,()=>wrap(miss));
+    else set(`Insufficient ${tokenIn.symbol}`,false);
+    return true;
+  }
+  if(!o.known)return wait();
+  if(o.allow<want){set(`Approve ${tokenIn.symbol}`,true,o.approve);return true;}
+  set(o.say,true,o.place);return true;
+}
 
 /* ---------- نما ---------- */
 const CSS=`
@@ -201,20 +245,14 @@ function paint(force){
   /* از قیمت، نه از مقدار: کاربر قیمت می‌بیند. پایین‌تر از بازار برای خریدار یعنی بهتر */
   const p=parsePx(S.px),d=p&&r?px2num(p)/pxOfRate(r)-1:null;
   $("limEdge").textContent=d===null?"—":Math.abs(d)<0.0005?"at the market price":`${pctTxt(d)} ${d<0?"below":"above"} market`;
-  const s=tokenIn?esc(tokenIn.symbol):"tokens";
-  $("limInfo").innerHTML=`Filled by CoW Protocol, not guaranteed. Your ${s} stays in your wallet until then.`;
+  const s=tokenIn?esc(routable(tokenIn).symbol):"tokens";
+  $("limInfo").innerHTML=ethNote("CoW",openSum())+`Filled by CoW Protocol, not guaranteed. Your ${s} stays in your wallet until then.`;
 }
 
 /* ---------- قیمتِ بازار و آزمونِ خروج ---------- */
-function normalize(){ // CoW اترِ بومی نمی‌فروشد: پرداخت با WETH است؛ دریافت اترِ واقعی می‌ماند
-  const nat=()=>allTokens().find(t=>t.native);let ch=false;
-  if(tokenIn&&tokenIn.native){S.ethIn=true;tokenIn=WETH_TOKEN();ch=true;}
-  if(tokenOut&&!tokenOut.native&&low(tokenOut.address)===low(WETH_ADDR)&&S.ethIn&&nat()){tokenOut=nat();S.ethIn=false;ch=true;}
-  if(ch){paintToken("in",tokenIn);paintToken("out",tokenOut);paintBalances();}
-}
 function schedule(){
   clearTimeout(S.timer);const seq=++S.seq;
-  setNotice("");normalize();
+  setNotice("");
   const key=[CHAIN.id,tokenIn&&tokenIn.address,tokenOut&&tokenOut.address].join();
   if(key!==S.key){S.key=key;S.px="";S.chip=0;S.mid=null;S.sup=null;S.funds=null;}
   S.live=null;exitSeq++;renderExit(null);
@@ -272,16 +310,8 @@ function button(set){
   if(!r)return set("Checking the market price…",false);
   if(!out)return set("Enter a price",false);
   if(edge(out,amt,r)<-WORSE_MAX)return set(`Price is ${pctTxt(edge(out,amt,r))} worse than the market`,false);
-  const bal=balances[balKey(tokenIn)];
-  if(bal!==undefined&&bal<amt){
-    const nat=balances.native,miss=amt-bal;
-    if(low(tokenIn.address)===low(WETH_ADDR)&&nat!==undefined&&nat>=miss+3n*10n**14n)return set(`Wrap ${fmt(miss,18,6)} ETH first`,true,()=>wrap(miss));
-    return set(`Insufficient ${tokenIn.symbol}`,false);
-  }
-  const al=allowNow();
-  if(al===null||S.orders===null&&!S.ordersErr)return set("Checking your wallet…",false);
-  if(al<need(amt))return set(`Approve ${tokenIn.symbol}`,true,approve);
-  return set("Place limit order",true,place);
+  const allow=allowNow();
+  fund(set,amt,{allow,open:openSum(),known:allow!==null&&(S.orders!==null||S.ordersErr),approve,say:"Place limit order",place});
 }
 
 /* ---------- کارهای کیف ---------- */
@@ -302,6 +332,7 @@ const wrap=miss=>walletStep("Wrap failed",async()=>{
   const before=balances[low(WETH_ADDR)]||0n,tx=await sendTx(WETH_ADDR,new E.Interface(ABI.weth).encodeFunctionData("deposit",[]),miss);
   setBusy(true,"Wrapping…");if(tx)setNotice(note("ok",`Sent — ${link(tx.hash)}`));
   const ok=await until(async()=>{await refreshBalances();return (balances[low(WETH_ADDR)]||0n)>before;},90000);
+  if(ok)walked();
   setNotice(ok?note("ok","<b>Wrapped.</b> Your WETH is ready."):note("warn","<b>Still unknown.</b> Check your wallet before trying again."));
 });
 const approve=()=>walletStep("Approval failed",async()=>{
@@ -309,7 +340,8 @@ const approve=()=>walletStep("Approval failed",async()=>{
   const tx=await sendTx(routable(t).address,iErc.encodeFunctionData("approve",[RELAYER,cap]));
   setBusy(true,"Approving…");if(tx)setNotice(note("ok",`Approval sent — ${link(tx.hash)}`));
   const ok=await until(async()=>{await readFunds();const a=allowNow();return tokenIn!==t||a!==null&&a>=want;},90000);
-  setNotice(ok?note("ok",`<b>${esc(t.symbol)} approved.</b> Now place the order.`):note("warn","<b>Approval not confirmed yet.</b> Check your wallet, then press again."));
+  if(ok)walked();
+  setNotice(ok?note("ok",`<b>${esc(routable(t).symbol)} approved.</b> Now place the order.`):note("warn","<b>Approval not confirmed yet.</b> Check your wallet, then press again."));
 });
 const sign=typed=>withTimeout(walletEip1193.request({method:"eth_signTypedData_v4",params:[account,JSON.stringify(typed)]}),180000);
 async function place(){
@@ -331,6 +363,7 @@ async function place(){
       await new Promise(z=>setTimeout(z,2500));
     }
     if(r.ok||r.type==="DuplicatedOrder"){
+      walked(true);
       $("amtIn").value="";$("amtOut").value="";paintAmtClear();
       setNotice(note("ok",`<b>Order placed.</b> ${isBuy(a,b)?"Buy":"Sell"} ${esc((isBuy(a,b)?b:a).symbol)} at ${esc(px)}. It fills if the market gets there in ${days} day${days>1?"s":""}.`));
       await loadOrders();
@@ -343,7 +376,7 @@ async function place(){
       paint();
     }else if(r.type||r.status===400||r.status===403||r.status===404){
       const say=REFUSED[r.type];
-      setNotice(note("err","<b>Nothing was placed.</b> "+esc(say?say(a.symbol):String((r.body&&r.body.description)||"CoW refused the order.").slice(0,160))));
+      setNotice(note("err","<b>Nothing was placed.</b> "+esc(say?say(routable(a).symbol):String((r.body&&r.body.description)||"CoW refused the order.").slice(0,160))));
     }else{
       setNotice(note("warn","<b>CoW did not answer.</b> We do not know if the order was placed. Look at your orders below before you try again."));
       await loadOrders();
@@ -358,7 +391,8 @@ async function cancel(uid){
     const signature=normSig(await sign(typedCancel(CHAIN.id,[uid])));
     if(!signature)throw new Error("Smart contract wallets are not supported here yet.");
     const r=await cow("orders",{method:"DELETE",body:JSON.stringify({orderUids:[uid],signature,signingScheme:"eip712"})},15000);
-    setNotice(r.ok?note("ok","<b>Order cancelled.</b>"):note("warn",r.status===0?"<b>CoW did not answer.</b> The list below shows what happened.":"<b>Not cancelled.</b> "+esc(String((r.body&&r.body.description)||"It may already be filled or expired.").slice(0,160))));
+    const o=(S.orders||[]).find(x=>x.uid===uid),weth=o&&low(o.sellToken)===low(WETH_ADDR);
+    setNotice(r.ok?note("ok","<b>Order cancelled.</b>"+(weth?" Your WETH stays in your wallet. Swap turns it back into ETH, one to one.":"")):note("warn",r.status===0?"<b>CoW did not answer.</b> The list below shows what happened.":"<b>Not cancelled.</b> "+esc(String((r.body&&r.body.description)||"It may already be filled or expired.").slice(0,160))));
   }catch(e){setNotice(isUserRejection(e)?note("warn","<b>Cancelled in your wallet.</b> The order is still open."):note("warn",/^timeout$/.test((e&&e.message)||"")?"<b>Your wallet did not answer.</b> The order is still open.":"<b>Not cancelled.</b> "+esc(String((e&&e.message)||e).slice(0,160))));}
   S.html=null; // دکمه‌ی «Sign…» به حالتِ اول برگردد
   await loadOrders();
@@ -446,8 +480,6 @@ function toggle(on){
   if(on){S.key="";S.acct=undefined;S.tick=setInterval(tick,POLL);renderOrders();}
   else{
     clearTimeout(S.timer);++S.seq;S.live=null;
-    if(S.ethIn&&tokenIn&&low(tokenIn.address)===low(WETH_ADDR)){const n=allTokens().find(t=>t.native);if(n){tokenIn=n;paintToken("in",tokenIn);paintBalances();}}
-    S.ethIn=false;
   }
   try{sessionStorage.setItem("zaexa.mode.v1",on?"limit":"swap");}catch{}
   if(activeChain!=="solana")scheduleQuote();
@@ -467,7 +499,7 @@ function fromOut(){
   $("amtIn").value=v;schedule();
 }
 /* ابزارهای مشترک با web/advanced.<hash>.js (حدِ ضرر و حدِ سود): همان حسابِ قیمت، همان قدم‌های کیف، همان ظاهر */
-const kit={low,fields,parsePx,plain,show,outFor,pxFor,px2num,rank,normSig,pctTxt,left,link,sendTx,until,walletStep,wrap,sign,meta,tokensFor,build,BUY_ETH};
+const kit={low,fields,parsePx,plain,show,outFor,pxFor,px2num,rank,normSig,pctTxt,left,link,sendTx,until,walletStep,sign,meta,tokensFor,build,BUY_ETH,ethNote,walked,fund};
 window.ZxLimit={on:()=>S.on,toggle,schedule,sync,button,fromOut,kit,
   test:{parsePx,plain,show,outFor,inFor,pxFor,isBuy,edge,orderOf,typedOrder,typedCancel,normSig,APP_DATA,APP_HASH,RELAYER,SETTLEMENT,state:S,poll:()=>loadOrders()}};
 })();

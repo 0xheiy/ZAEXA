@@ -80,6 +80,15 @@ On Base and Robinhood Chain the swap card also has a **Limit** mode. It does not
 
 The code is one file, `web/limit.<hash>.js`, loaded on the first click on Limit.
 
+**On Solana** the same mode uses CoW's Solana program (`Moook87DzJ25dELx3LXJ3dnu5a4ERVFwKo1PWWF4p7Y`, no upgrade key). An order there is a small account on the chain, so placing and cancelling are normal transactions.
+
+- One transaction does it all: it sets the SOL aside as wrapped SOL in your own wallet (only when you pay with SOL), approves CoW for exactly the amount of your open orders, and writes the order.
+- The order's account holds a deposit of about 0.001 SOL. It returns to your wallet when the order fills, expires or is cancelled. Cancelling also unwraps the SOL and takes the approval back.
+- Your browser builds the transaction and tries the exact bytes in a simulation first. If the order, the approval or your balance would end up different from what the page shows, your wallet is never asked.
+- A swap that pays or receives SOL closes the wrapped SOL account, and the order then waits. The page says so before the swap and offers to fund the order again. SOL left over from an expired order is listed with an Unwrap button.
+
+That part is `web/sol-limit.<hash>.js`. `web/test/sol-limit-e2e` runs it against CoW's own program on a local Solana node.
+
 ## Stop-loss and take-profit
 
 The **Advanced** mode sells a token when its price falls to a stop-loss or rises to a take-profit. Both fit in one signed order for [Orbs Spot](https://github.com/orbs-network/spot) (EIP-712, no gas). Your tokens stay in your wallet, Orbs watches the price and sends the sale, and a sale is not guaranteed.
@@ -126,6 +135,7 @@ and "no backend" means little if three other origins can still ship you code.
 web/index.html            the whole app
 web/ethers.umd.min.<hash>.js  vendored — no third-party script is ever loaded
 web/limit.<hash>.js       limit orders (CoW Protocol), loaded on demand
+web/sol-limit.<hash>.js   the same on Solana, loaded on demand
 web/advanced.<hash>.js    stop-loss and take-profit (Orbs), loaded on demand
 web/test/run.py           Playwright suite, builds its harness from index.html
 web/test/stub-ethers.js   fake ethers + synthetic AMM, no network

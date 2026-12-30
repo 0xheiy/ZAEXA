@@ -580,7 +580,23 @@
     return { ok: false, status: 404, json: async () => ({}) };
   };
 
+  /* ۳۰ دسامبر — سفارشِ لیمیتِ سولانا آدرس‌هایش را با sha256 می‌سازد؛ این‌جا نسخه‌ی کوچکِ خودِ استاندارد (FIPS 180-4)، تا آدرس‌ها در کاوشگرها واقعی باشند */
+  const getBytes = (v) => v instanceof Uint8Array ? v : Uint8Array.from(String(v).slice(2).match(/../g) || [], (x) => parseInt(x, 16));
+  const SHA_K = (() => { const k = []; for (let n = 2; k.length < 64; n++) { let p = true; for (let i = 2; i * i <= n; i++) if (n % i === 0) p = false; if (!p) continue;
+    let lo = 0n, hi = 1n << 40n; const N = BigInt(n) << 96n; while (hi - lo > 1n) { const m = (lo + hi) >> 1n; if (m * m * m <= N) lo = m; else hi = m; } k.push(Number(lo & 0xffffffffn)); } return k; })();
+  const sha256 = (v) => {
+    const b = getBytes(v), n = b.length, m = new Uint8Array(((n + 72) >> 6) << 6); m.set(b); m[n] = 128; new DataView(m.buffer).setUint32(m.length - 4, n * 8);
+    const h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19], r = (x, c) => (x >>> c) | (x << (32 - c)), d = new DataView(m.buffer);
+    for (let o = 0; o < m.length; o += 64) {
+      const w = []; for (let i = 0; i < 64; i++) w[i] = i < 16 ? d.getUint32(o + i * 4) : (w[i - 16] + (r(w[i - 15], 7) ^ r(w[i - 15], 18) ^ (w[i - 15] >>> 3)) + w[i - 7] + (r(w[i - 2], 17) ^ r(w[i - 2], 19) ^ (w[i - 2] >>> 10))) | 0;
+      let [a, B, c, D, e, f, g, H] = h;
+      for (let i = 0; i < 64; i++) { const t = (H + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & f) ^ (~e & g)) + SHA_K[i] + w[i]) | 0, u = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & B) ^ (a & c) ^ (B & c))) | 0; H = g; g = f; f = e; e = (D + t) | 0; D = c; c = B; B = a; a = (t + u) | 0; }
+      [a, B, c, D, e, f, g, H].forEach((x, i) => { h[i] = (h[i] + x) | 0; });
+    }
+    return "0x" + h.map((x) => (x >>> 0).toString(16).padStart(8, "0")).join("");
+  };
   window.ethers = {
+    getBytes, sha256,
     Interface, JsonRpcProvider, BrowserProvider, JsonRpcSigner, Contract,
     getAddress: a => a,
     id: fakeId,

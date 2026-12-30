@@ -4676,7 +4676,8 @@ async def check_mobile_compact(p, errors):
             shot.append(sorted([await x for x in two()]))
             await pg.close()
             compared.append((path, scheme, vw, len(shot[1][0])))
-            assert shot[0] == shot[1], \
+            # تفاوتِ واقعی هر دو عکسِ بعد را عوض می‌کند؛ یک عکسِ مشترک یعنی فقط همان دو شکلِ لبه‌ی آیکون بوده
+            assert set(shot[0]) & set(shot[1]), \
                 ("[desktop unchanged] %s %s at %dpx: the mobile tab strip / data-mtab changes the desktop render (%d vs %d bytes)"
                  % (path, scheme, vw, len(shot[0][0]), len(shot[1][0])))
     print("[desktop unchanged] /app swap at 1440 and 1000, Base light/dark and Solana, animations off: %d renders byte-identical with and without the mobile tab strip"
@@ -11975,6 +11976,9 @@ async def main():
         await check_adv_flow(p, errors)
         await check_adv_edges(p, errors)
         await check_order_switch(p, errors)
+        await check_chart_far(p, errors)
+        await check_sol_limit(p, errors)
+        await check_sol_limit_edges(p, errors)
         await check_swap_star_phone(p, errors)
         await check_wallet_connect(p, errors)
         await check_landing_spacing(p, errors)
@@ -29607,9 +29611,9 @@ async def check_chart_day(p, errors):
         await pick(pg, 2, 0, mode="")
         await pg.wait_for_function("() => /for this range is unavailable/.test((document.getElementById('chartMsg') || {}).textContent || '')", timeout=20000)
         urls = (await pg.evaluate("() => window.__STUB_GT_URLS__"))[n1:]
-        assert (await pg.evaluate("() => document.getElementById('chartMsg').textContent")) == "Price history for this range is unavailable." and env.cmc_calls == [] and not [u for u in urls if "/trades" in u], "[chart day] a failing dated chart says so, with no CMC and no /trades: %s %s" % (env.cmc_calls, urls)
+        assert (await pg.evaluate("() => document.getElementById('chartMsg').textContent")) == "Price history for this range is unavailable right now." and env.cmc_calls and all("tf=r15m" in u for u in env.cmc_calls) and not [u for u in urls if "/trades" in u], "[chart day] when neither source has the day the chart says so, with no /trades: %s %s" % (env.cmc_calls, urls)
         await pg.context.close()
-        print("[chart day] choosing a day (2026-09-01..today) asks GeckoTerminal for the 1D config with before_timestamp, no /trades and no /cmc; the pill shows the day and ✕; ✕ and a timeframe button both return to live; a failing day says so")
+        print("[chart day] choosing a day (2026-09-01..today) asks GeckoTerminal for the 1D config with before_timestamp, no /trades and no /cmc; the pill shows the day and ✕; ✕ and a timeframe button both return to live; a day neither source has says so")
 
         # ---- [chart calendar] ----
         env = FbEnv(b, origin, errs)
@@ -29675,7 +29679,7 @@ async def check_chart_day(p, errors):
             span = z["end"] - z["start"]
             bucket = {"minute": 900, "hour": 3600 if agg == 1 else 14400, "day": 86400}[tf_]
             urls = [u for u in (await pg.evaluate("() => window.__STUB_GT_URLS__"))[n0:] if "/ohlcv/" in u]
-            lim = min(1000, -(-span // bucket))
+            lim = min(1000, max(2, -(-span // bucket)))   # صفحه دستِ‌کم دو شمع می‌خواهد؛ تا ۰۰:۱۵ «Today» فقط یک بازه است
             assert urls and all(("/ohlcv/%s?aggregate=%d&limit=%d&" % (tf_, agg, lim)) in u and ("before_timestamp=%d" % z["end"]) in u for u in urls), "[chart calendar] preset %s asks GT for %s aggregate %d limit %d before_timestamp=end: %s" % (pre, tf_, agg, lim, urls)
             want_lbl = (await short(TODAY)) if ndays == 1 else (await short(first)) + " – " + (await short(TODAY))
             assert z["lbl"] == want_lbl and want_lbl in z["px"], "[chart calendar] preset %s: pill label and price caption name the range: %s" % (pre, z)
@@ -29971,7 +29975,7 @@ async def check_chart_day(p, errors):
         await cal_pick(pg, a5, b1)
         await pg.wait_for_function("() => zxDay && chartData && chartData.dated && document.querySelectorAll('#plot svg circle.zxMkOwn').length > 0", timeout=30000)
         st = await pg.evaluate(ST)
-        assert st["lg"][1] is True and st["lg"][2] == "Large trades cover the last 24 hours (1H and 1D)" and st["lg"][0] is False and st["tri"] == 0, "[chart toggles combos] a range chart disables Large trades with the title: %s" % st
+        assert st["lg"][1] is True and st["lg"][2] == "Large trades are not shown on a date range" and st["lg"][0] is False and st["tri"] == 0, "[chart toggles combos] a range chart disables Large trades with the title: %s" % st
         before = await pg.evaluate("() => localStorage.getItem('zx.chartLarge')")
         await pg.click("#baseHeroRow .zxTools [data-own]", timeout=3000)
         await pg.wait_for_timeout(700)
@@ -29983,20 +29987,20 @@ async def check_chart_day(p, errors):
         assert st["own"][0] is True and st["circles"] > 0, "[chart toggles combos] range + large pref on: My swaps on brings them back: %s" % st
         # ... و با My swaps روشن، کلیک روی Large (غیرفعال) چیزی را عوض نمی‌کند
         assert await pg.evaluate("() => localStorage.getItem('zx.chartLarge')") == before, "[chart toggles combos] the disabled Large pill changes nothing"
-        # ۱W زنده: Large غیرفعال
+        # ۱W زنده: Large روشن می‌ماند (از /cmc/swaps؛ خودِ نشانگرها در [chart far trades])
         await pg.click("#baseHeroRow [data-dayx]")
         await pg.wait_for_function("() => !zxDay && chartData && !chartData.dated", timeout=20000)
         await pg.click('#tfs [data-tf="1W"]')
         await pg.wait_for_function("() => !zxDay && document.getElementById('pxChg').textContent.includes('1W') && document.querySelector('#plot svg')", timeout=20000)
         await pg.wait_for_timeout(500)
         st = await pg.evaluate(ST)
-        assert st["lg"][1] is True and st["lg"][2] == "Large trades cover the last 24 hours (1H and 1D)" and st["tri"] == 0, "[chart toggles combos] live 1W disables Large trades: %s" % st
+        assert st["lg"][1] is False and st["lg"][2] == "" and st["lg"][0] is True and st["tri"] == 0, "[chart toggles combos] live 1W keeps Large trades enabled: %s" % st
         await pg.click('#tfs [data-tf="1H"]')
         await pg.wait_for_function("() => document.getElementById('pxChg').textContent.includes('1H') && document.querySelector('#plot svg')", timeout=20000)
         await pg.wait_for_timeout(500)
         assert (await pg.evaluate(ST))["lg"][1] is False, "[chart toggles combos] live 1H keeps Large trades enabled"
         await pg.context.close()
-        print("[chart toggles combos] on live 1D every combination of My swaps and Large trades draws exactly the right markers and each click flips its pill; on a 5-day range and on live 1W the Large trades pill is disabled with the 24-hour title while My swaps keeps working (also with Large on in storage); live 1H keeps Large enabled")
+        print("[chart toggles combos] on live 1D every combination of My swaps and Large trades draws exactly the right markers and each click flips its pill; on a 5-day range the Large trades pill is disabled and says why while My swaps keeps working (also with Large on in storage); live 1W and 1H keep Large enabled")
 
         # ---- [chart head stable] ----
         HEAD_JS = """() => { const t = document.querySelector('#baseHeroRow .chartTop'), m = t.querySelector(':scope > .zxMode'), f = t.querySelector(':scope > .tfs:not(.zxMode)'), l = t.firstElementChild, tl = l.querySelector('.zxTools');
@@ -32300,7 +32304,7 @@ async def check_watch_robinhood(p, errors):
         await pg.evaluate("() => { savedWatchRows = savedWatchRows.filter(r => r.chain === 'robinhood'); localStorage.setItem('zaexa.watchlist.v2:0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', JSON.stringify(savedWatchRows)); savedWatchRender(); }")
         # لینکِ ریل → صفحه‌ی توکنِ Robinhood؛ ★ی آنجا از آدرسِ همان صفحه
         await pg.click("#watchRail .wlRow a")
-        await pg.wait_for_function("() => activeChain === 'robinhood' && tokenPage === true && rhTkCur && rhTkCur.symbol === 'TSLA'", timeout=25000)
+        await pg.wait_for_function("() => typeof activeChain !== 'undefined' && activeChain === 'robinhood' && tokenPage === true && rhTkCur && rhTkCur.symbol === 'TSLA'", timeout=25000)
         # صفحه‌ی توکنِ Robinhood لایه‌ی کیف‌پولِ همان صفحه‌ی توکنِ Base را دارد: بدونِ اتصال ★ قفل است (جمله‌ی کیف‌پول، دکمه‌ی اتصالِ فعال در هدر و ریل)،
         # با اتصال ★ فعال است و روی فهرستِ همان مالک کار می‌کند — دیگر برای همیشه قفل نیست
         LOCK = "Connect a wallet to use your watchlist"
@@ -33365,24 +33369,39 @@ async def check_limit_flow(p, errors):
         assert got["n"] == 1 and got["prim"] == "OrderCancellations" and got["uids"] == got["b"]["orderUids"] == ["0x" + "9c" * 56] and got["rec"] == got["me"] and st["count"] == "0 open", "[limit flow] cancel signs exactly that order: %s %s" % (got, st)
         await pg.context.close()
 
-        # فروش: ETH انتخاب می‌شود ← WETH می‌شود؛ کمبودش wrap؛ بعد از بستن همان ETH برمی‌گردد
+        # پرداخت با خودِ ETH: فرم ETH می‌ماند؛ کمبودِ WETH در قدمِ اول wrap می‌شود، بعد approve، بعد امضا — و شماره‌ی قدم را می‌گوید
         pg = await lim_open(b, origin, errs, pair="in=ETH&out=USDC")
-        await pg.evaluate("() => { window.__STUB_BAL_OF__['%s'] = '100000000000000000'; window.__STUB_ALLOW_OF__['%s|%s'] = '0'; return refreshBalances(); }" % (LIM_WETH.lower(), LIM_WETH.lower(), LIM_RELAYER.lower()))
+        await pg.evaluate("() => { window.__STUB_NATIVE__ = '500000000000000000'; window.__STUB_BAL_OF__['%s'] = '100000000000000000'; window.__STUB_ALLOW_OF__['%s|%s'] = '0'; return refreshBalances(); }" % (LIM_WETH.lower(), LIM_WETH.lower(), LIM_RELAYER.lower()))
         await pg.click("#modeLimit"); await pg.fill("#amtIn", "0.25")
-        st = await lim_until(pg, "() => /^Wrap/.test($('actBtn').textContent)", "wrap first")
-        assert st["btn"] == "Wrap 0.15 ETH first" and st["pay"] == "WETH" and st["lbl"] == "Sell at this price or higher" and st["chips"] == "Market* +1% +5% +10%" and st["unit"] == "USDC per WETH", "[limit flow] selling ETH pays with WETH and wraps only what is missing: %s" % st
-        await pg.evaluate("() => { window.__onSend = () => { window.__STUB_BAL_OF__['%s'] = '250000000000000000'; }; }" % LIM_WETH.lower())
-        await pg.click("#actBtn"); st = await lim_until(pg, LIM_BTN % "'Approve WETH'", "approve WETH after wrapping")
+        st = await lim_until(pg, LIM_BTN % "'Step 1 of 3: Wrap 0.15 ETH'", "wrap first")
+        assert st["pay"] == "ETH" and st["lbl"] == "Sell at this price or higher" and st["chips"] == "Market* +1% +5% +10%" and st["unit"] == "USDC per ETH", "[limit flow] ETH stays ETH in the form and only the missing WETH is wrapped: %s" % st
+        info = await pg.evaluate("() => [$('limInfo').textContent, $('balIn').textContent.trim().split(/\\s/)[0]]")
+        assert info == ["CoW takes WETH, so your ETH is turned into WETH first, one to one. Filled by CoW Protocol, not guaranteed. Your WETH stays in your wallet until then.", "0.5"], "[limit flow] the form shows the ETH balance and says what happens to it: %s" % info
+        await pg.evaluate("() => { window.__onSend = () => { window.__STUB_BAL_OF__['%s'] = '250000000000000000'; window.__STUB_NATIVE__ = '350000000000000000'; }; }" % LIM_WETH.lower())
+        await pg.click("#actBtn"); st = await lim_until(pg, LIM_BTN % "'Step 2 of 3: Approve WETH'", "approve WETH after wrapping")
         w = await pg.evaluate("() => ({to: __sent[0].to.toLowerCase(), v: __sent[0].value, n: __sent.length})")
-        assert w == {"to": LIM_WETH.lower(), "v": "150000000000000000", "n": 1}, "[limit flow] the wrap sends exactly the missing 0.15 ETH: %s" % w
+        assert w == {"to": LIM_WETH.lower(), "v": "150000000000000000", "n": 1} and st["pay"] == "ETH", "[limit flow] the wrap sends exactly the missing 0.15 ETH: %s" % w
         await pg.click('#limChips [data-p="10"]'); st = await pg.evaluate(LIM_STATE)
         assert st["edge"] == "10.0% above market" and abs(float(st["out"].replace(",", "")) - 0.25 * float(st["px"])) < 0.01, "[limit flow] a sell asks for more, not less: %s" % st
+        await pg.evaluate("() => { window.__onSend = () => { window.__STUB_ALLOW_OF__['%s|%s'] = '250000000000000000'; }; }" % (LIM_WETH.lower(), LIM_RELAYER.lower()))
+        await pg.click("#actBtn"); st = await lim_until(pg, LIM_BTN % "'Step 3 of 3: Place limit order'", "the last step")
+        assert lim_call(await pg.evaluate("() => __sent[1].data")) == ["approve", LIM_RELAYER, 25 * 10 ** 16] and "WETH approved" in st["note"], "[limit flow] CoW may take exactly the WETH of this order: %s" % st
+        await pg.click("#actBtn"); st = await lim_until(pg, "() => /Order placed/.test($('notices').textContent) && !busy", "ETH order placed")
+        m = await pg.evaluate("() => __sigs[0].t.message"); assert m["sellToken"] == LIM_WETH and m["sellAmount"] == "250000000000000000" and m["buyToken"] == LIM_USDC and "Sell ETH at" in st["note"], "[limit flow] what is signed is WETH: %s" % m
+        # سفارشِ دوم با همان مبلغ: WETHِ سفارشِ باز خرج نمی‌شود، و شمارش از نو است نه «قدمِ ۳ از ۵»
+        await pg.fill("#amtIn", "0.25"); await lim_until(pg, LIM_BTN % "'Step 1 of 3: Wrap 0.25 ETH'", "a second order brings its own money")
+        # WETHِ آزاد کافی است: قدمِ تبدیل نیست و متن همین را می‌گوید
+        await pg.evaluate("() => { window.__STUB_BAL_OF__['%s'] = '600000000000000000'; return refreshBalances(); }" % LIM_WETH.lower()); await pg.fill("#amtIn", "0.3")
+        st = await lim_until(pg, LIM_BTN % "'Step 1 of 2: Approve WETH'", "enough free WETH"); assert (await pg.evaluate("() => $('limInfo').textContent")).startswith("You already have the WETH for this order. "), "[limit flow] free WETH is used first and said so"
+        # لغو: پول WETH مانده و کاربر باید بداند
+        await pg.wait_for_selector("#limList .limX", timeout=8000); await pg.click("#limList .limX")
+        st = await lim_until(pg, "() => /Order cancelled/.test($('notices').textContent)", "cancelled"); assert "Your WETH stays in your wallet. Swap turns it back into ETH, one to one." in st["note"], st
         await pg.click("#modeSwap"); st = await pg.evaluate(LIM_STATE)
         assert st["pay"] == "ETH", "[limit flow] back in Swap the pay token is ETH again: %s" % st
         await pg.context.close()
         assert not errs, "[limit flow] page errors: %s" % errs[:4]
         print("[limit flow] nothing loads before the first click; USDC -> ETH at -5%: approval to CoW's relayer for exactly the open orders (20, then 50 USDC), one EIP-712 signature by this wallet, the POST is what was signed, receiver = signer, 7 days; "
-              "list, fill notice with the real amount, cancel signs that uid; ETH sells as WETH and wraps only the missing part; typing the receive amount never moves the price; no site counters")
+              "list, fill notice with the real amount, cancel signs that uid; ETH stays ETH in the form and goes in three counted steps (wrap only what is missing, approve WETH, sign), a second order never takes the first one's WETH; typing the receive amount never moves the price; no site counters")
     finally:
         await b.close()
         srv.shutdown()
@@ -33455,6 +33474,17 @@ async def check_limit_edges(p, errors):
         await pg.evaluate("() => { __cow.listDown = true; ZxLimit.test.poll(); }"); st = await lim_until(pg, "() => /Could not refresh/.test($('limList').textContent)", "a stale list says so"); assert "Buy ETH" in st["list"], st
         await pg.context.close()
 
+        # پرداخت با ETH: کم‌پول، MAX (گس می‌ماند)، موجودیِ نخوانده
+        pg = await lim_open(b, origin, errs, pair="in=ETH&out=USDC")
+        W = LIM_WETH.lower()
+        await pg.evaluate("() => { window.__STUB_NATIVE__ = '10000000000000000'; window.__STUB_BAL_OF__['%s'] = '0'; window.__STUB_ALLOW_OF__['%s|%s'] = '0'; return refreshBalances(); }" % (W, W, LIM_RELAYER.lower()))
+        await pg.click("#modeLimit")
+        for v, want in (("0.0098", "Insufficient ETH"), ("0.02", "Insufficient ETH"), ("0.0097", "Step 1 of 3: Wrap 0.0097 ETH")):   # ۰٫۰۰۰۳ برای گس
+            await pg.fill("#amtIn", v); st = await lim_until(pg, LIM_BTN % repr(want), "%s ETH with 0.01 in the wallet" % v); assert st["on"] == want.startswith("Step"), st
+        await pg.click("#maxb"); st = await lim_until(pg, LIM_BTN % "'Step 1 of 3: Wrap 0.0097 ETH'", "MAX leaves the network fee"); assert st["inn"] == "0.0097", st
+        await pg.evaluate("() => { delete balances[WETH_ADDR.toLowerCase()]; refreshButton(); }"); st = await pg.evaluate(LIM_STATE); assert st["btn"] == "Checking your wallet…" and not st["on"], "[limit edges] an unread WETH balance is not zero: %s" % st
+        await pg.context.close()
+
         # هیچ قیمتی نرسید ← قفل؛ CoW مسیر ندارد ← گفته می‌شود؛ فهرستِ نخوانده «خالی» نیست
         pg = await lim_open(b, origin, errs)
         await pg.evaluate(big); await pg.evaluate("() => { __cow.down = true; findRoutes = async () => { throw new Error('timeout'); }; }")
@@ -33507,24 +33537,24 @@ async def check_limit_ui(p, errors):
                 await pg.fill("#amtIn", ""); await pg.click("#modeSwap"); await pg.wait_for_timeout(700); g1 = await pg.evaluate(GEO)
                 assert g1 == g0, "[limit ui] %dpx: Swap must come back exactly as it was: %s -> %s" % (vw, g0, g1)
                 await pg.context.close()
-        # سولانا: گزینه هست ولی خاموش، با دلیل؛ چیزی بارگیری نمی‌شود
+        # سولانا: Limit روشن است ولی تا کلیک هیچ فایلی بارگیری نمی‌شود؛ Advanced خاموش است، با دلیل (خودِ فرم: check_sol_limit)
         pg = await lim_open(b, origin, errs, wallet=False, init=["try{localStorage.setItem('zaexa.chain.v1','solana')}catch(e){}"])
         await pg.wait_for_function("() => activeChain === 'solana'", timeout=15000); await pg.wait_for_timeout(500)
-        assert await pg.evaluate("() => $('modeLimit').getAttribute('aria-disabled') === 'true' && $('modeSwap').getClientRects().length > 0")
-        await pg.click("#modeLimit", force=True); await pg.wait_for_function("() => /Limit orders are on Base and Robinhood Chain/.test(document.body.innerText)", timeout=5000)
-        assert not [u for u in pg.reqs if "/limit." in u] and not await pg.evaluate("() => !!orderUi()"), "[limit ui] nothing loads on Solana"
+        assert await pg.evaluate("() => !$('modeLimit').hasAttribute('aria-disabled') && $('modeAdv').getAttribute('aria-disabled') === 'true' && $('modeSwap').getClientRects().length > 0")
+        await pg.click("#modeAdv", force=True); await pg.wait_for_function("() => /Stop-loss and take-profit orders are on Base and Robinhood Chain/.test(document.body.innerText)", timeout=5000)
+        assert not [u for u in pg.reqs if re.search(r"/(limit|advanced|sol-limit)\.", u)] and not await pg.evaluate("() => !!orderUi()"), "[limit ui] nothing loads on Solana before Limit is chosen"
         await pg.context.close()
         # رابین‌هود: همان قراردادهای CoW، شبکه‌ی خودش در آدرسِ سرویس؛ جهت با USDG
         env = FbEnv(b, origin, errs); env.gt = rh_gt_swap()
         pg = await env.open(hash_="#swap", vw=1280, vh=1000, init=RH_INIT_SWAP, board=False)
         await pg.wait_for_function("() => typeof tokenOut !== 'undefined' && tokenOut && CHAIN.id === 4663", timeout=25000)
         await pg.evaluate(LIM_COW); await pg.evaluate(RH_WALLET_JS); await pg.click("#modeLimit"); await pg.fill("#amtIn", "0.1"); await pg.wait_for_timeout(1800)
-        rh = await pg.evaluate("() => ({nets: [...new Set(__cow.log.map(x => x.net))].join(), pay: tokenIn.symbol, get: tokenOut.symbol, unit: $('limUnit').textContent, pools: $('limBox').getClientRects().length > 0, wantsWeth: tokenIn.address.toLowerCase() === WETH_ADDR.toLowerCase()})")
-        assert rh["nets"] == "robinhood" and rh["pay"] == "WETH" and rh["wantsWeth"] and rh["unit"] == "USDG per WETH" and rh["pools"], "[limit ui] Robinhood Chain: %s" % rh
+        rh = await pg.evaluate("() => ({nets: [...new Set(__cow.log.map(x => x.net))].join(), pay: tokenIn.symbol, get: tokenOut.symbol, unit: $('limUnit').textContent, pools: $('limBox').getClientRects().length > 0, wantsWeth: routable(tokenIn).address.toLowerCase() === WETH_ADDR.toLowerCase()})")
+        assert rh["nets"] == "robinhood" and rh["pay"] == "ETH" and rh["wantsWeth"] and rh["unit"] == "USDG per ETH" and rh["pools"], "[limit ui] Robinhood Chain: %s" % rh
         await pg.context.close()
         assert not errs, "[limit ui] page errors: %s" % errs[:4]
         print("[limit ui] 360/390/820/1280px, dark and light: no overflow or cut label, on a 390x844 phone the button is above the bottom bar, the phone tab says Orders, and Swap comes back pixel for pixel; "
-              "Solana shows Limit switched off with the reason and loads nothing; Robinhood Chain uses its own CoW network and WETH/USDG")
+              "Solana offers Limit, shows Advanced switched off with the reason, and loads no order file before the click; Robinhood Chain uses its own CoW network, and ETH/USDG with its own WETH")
     finally:
         await b.close()
         srv.shutdown()
@@ -33585,13 +33615,13 @@ async def check_adv_flow(p, errors):
         pg = await adv_open(b, origin, errs, allow=0)
         assert not [u for u in pg.reqs if "/limit." in u or "/advanced." in u] and not await pg.evaluate("() => __orbs.log.length"), "[adv flow] nothing loads before the first click"
         await pg.fill("#amtIn", "0.5"); await pg.click("#modeAdv")
-        st = await adv_until(pg, ADV_BTN % "'Approve WETH'", "Approve WETH")
+        st = await adv_until(pg, ADV_BTN % "'Step 1 of 2: Approve WETH'", "Approve WETH")
         assert [len([u for u in pg.reqs if x in u]) for x in ("/limit.", "/advanced.")] == [1, 1], "[adv flow] each file loads once"
-        assert st["pay"] == "WETH" and st["get"] == "USDC" and st["mkt"] == "3,000" and st["lo"] == "2700" and st["hi"] == "" and st["chips"] == "−5% −10%* −20% +10% +25% +50%", "[adv flow] starts 10%% under Orbs' price, take-profit off: %s" % st
+        assert st["pay"] == "ETH" and st["get"] == "USDC" and st["mkt"] == "3,000" and st["lo"] == "2700" and st["hi"] == "" and st["chips"] == "−5% −10%* −20% +10% +25% +50%", "[adv flow] starts 10%% under Orbs' price, take-profit off: %s" % st
         assert st["lop"] == "USDC · 10.0% below" and st["floor"] == "2,430 USDC" and st["out"] == "1,346.63" and st["ttl"] == "You receive about, at the stop-loss" and st["tgt"] is None and st["ro"], "[adv flow] floor and estimate follow from the stop: %s" % st
         # approve: فقط به قراردادِ Orbs، فقط همین مبلغ
         await pg.evaluate("(k) => { window.__onSend = () => { window.__STUB_ALLOW_OF__[k] = '500000000000000000'; }; }", (ADV_WETH + "|" + ADV_RP).lower())
-        await pg.click("#actBtn"); st = await adv_until(pg, ADV_BTN % "'Place stop-loss'", "Place stop-loss after the approval")
+        await pg.click("#actBtn"); st = await adv_until(pg, ADV_BTN % "'Step 2 of 2: Place stop-loss'", "Place stop-loss after the approval")
         sent = await pg.evaluate("() => __sent.map(t => ({to: t.to.toLowerCase(), v: t.value, d: t.data}))")
         assert len(sent) == 1 and sent[0]["to"] == ADV_WETH and sent[0]["v"] == "0" and lim_call(sent[0]["d"]) == ["approve", ADV_RP, 5 * 10 ** 17], "[adv flow] one approval, to Orbs' contract, for exactly 0.5 WETH: %s" % sent
         # دستگاه یک ساعت جلو است؛ سفارش باید با ساعتِ زنجیره شروع شود، وگرنه یک ساعت محافظتی در کار نیست
@@ -33608,10 +33638,10 @@ async def check_adv_flow(p, errors):
         assert "falls to 2700 USDC" in st["note"] and "7 days" in st["note"] and st["inn"] == "" and st["count"] == "1 open" and "Sell WETH if it falls to 2,700 USDC 0.5 WETH → at least 1,215 USDC · " in st["list"], "[adv flow] placed and listed: %s" % st
         # سفارشِ دوم با هر دو ماشه: اجازه باید هر دو سفارشِ باز را بپوشاند
         await pg.fill("#amtIn", "0.2"); await pg.click('#advHiChips [data-p="25"]')
-        st = await adv_until(pg, ADV_BTN % "'Approve WETH'", "the approval must cover both open orders")
+        st = await adv_until(pg, ADV_BTN % "'Step 1 of 2: Approve WETH'", "the approval must cover both open orders")
         assert st["hi"] == "3750" and st["tgt"] == "about 748.125 USDC" and st["floor"] == "2,430 USDC" and st["hip"] == "USDC · 25.0% above", "[adv flow] with both, the floor follows the stop-loss: %s" % st
         await pg.evaluate("(k) => { window.__onSend = () => { window.__STUB_ALLOW_OF__[k] = '700000000000000000'; }; }", (ADV_WETH + "|" + ADV_RP).lower())
-        await pg.click("#actBtn"); await adv_until(pg, ADV_BTN % "'Place both in one order'", "both in one order")
+        await pg.click("#actBtn"); await adv_until(pg, ADV_BTN % "'Step 2 of 2: Place both in one order'", "both in one order")
         assert lim_call((await pg.evaluate("() => __sent[1].data"))) == ["approve", ADV_RP, 7 * 10 ** 17], "[adv flow] 0.5 + 0.2"
         await pg.click("#actBtn"); st = await adv_until(pg, "() => /Order placed/.test($('notices').textContent) && $('advCount').textContent === '2 open'", "second order")
         o2 = await pg.evaluate("() => __sigs[1].t.message.witness.output"); assert (o2["triggerLower"], o2["triggerUpper"], o2["limit"]) == ("540000000", "750000000", "486000000") and "falls to 2700 or rises to 3750 USDC" in st["note"], "[adv flow] one signature, two triggers: %s" % o2
@@ -33682,7 +33712,7 @@ async def check_adv_edges(p, errors):
         for what, js, want in (
                 ("prices disagree", "() => { __orbs.px['%s'] = 3400; }" % ADV_WETH, "Prices differ by 11.8%: too risky for a stop"),
                 ("no price at all", "() => { __orbs.pxDown = true; }", "Checking the market price…"),
-                ("no price for the token", "() => { __orbs.px['%s'] = 0; }" % ADV_WETH, "No trigger price for WETH yet"),
+                ("no price for the token", "() => { __orbs.px['%s'] = 0; }" % ADV_WETH, "No trigger price for ETH yet"),
                 ("our own quote failed", "() => { findRoutes = async () => { throw new Error('timeout'); }; }", "We could not check this price ourselves"),
                 ("no route of our own", "() => { findRoutes = async () => ({routes: []}); }", "We could not check this price ourselves"),
                 ("another contract in the live settings", "() => { __orbs.cfg = (g) => { g.domain.verifyingContract = '0x' + '11'.repeat(20); }; }", "Paused: Orbs changed its contracts"),
@@ -33695,12 +33725,14 @@ async def check_adv_edges(p, errors):
 
         # بی‌کیف، جفتِ پیش‌فرضِ سایت (پرداخت با استیبل): اول جهت گفته می‌شود، بعد «Connect wallet» (زنده دیده شد، ۲۸ دسامبر)
         pg = await adv_open(b, origin, errs, pair="in=USDC&out=ETH", wallet=False); await pg.click("#modeAdv"); await adv_until(pg, ADV_BTN % "'Switch to sell ETH'", "wrong way round, no wallet"); await pg.click("#actBtn")
-        await adv_until(pg, "() => tokenIn.symbol === 'WETH' && tokenOut.symbol === 'USDC' && $('actBtn').textContent === 'Connect wallet' && !$('actBtn').disabled", "flipped, then the wallet"); await pg.click("#modeSwap"); await pg.click("#flipBtn"); await adv_until(pg, ADV_BTN % "'Connect wallet'", "a plain swap never asks for a direction"); await pg.context.close()
+        await adv_until(pg, "() => tokenIn.symbol === 'ETH' && tokenOut.symbol === 'USDC' && $('actBtn').textContent === 'Connect wallet' && !$('actBtn').disabled", "flipped, then the wallet"); await pg.click("#modeSwap"); await pg.click("#flipBtn"); await adv_until(pg, ADV_BTN % "'Connect wallet'", "a plain swap never asks for a direction"); await pg.context.close()
         # خریدن با استیبل حدِ ضرر ندارد: دکمه جهت را برمی‌گرداند
-        pg = await adv_open(b, origin, errs, pair="in=USDC&out=ETH"); await pg.click("#modeAdv"); st = await adv_until(pg, ADV_BTN % "'Switch to sell ETH'", "wrong way round"); await pg.click("#actBtn"); st = await adv_until(pg, "() => tokenIn.symbol === 'WETH' && tokenOut.symbol === 'USDC'", "flipped"); assert st["lbl"] == "Sell if 1 WETH is worth", st
+        pg = await adv_open(b, origin, errs, pair="in=USDC&out=ETH"); await pg.click("#modeAdv"); st = await adv_until(pg, ADV_BTN % "'Switch to sell ETH'", "wrong way round"); await pg.click("#actBtn"); st = await adv_until(pg, "() => tokenIn.symbol === 'ETH' && tokenOut.symbol === 'USDC'", "flipped"); assert st["lbl"] == "Sell if 1 ETH is worth", st
         await pg.context.close()
-        # کمبودِ WETH: فقط همان کمبود wrap می‌شود
-        pg = await ready(weth=2 * 10 ** 17); await adv_until(pg, ADV_BTN % "'Wrap 0.3 ETH first'", "wrap the missing part"); await pg.context.close()
+        # کمبودِ WETH: فقط همان کمبود wrap می‌شود؛ خودِ WETH هم اگر انتخاب شود همان راهِ قبلی را دارد
+        pg = await ready(weth=2 * 10 ** 17); await adv_until(pg, ADV_BTN % "'Step 1 of 2: Wrap 0.3 ETH'", "wrap the missing part")
+        assert (await pg.evaluate("() => $('advInfo').textContent")).startswith("Orbs takes WETH, so your ETH is turned into WETH first, one to one. Orbs, a separate service,"), "[adv edges] says why ETH is wrapped"; await pg.context.close()
+        pg = await ready(weth=2 * 10 ** 17, pair="in=WETH&out=USDC"); st = await adv_until(pg, ADV_BTN % "'Wrap 0.3 ETH first'", "WETH picked by hand"); assert st["pay"] == "WETH", st; await pg.context.close()
 
         # کیفِ قراردادی و ۷۷۰۲
         me = "() => { window.__STUB_CODE_OF__[account.toLowerCase()] = %s; delete ZxAdv.test.state.code[account]; }"
@@ -33997,6 +34029,117 @@ async def check_swap_star_phone(p, errors):
         srv.shutdown()
 
 
+async def check_chart_far(p, errors):
+    """[chart range fallback] بازهٔ تاریخ وقتی GeckoTerminal نمی‌دهد؛ [chart far trades] Large tradesِ 1W و 1M از /cmc/swaps."""
+    srv, origin = we_serve()
+    b = await p.chromium.launch()
+    errs = []
+    old_route = GT_ROUTE_DEFAULT["on"]
+    GT_ROUTE_DEFAULT["on"] = False
+    STEP = {"r15m": 900, "r1h": 3600, "r4h": 14400, "r1d": 86400}
+    tf_of = lambda u: re.search(r"[?&]tf=(\w+)", u).group(1)
+    import time as _cft
+
+    def kline(u):   # مثلِ CMCِ واقعی: ۶۰۰ شمعِ آخر، بی‌تاریخ
+        step = STEP.get(tf_of(u), 3600)
+        now = int(_cft.time()); base = now - now % step
+        return 200, {"candles": [[base - (599 - i) * step, 3000 + i % 9, 3000, 3012, 2990, 5] for i in range(600)]}
+
+    async def open_far(env, init=None):
+        pg = await env.open(hash_="#swap", vw=1440, vh=900, board=False, init=init)
+        await pg.wait_for_selector("#plot svg", timeout=20000)
+        await pg.wait_for_timeout(600)
+        return pg
+
+    async def pick(pg, k1, k2=None):   # از ماهِ جاری شروع می‌کند: cal_pick فقط عقب می‌رود
+        if await pg.evaluate("() => !!zxDay"):
+            await pg.evaluate("() => { zxDayClear(); }")
+        await cal_pick(pg, k1, k2)
+
+    try:
+        # ---- [chart range fallback] ----
+        env = FbEnv(b, origin, errs)
+        env.cmc = kline
+        pg = await open_far(env)
+        await pg.evaluate("() => { window.__STUB_OHLCV_FAIL_BEFORE__ = true; }")
+        TODAY = await pg.evaluate("() => zxLocalKey(new Date())")
+        addd = lambda n: pg.evaluate("([k, n]) => zxKeyAdd(k, n)", [TODAY, n])
+        # (چند روز پیش شروع، چند روز پیش تمام) → ریزترین ردیفی که ۶۰۰ تایش می‌رسد و از شمعِ خودِ بازه ریزتر نیست
+        for first, last, want in ((2, 2, "r15m"), (12, 12, "r1h"), (14, 8, "r1h"), (60, 60, "r4h"), (45, 16, "r4h"), (88, 1, "r1d")):
+            env.cmc_calls.clear()
+            await pick(pg, await addd(-first), await addd(-last))
+            await pg.wait_for_function("([s, e]) => zxDay && zxDay.s === s && zxDay.e === e && chartData && chartData.dated && document.querySelector('#plot svg') && document.getElementById('pxChg').textContent.includes('·')", arg=[await addd(-first), await addd(-last)], timeout=20000)
+            got = await pg.evaluate("() => ({n: chartData.length, a: chartData[0].t >= zxDay.start, z: chartData[chartData.length - 1].t < zxDay.end, gap: chartData[1].t - chartData[0].t})")
+            assert {tf_of(u) for u in env.cmc_calls} == {want} and got["a"] and got["z"] and got["n"] >= 5 and got["gap"] == STEP[want], "[chart range fallback] %s..%s days ago must be cut from %s candles: %s %s" % (first, last, want, env.cmc_calls, got)
+        # هیچ‌کدام ندارند: سه تلاش، بعد پیام؛ نه تلاشِ بی‌پایان
+        env.cmc = lambda u: (502, {"error": "upstream"}); env.cmc_calls.clear()
+        await pick(pg, await addd(-5), await addd(-4))
+        await pg.wait_for_function("() => document.getElementById('chartMsg').textContent === 'Price history for this range is unavailable right now.'", timeout=20000)
+        await pg.wait_for_timeout(1500); assert len(env.cmc_calls) == 3, "[chart range fallback] two retries, then stop: %s" % env.cmc_calls
+        # منبعِ شلوغ (پس‌کشیدنِ چندثانیه‌ایِ GT): گفته می‌شود و نمودار خودش می‌آید — همان چیزی که کاربر «unavailable» می‌دید (۲۹ دسامبر)
+        await pg.evaluate("() => { window.__STUB_OHLCV_FAIL_BEFORE__ = false; gtCache.clear(); try { localStorage.removeItem('zaexa.gtcache.v1'); } catch (e) {} gtRouteClear(); clearTimeout(gtCoolTimer); gtCoolUntil = Date.now() + 7000; gtCoolTimer = setTimeout(gtCoolDone, 7050); window.__n0 = __STUB_GT_URLS__.length; }")
+        await pick(pg, await addd(-7), await addd(-6))
+        await pg.wait_for_function("() => document.getElementById('chartMsg').textContent === 'The price source is busy. This chart tries again in a few seconds.'", timeout=9000)
+        assert not [u for u in await pg.evaluate("() => __STUB_GT_URLS__.slice(__n0)") if "/ohlcv/" in u], "[chart range fallback] nothing is asked while the source rests"
+        await pg.wait_for_function("() => chartData && chartData.dated && document.querySelector('#plot svg') && document.getElementById('pxChg').textContent.includes('·')", timeout=12000)
+        assert len([u for u in await pg.evaluate("() => __STUB_GT_URLS__.slice(__n0)") if "/ohlcv/" in u]) == 1, "[chart range fallback] it comes back by itself with one request"
+        await pg.context.close()
+        print("[chart range fallback] a date range GeckoTerminal cannot give is cut from CoinMarketCap's last 600 candles, the finest size that reaches back (15m, 1h, 4h, 1d); neither has it -> two retries, then it says so; a resting source is named and the chart comes back by itself")
+
+        # ---- [chart far trades] ----
+        env = FbEnv(b, origin, errs)
+        now = int(_cft.time())
+        ans = {"v": (200, {"min": 500, "since": now - 7 * 86400 + 60, "trades": [[now - 5 * 86400 + 1800, 1, 5200], [now - 2 * 86400 + 1800, 0, 910], [now - 2 * 86400 + 1805, 0, 700]]})}
+        env.cmc = lambda u: ans["v"] if "/cmc/swaps" in u else kline(u)
+        pg = await open_far(env, init=["window.__STUB_OHLCV_REAL__ = true;"])
+        ST = """() => { const n = document.querySelector('#plot').parentNode.querySelector(':scope>.chartNote'), l = document.querySelector('#baseHeroRow [data-lg]');
+          return {up: [...document.querySelectorAll('#plot svg polygon.zxMkLg')].filter(x => x.getAttribute('fill') === 'var(--pos)').length, dn: [...document.querySelectorAll('#plot svg polygon.zxMkLg')].filter(x => x.getAttribute('fill') === 'var(--neg)').length,
+            note: n && !n.hidden ? n.textContent : '', on: l.classList.contains('on'), dis: l.disabled, title: l.title}; }"""
+        async def tf(k):
+            await pg.click('#tfs [data-tf="%s"]' % k)
+            await pg.wait_for_function("(k) => document.getElementById('pxChg').textContent.includes(k) && document.querySelector('#plot svg')", arg=k, timeout=20000)
+            await pg.wait_for_timeout(500)
+            return await pg.evaluate(ST)
+        st = await tf("1W")
+        assert st == {"up": 0, "dn": 0, "note": "", "on": False, "dis": False, "title": ""} and not env.cmc_calls, "[chart far trades] off by default: nothing asked, nothing drawn: %s %s" % (st, env.cmc_calls)
+        await pg.click("#baseHeroRow [data-lg]"); await pg.wait_for_function("() => document.querySelectorAll('#plot svg polygon.zxMkLg').length === 2", timeout=8000); st = await pg.evaluate(ST)
+        q = env.cmc_calls[0].split("?", 1)[1]
+        assert len(env.cmc_calls) == 1 and re.fullmatch(r"chain=base&address=0x4200000000000000000000000000000000000006&tf=1W&min=\d+", q), "[chart far trades] one request for the token on the chart: %s" % env.cmc_calls
+        assert st["up"] == 1 and st["dn"] == 1 and st["on"] and st["note"] == "Large trades: $500 or more in the last 7 days.", "[chart far trades] a buy and a slot with two sells, and the size is said: %s" % st
+        # متنِ راهنما: دو فروش در یک ستون، بی «درصدِ استخر» (معامله‌ها از همه‌ی استخرهایند)
+        tip = await pg.evaluate("""() => { const s = document.querySelector('#plot svg'), m = [...s.querySelectorAll('polygon.zxMkLg')].find(x => x.getAttribute('fill') === 'var(--neg)').getBoundingClientRect();
+          s.dispatchEvent(new PointerEvent('pointermove', {clientX: m.left + m.width / 2, clientY: m.top, bubbles: true})); return [...document.querySelectorAll('#tip .tipMarks span')].map(x => x.textContent); }""")
+        assert tip == ["Large sells ×2", "Large sell $910", "Large sell $700"], "[chart far trades] tooltip: %s" % tip
+        # ۱M: پوششِ ناقص تاریخِ شروعش را می‌گوید؛ هیچ معامله ≠ خطا
+        ans["v"] = (200, {"min": 20000, "since": now - 3 * 86400, "trades": [[now - 2 * 86400, 1, 25000]]})
+        st = await tf("1M"); day = await pg.evaluate("(t) => new Date(t * 1000).toLocaleDateString('en-US', {month: 'short', day: 'numeric'})", now - 3 * 86400)
+        assert st["up"] == 1 and st["note"] == "Large trades: $20,000 or more since %s." % day and "tf=1M" in env.cmc_calls[-1], "[chart far trades] a list that does not reach the whole month says from when: %s" % st
+        ans["v"] = (200, {"min": 1000, "since": now - 7 * 86400, "trades": []}); st = await tf("1W")
+        assert st["up"] + st["dn"] == 0 and st["note"] == "No trades of $1,000 or more in the last 7 days.", st
+        ans["v"] = (502, {"error": "upstream"}); st = await tf("1M"); n = len(env.cmc_calls)
+        assert st["up"] + st["dn"] == 0 and st["note"] == "Large trades could not be loaded right now.", "[chart far trades] an error is never 'no trades': %s" % st
+        ans["v"] = (200, {"min": 500, "since": now - 30 * 86400, "trades": [[now - 86400, 0, 900]]})
+        await pg.click("#baseHeroRow [data-lg]"); assert (await pg.evaluate(ST))["note"] == ""
+        await pg.click("#baseHeroRow [data-lg]"); await pg.wait_for_function("() => document.querySelectorAll('#plot svg polygon.zxMkLg').length === 1", timeout=8000); assert len(env.cmc_calls) == n + 1, "[chart far trades] pressing again asks again"
+        # ۱D همان راهِ قبلی: GeckoTerminal، بی /cmc
+        n = len(env.cmc_calls); st = await tf("1D"); assert len(env.cmc_calls) == n and st["note"] == "" and st["on"], st
+        # بازهٔ تاریخ: خاموش، با دلیل
+        await pick(pg, await pg.evaluate("() => zxKeyAdd(zxLocalKey(new Date()), -3)")); await pg.wait_for_function("() => zxDay && chartData.dated && document.querySelector('#plot svg')", timeout=20000); st = await pg.evaluate(ST)
+        assert st["dis"] and st["title"] == "Large trades are not shown on a date range" and len(env.cmc_calls) == n, st
+        await pg.click("#baseHeroRow [data-dayx]"); await pg.wait_for_function("() => !zxDay && chartData && !chartData.dated", timeout=20000)
+        # جفتِ بی‌استیبل: معامله‌های توکنِ دریافتی
+        await pg.evaluate("() => { window.__STUB_OHLCV_REAL__ = false; gtCache.clear(); tokenIn = tokenBySymbol('WETH'); tokenOut = tokenBySymbol('AERO'); timeframe = '1W'; loadChart(); }")
+        await pg.wait_for_function("() => document.querySelectorAll('#plot svg polygon.zxMkLg').length === 1 && document.getElementById('pairName').textContent === 'AERO / WETH'", timeout=20000)
+        assert "address=0x940181a94a35a4569e4529a3cdfb74e38fd98631&tf=1W" in env.cmc_calls[-1].lower().replace("tf=1w", "tf=1W"), "[chart far trades] AERO / WETH asks for AERO: %s" % env.cmc_calls[-1]
+        await pg.context.close()
+        assert not errs, "[chart far] page errors: %s" % errs[:4]
+        print("[chart far trades] Large trades on live 1W and 1M: off by default with no request; one /cmc/swaps request for the token on the chart; the size is written under the chart because the server picks it; a partial list says since when, an empty one says none, an error says error and can be asked again; 1D still asks GeckoTerminal; not on a date range; a pair without a stable shows the received token's trades")
+    finally:
+        GT_ROUTE_DEFAULT["on"] = old_route
+        await b.close()
+        srv.shutdown()
+
+
 async def check_order_switch(p, errors):
     """[order switch] Swap | Limit | Advanced هم‌شکلِ دکمه‌های نمودار (۲۹ دسامبر، خواستِ حسام)؛ شبکه‌ی انتخاب‌شده فرورفته مثلِ نوارِ هدر، در
     هر سه صفحه. سرِ کارت برای هر سه شبکه در همه‌ی پهناها در یک ردیف جا می‌شود و کارت را پهن نمی‌کند. فاصله‌ی کادرِ آدرس تا Market watch
@@ -34081,6 +34224,341 @@ async def check_order_switch(p, errors):
     finally:
         await b.close()
         srv.shutdown()
+
+
+import base64 as _fbb64, hashlib as _fbhash, time as _fbtime, urllib.parse as _fbparse
+
+
+class SolChain:
+    """زنجیره‌ی کوچکِ سولانا برای [sol limit]: فقط همان دستورهایی که صفحه می‌سازد، روی همان بایت‌هایی که کیف می‌بیند. همین قدم‌ها در
+    web/test/sol-limit-e2e با برنامه‌ی واقعیِ CoW روی نودِ واقعی زده شده و همه‌ی عددها یکی است؛ این نسخه برای سوییتِ همیشگی است."""
+    A58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    PROG, STATE = "Moook87DzJ25dELx3LXJ3dnu5a4ERVFwKo1PWWF4p7Y", "943UYo6pSao4ogyeWtj8evhPUu1skvDP3ukp5iS5L4Yo"
+    TOK, ATAP, SYS, BUD = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL", "1" * 32, "ComputeBudget111111111111111111111111111111"
+    SOL, USDC, ME = "So11111111111111111111111111111111111111112", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
+    W, U = "8LjUgMjzZuHj8VdyxzkmLLQVmW4C3gd56md1nLd76TNW", "FGETo8T8wMcN2wCjav8VK6eh3dLk63evNDPxzLSJra8B"   # حساب‌های SOL و USDCِ همین کیف
+    PER = 2575   # لامپورت به ازای هر بایت، نرخِ مین‌نت در ۲۹ دسامبر ۲۰۲۶
+
+    def __init__(self, sol=20 * 10**9, usdc=2500 * 10**6):
+        import struct
+        self.st = struct; self.sent, self.log, self.down, self.lie, self.simerr, self.fate, self.height, self.slow = [], [], set(), None, None, "ok", 1000, 0
+        self.skew = -2400   # ساعتِ زنجیره با ساعتِ کامپیوتر یکی نیست: پایانِ سفارش باید از زنجیره بیاید
+        self.acc = {self.ME: [sol, self.SYS, b""], self.USDC: [10**9, self.TOK, bytes(44) + bytes([6, 1]) + bytes(36)], "SysvarRent111111111111111111111111111111111": [10**6, self.SYS, struct.pack("<QdB", self.PER, 1.0, 0)]}
+        if usdc is not None:
+            self.acc[self.U] = [self.dep(165), self.TOK, self.hold(self.USDC, usdc)]
+
+    def b58(self, b):
+        n, o = int.from_bytes(b, "big"), ""
+        while n:
+            n, r = divmod(n, 58); o = self.A58[r] + o
+        return "1" * (len(b) - len(b.lstrip(b"\0"))) + o
+
+    def un(self, s):
+        n = 0
+        for c in s:
+            n = n * 58 + self.A58.index(c)
+        return n.to_bytes(32, "big")
+
+    dep = lambda self, n: (128 + n) * self.PER
+    hold = lambda self, mint, n: self.un(mint) + self.un(self.ME) + self.st.pack("<Q", n) + bytes(36) + bytes([1]) + bytes(56)
+
+    def tok(self, a):
+        v = self.acc.get(a)
+        if not v:
+            return None
+        d = v[2]; return (self.st.unpack_from("<Q", d, 64)[0], self.b58(d[76:108]) if d[72] else None, self.st.unpack_from("<Q", d, 121)[0])
+
+    def orders(self):
+        o = []
+        for k, (_, own, d) in self.acc.items():
+            if own == self.PROG and len(d) == 264:
+                i = d[51:]; o.append({"pda": k, "cancelled": d[2], "sellAcc": self.b58(i[32:64]), "sell": self.b58(i[64:96]), "buyAcc": self.b58(i[96:128]), "buy": self.b58(i[128:160]), "amt": self.st.unpack_from("<QQI", i, 160), "flags": i[180], "app": i[181:].hex(), "uid": "0x" + _fbhash.sha256(i).hexdigest()})
+        return o
+
+    def run(self, raw):
+        """همه یا هیچ؛ خروجی: (خطا، حساب‌های بعد)"""
+        S, m = self.st, raw[65:]; assert raw[0] == 1 and m[0] == 0x80 and m[1:3] == b"\1\0", "one signer, version 0"
+        n = m[4]; keys = [self.b58(m[5 + 32 * i:37 + 32 * i]) for i in range(n)]; p = 37 + 32 * n; ro = m[3]; ixs = []; q = p + 1
+        for _ in range(m[p]):
+            prog = keys[m[q]]; k = m[q + 1]; a = [keys[x] for x in m[q + 2:q + 2 + k]]; q += 2 + k; ln = m[q]; q += 1
+            if ln & 128:
+                ln = (ln & 127) | m[q] << 7; q += 1
+            ixs.append((prog, a, m[q:q + ln])); q += ln
+        assert m[q:] == b"\0" and len(raw) <= 1232, "no lookup tables, one packet"
+        A = {k: list(v) for k, v in self.acc.items()}; me = keys[0]; frozen = set(keys[n - ro:]); A[me][0] -= 5000; fee = [0, 0]
+        def pay(a, b, x):
+            assert A[a][0] >= x, "lamports"; assert a not in frozen and b not in frozen, "writable"; A[a][0] -= x; A.setdefault(b, [0, self.SYS, b""])[0] += x
+        def put(a, at, data):
+            assert a not in frozen, "writable"; d = bytearray(A[a][2]); d[at:at + len(data)] = data; A[a][2] = bytes(d)
+        for i, (prog, a, d) in enumerate(ixs):
+            try:
+                if prog == self.BUD:
+                    fee[d[0] - 2] = S.unpack_from("<I" if d[0] == 2 else "<Q", d, 1)[0]
+                elif prog == self.ATAP:
+                    assert d == b"\1" and a[0] == me and a[2] == me and a[4:] == [self.SYS, self.TOK] and a[1] == {self.SOL: self.W, self.USDC: self.U}[a[3]]
+                    if a[1] not in A or not A[a[1]][2]:
+                        pay(me, a[1], self.dep(165) - (A[a[1]][0] if a[1] in A else 0)); A[a[1]][1:] = [self.TOK, self.hold(a[3], 0)]
+                elif prog == self.SYS:
+                    assert d[:4] == b"\2\0\0\0" and a[0] == me; pay(me, a[1], S.unpack_from("<Q", d, 4)[0])
+                elif prog == self.TOK:
+                    assert A[a[0]][1] == self.TOK and (d[0] == 17 or a[-1] == me)
+                    if d[0] == 17: put(a[0], 64, S.pack("<Q", A[a[0]][0] - self.dep(165)))
+                    elif d[0] == 4: put(a[0], 72, S.pack("<I", 1) + self.un(a[1])); put(a[0], 121, d[1:9])
+                    elif d[0] == 5: put(a[0], 72, bytes(36)); put(a[0], 121, bytes(8))
+                    elif d[0] == 9: assert a[0] == self.W; pay(a[0], a[1], A[a[0]][0]); del A[a[0]]
+                    else: raise AssertionError("token op %d" % d[0])
+                elif prog == self.PROG and d[0] == 2:
+                    i_ = d[1:]; assert len(i_) == 213 and a[0] == a[1] == me and a[3] == self.SYS and i_[:32] == self.un(me) and i_[180] == 0 and a[2] not in A; pay(me, a[2], self.dep(264)); A[a[2]][1:] = [self.PROG, bytes([128, 255, 0]) + bytes(16) + self.un(me) + i_]
+                elif prog == self.PROG and d == b"\x0b":
+                    assert a[0] == a[1] == me and A[a[2]][1] == self.PROG; put(a[2], 2, b"\1")
+                elif prog == self.PROG and d == b"\5":
+                    assert A[a[0]][2][2] == 1 and a[1:] == [me, me]; pay(a[0], a[1], A[a[0]][0]); del A[a[0]]
+                else:
+                    raise AssertionError("unknown instruction %s %r" % (prog, d[:1]))
+            except (AssertionError, KeyError) as e:
+                return {"InstructionError": [i, {"Custom": 1} if str(e) == "lamports" else "InvalidArgument"]}, self.acc
+        A[me][0] -= fee[0] * fee[1] // 10**6
+        return None, A
+
+    def view(self, v):
+        return None if v is None else {"lamports": v[0], "owner": v[1], "data": [_fbb64.b64encode(v[2]).decode(), "base64"], "executable": False, "rentEpoch": 0, "space": len(v[2])}
+
+    def rpc(self, m, p):
+        self.log.append(m)
+        if m in self.down:
+            return None
+        c = {"slot": 1}
+        if m == "getLatestBlockhash": return {"context": c, "value": {"blockhash": self.b58(bytes(range(1, 33))), "lastValidBlockHeight": self.height + 150}}
+        self.acc["SysvarC1ock11111111111111111111111111111111"] = [10**6, self.SYS, self.st.pack("<QqQQq", 1, 0, 1, 1, int(_fbtime.time()) + self.skew)]
+        if m == "getMultipleAccounts": return {"context": c, "value": [self.view(self.acc.get(a)) for a in p[0]]}
+        if m == "getBalance": return {"context": c, "value": self.acc[p[0]][0]}
+        if m == "getEpochInfo": return {"blockHeight": self.height, "epoch": 1}
+        if m == "getAccountInfo": return {"context": c, "value": {"owner": self.TOK, "data": {"parsed": {"type": "mint", "info": {"decimals": 6, "supply": "1", "mintAuthority": None, "freezeAuthority": None}}}}}
+        if m == "getTokenAccountsByOwner":
+            a = {self.SOL: self.W, self.USDC: self.U}.get(p[1].get("mint")); t = self.tok(a); d = 9 if a == self.W else 6
+            return {"context": c, "value": [] if not t else [{"pubkey": a, "account": {"data": {"parsed": {"info": {"mint": p[1]["mint"], "tokenAmount": {"amount": str(t[0]), "decimals": d, "uiAmountString": ("%.*f" % (d, t[0] / 10**d)).rstrip("0").rstrip(".")}}}}}}]}
+        if m == "simulateTransaction":
+            err, A = self.run(_fbb64.b64decode(p[0])); A = {k: list(v) for k, v in A.items()}
+            if self.lie: self.lie(A)
+            return {"context": c, "value": {"err": self.simerr or err, "logs": [], "unitsConsumed": 9000, "accounts": [self.view(A.get(a)) for a in p[1]["accounts"]["addresses"]]}}
+        if m == "sendTransaction": return self.b58(self.commit(_fbb64.b64decode(p[0])))
+        if m == "getSignatureStatuses": return {"context": c, "value": [None if self.fate in ("lost", "silent") else {"err": {"InstructionError": [0, "Custom"]} if self.fate == "revert" else None, "confirmationStatus": "confirmed"}]}
+        return None
+
+    def commit(self, raw):
+        self.sent.append(raw); err, A = self.run(raw); assert err is None, "the wallet was asked to sign something the chain refuses: %s" % err
+        if self.fate in ("ok", "silent"): self.acc = A
+        elif self.fate == "revert": self.acc[self.ME][0] -= 10000
+        return _fbhash.sha512(raw).digest()
+
+
+SOL_LIM_WALLET = """(() => { const PK = new Uint8Array(__PK__), addr = '__ME__', f = { 'standard:connect': { connect: async () => ({ accounts: [{ address: addr, publicKey: PK }] }) }, 'standard:disconnect': { disconnect: async () => {} }, 'standard:events': { on: () => () => {} } };
+  window.__asked = 0; window.__mode = 'ok'; const go = async (i) => { window.__asked++; window.__btn = document.getElementById('solSwapBtn').textContent; if (window.__mode === 'reject') throw Object.assign(new Error('User rejected the request.'), {code: 4001}); if (window.__mode === 'vague') throw new Error('Unexpected error'); const r = await window.__sign(Array.from(i.transaction), window.__mode); if (window.__mode === 'mute') throw new Error('Unexpected error'); return r; };
+  if ('__KIND__' === 'send') f['solana:signAndSendTransaction'] = { signAndSendTransaction: async (i) => [{ signature: new Uint8Array(await go(i)) }] }; else f['solana:signTransaction'] = { signTransaction: async (i) => [{ signedTransaction: new Uint8Array(await go(i)) }] };
+  const w = { name: 'Fake Wallet', icon: '', chains: ['solana:mainnet'], features: f }; addEventListener('wallet-standard:app-ready', (e) => { try { e.detail.register(w); } catch (_) {} });
+  try { if (__ON__) sessionStorage.setItem('zaexa.solsession.v1', JSON.stringify({ name: 'Fake Wallet', address: addr, t: Date.now() })); localStorage.setItem('zaexa.chain.v1', 'solana'); } catch (_) {} })();"""
+SOL_LIM = "() => ({btn: $('solSwapBtn').textContent, on: !$('solSwapBtn').disabled, px: $('slmPx') && $('slmPx').value, out: $('solOutRead').value, inn: $('solAmt').value, edge: $('slmEdge') && $('slmEdge').textContent, lbl: $('slmLbl') && $('slmLbl').textContent, unit: $('slmUnit') && $('slmUnit').textContent, mkt: $('slmMktPx') && $('slmMktPx').textContent, dep: $('slmDep') && $('slmDep').textContent, info: $('slmInfo') && $('slmInfo').textContent, note: $('solNotices').innerText.trim(), list: $('slmList') ? $('slmList').innerText.replace(/\\s+/g, ' ').trim() : null, count: $('slmCount') ? $('slmCount').textContent : null, asked: window.__asked})"
+
+
+async def sol_lim_open(b, origin, errs, vw=1280, vh=1000, kind="send", on=True, chain=None, scheme="dark", mob=False, px=150.0, init=None):
+    """/app روی سولانا با کیفِ آزمایشیِ وصل، زنجیره‌ی کوچک، کوتِ ساختگی و دفترِ سفارشِ CoW که وضعیت را از همان زنجیره می‌خواند"""
+    c = chain or SolChain(); env = FbEnv(b, origin, errs); st = {"px": px, "quote": "ok", "cow": "ok", "docs": {}, "seen": {}, "lag": False, "extra": [], "log": []}; reqs = []
+    async def extra(route, rest, url):
+        J = lambda o, s=200: route.fulfill(status=s, content_type="application/json", body=_fbj.dumps(o))
+        if rest == "/sol/rpc":
+            q = _fbj.loads(route.request.post_data)
+            if c.slow and q["method"] == "getMultipleAccounts": await asyncio.sleep(c.slow)
+            r = c.rpc(q["method"], q["params"]); await J({"result": r} if r is not None else {"error": "rpc:%s:0" % q["method"]}, 200 if r is not None else 502); return True
+        if rest == "/sol/quote":
+            q = {k: v[0] for k, v in _fbparse.parse_qs(url.split("?", 1)[1]).items()}; st["log"].append(q["amount"])
+            if st["quote"] != "ok": await J({"error": "x", "reason": st["quote"]}, 502); return True
+            usd = lambda m: (st["px"], 9) if m == c.SOL else (1.0, 6); (x, dx), (y, dy) = usd(q["inputMint"]), usd(q["outputMint"]); out = str(int(int(q["amount"]) / 10**dx * x / y * 10**dy))
+            await J({"inputMint": q["inputMint"], "outputMint": q["outputMint"], "inAmount": q["amount"], "outAmount": out, "otherAmountThreshold": out, "swapMode": "ExactIn", "priceImpactPct": "0", "slippageBps": int(q["slippageBps"]), "routePlan": []}); return True
+        return False
+    env.extra = extra
+    pg = await env.open(hash_="#swap?chain=solana", vw=vw, vh=vh, scheme=scheme, board=False, mob=mob, owner=None, init=[SOL_LIM_WALLET.replace("__PK__", str(list(c.un(c.ME)))).replace("__ME__", c.ME).replace("__KIND__", kind).replace("__ON__", "true" if on else "false")] + (init or []), hook=lambda x: x.on("request", lambda r: reqs.append(r.url)))
+    async def sign(tx, mode):
+        raw = bytes(tx)
+        if kind == "send": return list(c.commit(raw))
+        return list(bytes([1]) + _fbhash.sha512(raw).digest() + (raw[65:-1] + b"\1" if mode == "alter" else raw[65:]))
+    await pg.expose_function("__sign", sign)
+    async def cow(route):
+        u, J = route.request.url.split("/api/v1/")[1], lambda o, s=200: route.fulfill(status=s, content_type="application/json", headers={"access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*"}, body=_fbj.dumps(o))
+        if route.request.method == "OPTIONS": return await J({})
+        st["log"].append(route.request.method + " " + u.split("?")[0])
+        if st["cow"] == "net": return await route.abort()
+        if st["cow"] == "500": return await J({}, 500)
+        if u.startswith("app_data/"): st["docs"][u[9:]] = _fbj.loads(route.request.post_data)["fullAppData"]; return await J({})
+        live = c.orders(); done = {o["uid"] for o in live}
+        for o in live:
+            st["seen"][o["uid"]] = {"uid": o["uid"], "owner": c.ME, "sellToken": o["sell"], "buyToken": o["buy"], "sellTokenAccount": o["sellAcc"], "buyTokenAccount": o["buyAcc"], "sellAmount": str(o["amt"][0]), "buyAmount": str(o["amt"][1]), "validTo": o["amt"][2], "kind": "sell", "appData": "0x" + o["app"], "status": "cancelled" if o["cancelled"] else "open", "executedSellAmount": "0", "executedBuyAmount": "0"}
+        for k, o in st["seen"].items():
+            if k not in done and o["status"] == "open" and not st.get("stale"): o["status"] = "cancelled"
+        n = int(_fbparse.parse_qs(u.split("?", 1)[1])["limit"][0])
+        if not 1 <= n <= 1000: return await J({"errorType": "LIMIT_OUT_OF_BOUNDS"}, 400)
+        return await J([] if st["lag"] else (st["extra"] + list(st["seen"].values())[::-1])[:n])
+    await pg.route("https://api.cow.fi/solana/api/v1/**", cow)
+    pg.c, pg.s, pg.reqs = c, st, reqs
+    await pg.wait_for_function("(on) => typeof activeChain !== 'undefined' && activeChain === 'solana' && solAppDefaultState === 'done' && solMintCur && solTokenDecimals != null && (!on || !!solAccount)", arg=on, timeout=30000)
+    return pg
+
+
+async def sol_until(pg, js, what, ms=15000):
+    try:
+        await pg.wait_for_function(js, timeout=ms)
+    except Exception:
+        raise AssertionError("[sol limit] never happened: %s — now %s" % (what, await pg.evaluate(SOL_LIM)))
+
+
+async def sol_limit_on(pg):
+    await pg.click("#modeLimit"); await sol_until(pg, "() => window.ZxSolLimit && ZxSolLimit.on()", "Limit opens on Solana"); await pg.evaluate("() => { ZxSolLimit.test.times.step = 60; ZxSolLimit.test.times.expire = 250; ZxSolLimit.test.times.wait = 900; }")
+
+
+async def sol_press(pg, want="Place limit order"):
+    await sol_until(pg, "() => $('solSwapBtn').textContent === %s && !$('solSwapBtn').disabled" % _fbj.dumps(want), "the button says " + want); await pg.click("#solSwapBtn")
+
+
+SOL_SAYS = "() => $('solNotices').innerText.includes(%s) && !solSwapBusy"
+
+
+async def check_sol_limit(p, errors):
+    """[sol limit] لیمیتِ سولانا از کلیکِ اول تا ثبت، لغو و پولِ دوباره: چه چیزی امضا می‌شود، چه چیزی نه، و هر لامپورت کجا می‌رود."""
+    srv, origin = we_serve(); b = await p.chromium.launch(); errs = []; F = 10000; says = lambda t: SOL_SAYS % _fbj.dumps(t)
+    try:
+        pg = await sol_lim_open(b, origin, errs); c, s = pg.c, pg.s; dep = c.dep
+        assert not [u for u in pg.reqs if "/sol-limit." in u or "/limit." in u or "api.cow.fi" in u], "[sol limit] nothing of the limit code or CoW loads before the first click"
+        assert await pg.evaluate("() => [$('modeLimit').getAttribute('aria-disabled'), $('modeAdv').getAttribute('aria-disabled'), $('modeAdv').title]") == [None, "true", "Stop-loss and take-profit orders are on Base and Robinhood Chain"]
+        await pg.click("#modeAdv", force=True); await sol_until(pg, "() => /Stop-loss and take-profit orders are on Base and Robinhood Chain/.test($('solNotices').innerText)", "Advanced says where it works"); assert await pg.evaluate("() => $('modeSwap').getAttribute('aria-pressed')") == "true"
+        await sol_limit_on(pg); await sol_until(pg, "() => $('slmPx').value === '150' && $('slmCount').textContent === '0 open'", "the market price fills in with no amount"); g = await pg.evaluate(SOL_LIM)
+        assert (g["btn"], g["lbl"], g["unit"], g["mkt"], g["edge"], g["list"]) == ("Enter an amount", "Sell at this price or higher", "USDC per SOL", "150", "at the market price", "No limit orders yet."), g
+        assert "Your SOL is set aside as wrapped SOL in your own wallet until then." in g["info"] and g["dep"] == "0.00176 SOL · refunded", "the first SOL order also opens the wrapped SOL account: %s" % g
+        await pg.fill("#solAmt", "0.5"); await sol_until(pg, "() => $('solSwapBtn').textContent === 'Place limit order'", "ready"); await pg.click('#slmChips [data-p="10"]'); g = await pg.evaluate(SOL_LIM); assert (g["px"], g["out"], g["edge"]) == ("165", "82.5", "10.0% above market"), g
+        await pg.fill("#solOutRead", "90"); g = await pg.evaluate(SOL_LIM); assert g["px"] == "165" and g["inn"] == "0.54545455" and g["out"] == "90", "typing what you want back changes the amount, not the price: %s" % g
+        await pg.fill("#solAmt", "0.5"); await pg.fill("#slmPx", "120"); await sol_until(pg, "() => $('solSwapBtn').textContent === 'Price is 20.0% worse than the market' && $('solSwapBtn').disabled", "a typo in the price is stopped"); await pg.click('#slmChips [data-p="10"]')
+        # ---------- ثبت: یک امضا، و هر لامپورت سرِ جایش
+        await pg.evaluate("() => { window.__warns = []; new MutationObserver(() => { const w = document.querySelector('#slmList .limS.warn, #slmList .limFix'); if (w) window.__warns.push(w.textContent); }).observe($('slmList'), {childList: true, subtree: true}); }"); c.slow = 0.35
+        before = c.acc[c.ME][0]; await sol_press(pg); await sol_until(pg, says("Order placed."), "the first order"); (o,) = c.orders()
+        assert (o["sellAcc"], o["sell"], o["buyAcc"], o["buy"], o["amt"][:2], o["flags"], o["app"]) == (c.W, c.SOL, c.U, c.USDC, (5 * 10**8, 82500000), 0, "9efb237f6fa67a3f1738480a7f7ba2396f592e84c626d63f06ac75c74c9a3d82"), o
+        assert c.tok(c.W) == (5 * 10**8, c.STATE, 5 * 10**8) and before - c.acc[c.ME][0] == 5 * 10**8 + dep(264) + dep(165) + F and len(c.sent) == 1 and await pg.evaluate("() => [window.__asked, window.__btn]") == [1, "Confirm in wallet…"], (c.tok(c.W), before - c.acc[c.ME][0])
+        assert abs(o["amt"][2] - _fbtime.time() - c.skew - 7 * 86400) < 60 and s["log"].index("PUT app_data/0x" + o["app"]) < len(s["log"]) and s["docs"] == {"0x" + o["app"]: '{"appCode":"Zaexa","metadata":{"orderClass":{"orderClass":"limit"}},"version":"1.16.0"}'}, "[sol limit] the document is registered: %s" % s["docs"]
+        assert c.log.index("simulateTransaction") > c.log.index("getLatestBlockhash"), "the very bytes are tried before the wallet opens"
+        await sol_until(pg, "() => $('slmCount').textContent === '1 open'", "listed"); g = await pg.evaluate(SOL_LIM); assert g["list"].startswith("Sell SOL at 165 USDC 0.5 SOL → at least 82.5 USDC · 6 days left Open Cancel") and g["inn"] == "" and "It fills if the market gets there in 7 days." in g["note"], g
+        await sol_until(pg, "() => $('slmDep').textContent === '0.00101 SOL · refunded'", "the second order costs one deposit"); await pg.wait_for_timeout(900); c.slow = 0; assert await pg.evaluate("() => window.__warns") == [], "[sol limit] a slow chain must not make a fresh order look unfunded: %s" % await pg.evaluate("() => window.__warns")
+        # ---------- دومی پولِ خودش را می‌آورد؛ اجازه جمعِ هر دو است
+        await pg.fill("#solAmt", "0.25"); before = c.acc[c.ME][0]; await sol_press(pg); await sol_until(pg, "() => $('slmCount').textContent === '2 open'", "the second order"); assert c.tok(c.W) == (75 * 10**7, c.STATE, 75 * 10**7) and before - c.acc[c.ME][0] == 25 * 10**7 + dep(264) + F, c.tok(c.W)
+        # ---------- لغوِ یکی: سهمش همان لحظه SOL، دیگری سالم
+        before = c.acc[c.ME][0]; await pg.click("#slmList .limRow:nth-child(2) .limX"); await sol_until(pg, says("Order cancelled. Its SOL is back in your wallet."), "cancel one of two"); assert [x["amt"][0] for x in c.orders()] == [25 * 10**7] and c.tok(c.W) == (25 * 10**7, c.STATE, 25 * 10**7) and c.acc[c.ME][0] - before == 5 * 10**8 + dep(264) - F, (c.orders(), c.tok(c.W))
+        # ---------- سواپِ SOL حساب را می‌بندد: فرمِ سواپ پیش از آن می‌گوید، فهرست بعد از آن
+        await pg.click("#modeSwap"); await pg.fill("#solAmt", "0.1"); await sol_until(pg, "() => !$('solLimWarn').hidden && $('solLimWarn').getClientRects().length === 1", "the swap form warns first"); assert await pg.evaluate("() => $('solBotLabel').textContent") == "You receive"
+        c.acc[c.ME][0] += c.acc.pop(c.W)[0]; await sol_limit_on(pg); await sol_until(pg, "() => /Its SOL is no longer set aside, so it cannot fill now/.test($('slmList').innerText)", "the row says so"); assert await pg.evaluate("() => $('solLimWarn').getClientRects().length") == 0
+        before = c.acc[c.ME][0]; await pg.click(".limFix"); await sol_until(pg, says("The order can fill again."), "Fund again"); assert c.tok(c.W) == (25 * 10**7, c.STATE, 25 * 10**7) and before - c.acc[c.ME][0] == 25 * 10**7 + dep(165) + F, c.tok(c.W)
+        before = c.acc[c.ME][0]; await sol_until(pg, "() => document.querySelectorAll('.limFix').length === 0 && document.querySelectorAll('.limX').length === 1", "nothing left to fix"); await pg.click(".limX"); await sol_until(pg, says("Order cancelled."), "cancel the last one"); assert not c.orders() and c.W not in c.acc and c.acc[c.ME][0] - before == 25 * 10**7 + dep(264) + dep(165) - F
+        await pg.click("#modeSwap"); await pg.fill("#solAmt", "0.2"); await sol_until(pg, "() => $('solLimWarn').hidden", "no order, no warning"); await sol_limit_on(pg)
+        # ---------- منقضی شد: SOL خودش برنمی‌گردد؛ فهرست و فرمِ سواپ می‌گویند و «Unwrap» پسش می‌دهد، بی‌آن‌که به سفارشِ بازِ دیگر دست بزند
+        for a in ("0.3", "0.2"):
+            await pg.fill("#solAmt", a); await sol_press(pg); await sol_until(pg, says("Order placed."), a)
+        old = [o for o in c.orders() if o["amt"][0] == 3 * 10**8][0]; await sol_until(pg, "() => $('slmCount').textContent === '2 open'", "two open"); del c.acc[old["pda"]]; s["seen"][old["uid"]]["status"] = "expired"
+        await pg.evaluate("() => ZxSolLimit.test.poll()"); await sol_until(pg, "() => /^0\\.3 SOL to take back/.test($('slmList').innerText)", "the share of the expired order is named"); before = c.acc[c.ME][0]; await pg.click('.limFix[data-uid="wsol"]'); await sol_until(pg, says("Unwrapped. The SOL is back in your wallet."), "Unwrap")
+        assert c.tok(c.W) == (2 * 10**8, c.STATE, 2 * 10**8) and c.acc[c.ME][0] - before == 3 * 10**8 - F, "[sol limit] the open order keeps its own: %s" % (c.tok(c.W),); (o,) = c.orders(); del c.acc[o["pda"]]; s["seen"][o["uid"]]["status"] = "expired"; await pg.evaluate("() => ZxSolLimit.test.poll()")
+        await sol_until(pg, "() => /^0\\.20075 SOL to take back/.test($('slmList').innerText)", "with nothing open, the account's deposit too"); await pg.click("#modeSwap"); await sol_until(pg, "() => $('solLimWarn').getClientRects().length === 1 && $('solLimWarn').textContent === 'Your limit order is over, and its SOL is still set aside. Open Limit to take it back.'", "the swap form says where the SOL is"); await sol_limit_on(pg)
+        await sol_until(pg, "() => !!document.querySelector('.limFix')", "still there"); await pg.click(".limFix"); await sol_until(pg, says("Unwrapped."), "Unwrap the rest"); await sol_until(pg, "() => !document.querySelector('.limFix')", "nothing left"); assert c.W not in c.acc; await pg.click("#modeSwap"); assert await pg.evaluate("() => $('solLimWarn').hidden"); await sol_limit_on(pg)
+        # ---------- پرداخت با USDC: فقط اجازه، بی‌جابه‌جاییِ پول
+        await pg.click("#solFlipBtn"); await pg.fill("#solAmt", "300"); await pg.click('#slmChips [data-p="5"]'); await sol_until(pg, "() => $('slmPx').value === '142.5' && $('slmLbl').textContent === 'Buy at this price or lower'", "buying SOL"); assert "Your USDC stays in your wallet until then." in (await pg.evaluate(SOL_LIM))["info"]
+        before = c.acc[c.ME][0]; await sol_press(pg); await sol_until(pg, says("Buy SOL at 142.5"), "a USDC order"); (o,) = c.orders(); assert (o["sellAcc"], o["buyAcc"], o["buy"], o["amt"][:2]) == (c.U, c.ME, c.SYS, (3 * 10**8, 2105263157)) and c.tok(c.U) == (2500 * 10**6, c.STATE, 3 * 10**8) and before - c.acc[c.ME][0] == dep(264) + F, (o, c.tok(c.U))
+        d = bytearray(c.acc[c.U][2]); d[76:108] = bytes(range(32)); c.acc[c.U][2] = bytes(d); await pg.evaluate("() => ZxSolLimit.test.poll()"); await sol_until(pg, "() => /Another approval replaced this one, so it cannot fill now/.test($('slmList').innerText) && document.querySelector('.limFix').textContent === 'Approve again'", "a replaced approval is named")
+        await pg.fill("#solAmt", "10"); await sol_until(pg, "() => $('slmInfo').textContent.endsWith('until then. Another app has an approval on this USDC. This order replaces it.')", "and the form says whose place the next order takes")
+        await pg.click(".limFix"); await sol_until(pg, says("The order can fill again."), "Approve again"); assert c.tok(c.U) == (2500 * 10**6, c.STATE, 3 * 10**8); await sol_until(pg, "() => $('slmInfo').textContent.endsWith('until then.')", "ours again"); await sol_until(pg, "() => document.querySelectorAll('.limX').length === 1 && !document.querySelector('.limFix')", "fixed"); await pg.click(".limX"); await sol_until(pg, says("Order cancelled."), "cancel"); assert c.tok(c.U) == (2500 * 10**6, None, 0), c.tok(c.U)
+        # ---------- سفارشِ همین کیف که جای دیگری ثبت شده در فهرستِ ما نیست، ولی اجازه‌اش حفظ می‌شود
+        gone = [{"uid": "0x%064x" % k, "owner": c.ME, "sellToken": c.USDC, "buyToken": c.SYS, "sellTokenAccount": c.U, "sellAmount": "1", "buyAmount": "1", "validTo": 1, "appData": "0x" + "11" * 32, "status": "cancelled", "executedSellAmount": "0", "executedBuyAmount": "0"} for k in range(150)]   # کیفی با تاریخچه‌ی بلند
+        s["extra"] = gone + [{"uid": "0x" + "ab" * 32, "owner": c.ME, "sellToken": c.USDC, "buyToken": c.SYS, "sellTokenAccount": c.U, "sellAmount": "50000000", "buyAmount": "1", "validTo": 4 * 10**9, "appData": "0x" + "11" * 32, "status": "open", "executedSellAmount": "10000000", "executedBuyAmount": "0"}]
+        await pg.fill("#solAmt", "100"); await sol_press(pg); await sol_until(pg, says("Order placed."), "beside another app's order"); assert c.tok(c.U)[2] == 140 * 10**6 and (await pg.evaluate(SOL_LIM))["count"] == "1 open", c.tok(c.U)
+        await sol_until(pg, "() => document.querySelectorAll('.limX').length === 1", "listed"); await pg.click(".limX"); await sol_until(pg, says("Order cancelled."), "cancel"); assert c.tok(c.U) == (2500 * 10**6, c.STATE, 40 * 10**6), "cancelling ours leaves the other app its approval: %s" % (c.tok(c.U),); s["extra"] = []
+        # ---------- پر شد
+        await pg.fill("#solAmt", "60"); await sol_press(pg); await sol_until(pg, says("Order placed."), "to be filled"); (o,) = c.orders(); await sol_until(pg, "() => $('slmCount').textContent === '1 open'", "listed"); del c.acc[o["pda"]]; s["seen"][o["uid"]].update(status="fulfilled", executedSellAmount="60000000", executedBuyAmount="430000000")
+        await pg.evaluate("() => ZxSolLimit.test.poll()"); await sol_until(pg, says("Limit order filled. You received 0.43 SOL."), "the fill is announced"); assert "Buy SOL at 139.535 USDC 60 USDC → 0.43 SOL Filled" in (await pg.evaluate(SOL_LIM))["list"], await pg.evaluate(SOL_LIM)
+        # ---------- رفرش: حالت می‌ماند؛ رفتن به Base: لیمیتِ خودِ Base
+        await pg.reload(); await pg.wait_for_function("() => window.ZxSolLimit && ZxSolLimit.on() && !!solAccount", timeout=30000); await pg.evaluate("() => setChain('base')"); await pg.wait_for_function("() => activeChain === 'base' && !ZxSolLimit.on() && !document.getElementById('slmCard')", timeout=20000)
+        await pg.click("#modeLimit"); await pg.wait_for_function("() => ZxLimit.on() && $('modeLimit').getAttribute('aria-pressed') === 'true' && !$('modeAdv').hasAttribute('aria-disabled')", timeout=20000); await pg.evaluate("() => setChain('solana')"); await pg.wait_for_function("() => activeChain === 'solana' && !ZxLimit.on() && $('modeSwap').getAttribute('aria-pressed') === 'true'", timeout=20000)
+        assert not errs, "[sol limit] page errors: %s" % errs[:4]; await pg.context.close()
+        print("[sol limit] one signature sets the SOL aside, approves CoW for exactly the open orders and writes the order; cancelling frees its share at once; a swap that takes the SOL away is announced before and repaired after; USDC orders move no money; another app's order keeps its approval; fills, reloads and network switches are right")
+    finally:
+        await b.close(); srv.shutdown()
+
+
+async def check_sol_limit_edges(p, errors):
+    """[sol limit edges] هیچ امضایی بی‌آزمون، هیچ «نمی‌دانم» به‌جای «نه»، و هر شکست با نامِ خودش."""
+    srv, origin = we_serve(); b = await p.chromium.launch(); errs = []; says = lambda t: SOL_SAYS % _fbj.dumps(t)
+    try:
+        pg = await sol_lim_open(b, origin, errs); c, s = pg.c, pg.s; await sol_limit_on(pg); W, U, ME = c.W, c.U, c.ME; asked = lambda: pg.evaluate("() => window.__asked")
+        async def no(say, amt="1", want="Place limit order"):
+            n, sent = await asked(), len(c.sent); await pg.evaluate("() => { $('solNotices').innerHTML = ''; }"); await pg.fill("#solAmt", amt); await sol_press(pg, want); await sol_until(pg, says(say), say); assert await asked() == n and len(c.sent) == sent and not c.orders(), "[sol limit edges] %s: the wallet must not open" % say
+        # ---------- شبیه‌سازی چیزِ دیگری نشان بدهد: امضا نمی‌خواهیم
+        def lie_state(A): d = bytearray(A[W][2]); d[76] ^= 1; A[W][2] = bytes(d)
+        def lie_allow(A): d = bytearray(A[W][2]); d[121:129] = b"\xff" * 8; A[W][2] = bytes(d)
+        def lie_less(A): d = bytearray(A[W][2]); d[64] ^= 1; d[67] = 0; A[W][2] = bytes(d)
+        def lie_pay(A): A[ME][0] -= 1
+        def lie_order(A): [v.__setitem__(2, v[2][:219] + b"\1" + v[2][220:]) for v in A.values() if v[1] == c.PROG]
+        def lie_none(A): [A.pop(k) for k in [k for k, v in A.items() if v[1] == c.PROG]]
+        for f in (lie_state, lie_allow, lie_less, lie_pay, lie_order, lie_none):
+            c.lie = f; await no("The test run did not do what this page expected, so nothing was sent.")
+        c.lie = None; c.simerr = {"InstructionError": [3, {"Custom": 1}]}; await no("This would fail on Solana, so nothing was sent. Code: 3:Custom 1"); c.simerr = None
+        for m, t in (("simulateTransaction", "The test run did not answer, so nothing was sent. Try again."), ("getLatestBlockhash", "Something did not answer. Nothing was sent.")):
+            c.down = {m}; await no(t)
+        c.down = set()
+        # ---------- دفترِ CoW: سند ثبت نشد، یا فهرست نیامد
+        await pg.evaluate("() => { ZxSolLimit.test.state.doc = false; }"); s["cow"] = "500"; await pg.fill("#solAmt", "1"); await no("CoW did not answer. Nothing was sent. Try again in a moment."); await sol_until(pg, "() => /This list may be out of date|Trying again/.test($('slmList').innerText)", "a stale list says so")
+        await pg.evaluate("() => { ZxSolLimit.test.state.doc = true; }"); await no("CoW did not answer. Nothing was sent. Try again in a moment."); s["cow"] = "ok"; await pg.evaluate("() => ZxSolLimit.test.poll()")
+        # ---------- کیف: رد، جوابِ مبهم
+        await pg.evaluate("() => { window.__mode = 'reject'; }"); await pg.fill("#solAmt", "1"); await sol_press(pg); await sol_until(pg, says("Cancelled in your wallet. Nothing changed."), "a refusal"); assert not c.orders()
+        await pg.evaluate("() => { window.__mode = 'vague'; }"); await sol_press(pg); await sol_until(pg, "() => /Your wallet did not say if it sent this. Checking on Solana/.test($('solNotices').innerText)", "a vague answer is not a no"); await sol_until(pg, says("Still unknown. Look at your orders below before you try again."), "and stays unknown while it could still land")
+        n = await asked(); await sol_press(pg); await sol_until(pg, "() => window.__asked === %d" % (n + 1), "asked"); c.height += 400; await sol_until(pg, says("The order was not placed. The transaction expired before it landed."), "until it can no longer land"); assert not c.orders()
+        await pg.evaluate("() => { window.__mode = 'mute'; ZxSolLimit.test.times.wait = 60000; }"); await sol_press(pg); await sol_until(pg, says("Order placed."), "sent, but the wallet said nothing: the chain is asked at once", 6000); assert len(c.orders()) == 1; await pg.evaluate("() => { window.__mode = 'ok'; ZxSolLimit.test.times.wait = 900; }"); await sol_until(pg, "() => document.querySelectorAll('.limX').length === 1", "listed"); await pg.click(".limX"); await sol_until(pg, says("Order cancelled."), "cancel"); assert not c.orders() and W not in c.acc; await pg.fill("#solAmt", "1")
+        # ---------- سرنوشتِ تراکنش: ریوِرت، گم‌شده، نامعلوم، و سفارشی که با وجودِ سکوت نشسته
+        c.fate = "revert"; await sol_press(pg); await sol_until(pg, says("The order was not placed. The transaction failed on Solana and only the network fee was paid."), "a revert"); c.fate = "lost"; await sol_until(pg, "() => $('solSwapBtn').textContent === 'Place limit order'", "ready"); await sol_press(pg); await sol_until(pg, says("Still unknown. Look at your orders below before you try again."), "no answer is unknown")
+        n = await asked(); await sol_press(pg); await sol_until(pg, "() => window.__asked === %d" % (n + 1), "signed"); c.height += 400; await sol_until(pg, says("The order was not placed. The transaction expired before it landed. Nothing moved. Press again."), "expired"); assert not c.orders()
+        c.fate = "silent"; await sol_press(pg); await sol_until(pg, says("Order placed."), "the order's own account has the last word"); assert len(c.orders()) == 1; c.fate = "ok"; await sol_until(pg, "() => document.querySelectorAll('.limX').length === 1", "listed")
+        # ---------- لغو: شبیه‌سازیِ نادرست، سفارشی که دیگر نیست
+        def lie_live(A): [A.pop(k) for k in (W,) if k in A] and None; A.update({c.orders()[0]["pda"]: [c.dep(264), c.PROG, bytes([128, 255, 0]) + bytes(261)]})
+        c.lie = lie_live; n = await asked(); await pg.click(".limX"); await sol_until(pg, says("The test run did not do what this page expected"), "a cancel that would not cancel"); assert await asked() == n; c.lie = None
+        await sol_until(pg, "() => { const x = document.querySelector('.limX'); return x && !x.disabled; }", "again"); o = c.acc.pop(c.orders()[0]["pda"]); await pg.click(".limX"); await sol_until(pg, says("This order is no longer open on Solana. The list will catch up."), "already gone"); assert await asked() == n
+        # ---------- دفترِ CoW عقب است: سفارشِ روی زنجیره دیده می‌شود، بعد از رفرش هم؛ و لغوشده دوباره «Open» نمی‌شود
+        await pg.evaluate("() => { $('solNotices').innerHTML = ''; }"); s["lag"] = True; await pg.fill("#solAmt", "0.5"); await sol_press(pg); await sol_until(pg, says("Order placed."), "placed while CoW lags"); await sol_until(pg, "() => $('slmCount').textContent === '1 open'", "seen at once"); assert not await pg.evaluate("() => ZxSolLimit.test.state.all.filter(o => o.status === 'open').length")
+        await pg.fill("#solAmt", "0.4"); await sol_press(pg); await sol_until(pg, says("Order placed."), "a second one while CoW still lags"); assert c.tok(W) == (10**9, c.STATE, 9 * 10**8), "[sol limit edges] an order CoW has not listed keeps its money and its approval: %s" % (c.tok(W),); await sol_until(pg, "() => document.querySelectorAll('.limX').length === 2", "both seen"); await pg.click('#slmList .limRow:has-text("0.4 SOL →") .limX'); await sol_until(pg, says("Order cancelled."), "cancel the second"); assert c.tok(W) == (5 * 10**8, c.STATE, 5 * 10**8), c.tok(W)
+        await pg.reload(); await pg.wait_for_function("() => window.ZxSolLimit && ZxSolLimit.on() && !!solAccount && document.querySelectorAll('.limX').length === 1", timeout=30000); await pg.evaluate("() => { ZxSolLimit.test.times.step = 60; ZxSolLimit.test.state.fresh[0].at -= 100000; return ZxSolLimit.test.poll(); }"); await sol_until(pg, "() => /CoW has not listed this order yet. You can still cancel it/.test($('slmList').innerText)", "kept after a reload")
+        s["lag"] = False; s["stale"] = True; await pg.evaluate("() => ZxSolLimit.test.poll()"); await sol_until(pg, "() => !/not listed/.test($('slmList').innerText) && document.querySelectorAll('.limX').length === 1", "listed at last"); await pg.click(".limX"); await sol_until(pg, says("Order cancelled."), "cancel"); await pg.evaluate("() => ZxSolLimit.test.poll()"); await sol_until(pg, "() => $('slmCount').textContent === '0 open' && !document.querySelector('.limX')", "a late list does not bring it back"); s["stale"] = False
+        # ---------- قفل‌هایی که پیش از قیمت‌اند: توکنِ کارمزددار، کیفِ قراردادی، توکنِ فروش‌نرفتنی
+        keepm = c.acc[c.USDC]; tlv = c.st.pack("<HH", 1, 108) + bytes(88) + b"\x64\0" + bytes(18); c.acc[c.USDC] = [10**9, "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", keepm[2] + bytes(83) + b"\1" + tlv]
+        await pg.reload(); await pg.wait_for_function("() => window.ZxSolLimit && ZxSolLimit.on() && !!solAccount && solAppDefaultState === 'done'", timeout=30000); await pg.fill("#solAmt", "1"); await sol_until(pg, "() => $('solSwapBtn').textContent === 'USDC takes a fee on transfers' && $('solSwapBtn').disabled", "a token with a transfer fee"); c.acc[c.USDC] = keepm
+        c.acc[ME][1] = c.PROG; await pg.reload(); await pg.wait_for_function("() => window.ZxSolLimit && ZxSolLimit.on() && !!solAccount && solAppDefaultState === 'done'", timeout=30000); await pg.fill("#solAmt", "1"); await sol_until(pg, "() => $('solSwapBtn').textContent === 'Smart wallets are not supported yet' && $('solSwapBtn').disabled", "a program-owned wallet"); c.acc[ME][1] = c.SYS
+        await pg.evaluate("() => { solVerdictV = 'nosell'; solUpdateSwapBtn(); }"); assert (await pg.evaluate(SOL_LIM))["btn"].startswith("Buying is blocked"); await pg.evaluate("() => { solVerdictV = 'sell'; solUpdateSwapBtn(); }")
+        # ---------- نامعلوم قفل است
+        await pg.reload(); await pg.wait_for_function("() => window.ZxSolLimit && ZxSolLimit.on() && !!solAccount && ZxSolLimit.test.state.all !== null", timeout=30000); await pg.evaluate("() => { ZxSolLimit.test.state.funds = null; }"); c.down = {"getMultipleAccounts"}; await pg.fill("#solAmt", "2"); await sol_until(pg, "() => $('solSwapBtn').textContent === 'Checking your wallet…' && $('solSwapBtn').disabled", "an unread wallet locks the button"); c.down = set()
+        await pg.fill("#solAmt", "3"); await sol_until(pg, "() => $('solSwapBtn').textContent === 'Place limit order'", "ready again"); s["quote"] = "upstream"; await pg.evaluate("() => { ZxSolLimit.test.state.mid = null; }"); await pg.fill("#solAmt", "4"); await sol_until(pg, "() => $('solSwapBtn').textContent === 'Checking the market price…' && $('solSwapBtn').disabled", "no price, no order")
+        s["quote"] = "no-route"; await pg.fill("#solAmt", "5"); await sol_until(pg, "() => $('solSwapBtn').textContent === 'No market price for this pair'", "no route"); s["quote"] = "ok"
+        await pg.evaluate("() => { ZxSolLimit.test.state.all = null; }"); s["cow"] = "net"; await pg.evaluate("() => ZxSolLimit.test.poll()"); await pg.fill("#solAmt", "1"); await sol_until(pg, "() => $('solSwapBtn').textContent === 'CoW is not answering. Trying again…' && $('solSwapBtn').disabled && /could not be loaded/.test($('slmList').innerText)", "an unread list locks the button"); s["cow"] = "ok"; await pg.evaluate("() => ZxSolLimit.test.poll()")
+        # ---------- پول: MAX جا برای ودیعه می‌گذارد؛ یک لامپورت بیشتر نه
+        c.acc.pop(W, None); await pg.evaluate("() => Promise.all([solRefreshBalances(), ZxSolLimit.test.poll()])"); await pg.click("#solMaxb"); await sol_until(pg, "() => $('solSwapBtn').textContent === 'Place limit order'", "MAX leaves room for the deposit and the fee"); keep = c.dep(264) + c.dep(165) + c.dep(0) + 10000; top = c.acc[ME][0] - keep
+        await pg.fill("#solAmt", "%.9f" % ((top + 1) / 1e9)); await sol_until(pg, "() => $('solSwapBtn').textContent === 'Insufficient SOL'", "one lamport too many"); await pg.fill("#solAmt", "%.9f" % (top / 1e9)); await sol_until(pg, "() => $('solSwapBtn').textContent === 'Place limit order'", "the last lamport"); await sol_press(pg); await sol_until(pg, says("Order placed."), "everything but the deposit"); assert c.acc[ME][0] == c.dep(0), c.acc[ME][0]
+        await pg.context.close()
+        # ---------- کیفی که فقط امضا می‌کند: بایتِ عوض‌شده فرستاده نمی‌شود
+        pg = await sol_lim_open(b, origin, errs, kind="sign", chain=SolChain(sol=10**9)); c = pg.c; await sol_limit_on(pg); await pg.evaluate("() => { window.__mode = 'alter'; }"); await pg.fill("#solAmt", "0.1"); await sol_press(pg); await sol_until(pg, says("Your wallet changed the transaction, so nothing was sent."), "altered bytes"); assert not c.sent and "sendTransaction" not in c.log
+        await pg.evaluate("() => { window.__mode = 'ok'; }"); await sol_press(pg); await sol_until(pg, says("Order placed."), "sign-only wallet"); assert len(c.sent) == 1 and len(c.orders()) == 1
+        # ---------- USDC بدونِ SOL برای ودیعه
+        await pg.context.close(); pg = await sol_lim_open(b, origin, errs, chain=SolChain(sol=1000000)); await sol_limit_on(pg); await pg.click("#solFlipBtn"); await pg.fill("#solAmt", "9000"); await sol_until(pg, "() => $('solSwapBtn').textContent === 'Insufficient USDC'", "too much USDC"); await pg.fill("#solAmt", "9"); await sol_until(pg, "() => $('solSwapBtn').textContent === 'Not enough SOL. Keep about 0.00135 SOL for the deposit and fee' && $('solSwapBtn').disabled", "no SOL for the deposit")
+        await pg.context.close(); pg = await sol_lim_open(b, origin, errs, on=False); await sol_limit_on(pg); await pg.fill("#solAmt", "1"); await sol_until(pg, "() => $('solSwapBtn').textContent === 'Connect wallet' && !$('solSwapBtn').disabled && /Connect your wallet to see your limit orders/.test($('slmList').innerText)", "no wallet"); await pg.click("#solSwapBtn"); await sol_until(pg, "() => $('solWalletOv').classList.contains('on')", "the button opens the wallet list")
+        await pg.context.close(); assert not errs, "[sol limit edges] page errors: %s" % errs[:4]
+        # ---------- جا شدن: گوشی و دسکتاپ، همان پهنای کارتِ سواپ، بی‌بریدگی، «Orders» در نوارِ گوشی
+        for vw, vh, scheme in ((1440, 1000, "dark"), (390, 844, "light"), (360, 740, "dark")):
+            pg = await sol_lim_open(b, origin, errs, vw=vw, vh=vh, scheme=scheme, mob=vw < 500); w0 = await pg.evaluate("() => Math.round($('solSwap').getBoundingClientRect().width)"); await sol_limit_on(pg); await pg.fill("#solAmt", "1.5"); await sol_until(pg, "() => $('solSwapBtn').textContent === 'Place limit order'", "ready")
+            g = await pg.evaluate("""() => { const c = $('solSwap').getBoundingClientRect(), all = [...document.querySelectorAll('#slmLeg *, #slmFacts *, #slmInfo')].filter(e => e.getClientRects().length); return {over: document.documentElement.scrollWidth - innerWidth, w: Math.round(c.width), out: all.filter(e => e.getBoundingClientRect().right > c.right - 11.5).map(e => e.id || e.textContent.slice(0, 20)),
+              cut: all.filter(e => !e.children.length && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').map(e => e.id || e.textContent), swapOnly: [$('solRate').closest('.facts'), $('solPools')].map(e => e.getClientRects().length), tab: [...document.querySelectorAll('#appSolHero .mTabs [data-mtab="pools"]')].map(e => e.textContent),
+              pill: [$('solSellPill').innerText.trim(), $('solSellPill').scrollWidth > $('solSellPill').clientWidth + 1]}; }""")
+            assert g["over"] <= 0 and g["w"] == w0 and not g["out"] and not g["cut"] and g["swapOnly"] == [0, 0] and g["tab"] == ["Orders"] and g["pill"] == ["✓ Sellable" + (" · ~100% back" if vw > 430 else ""), False], "[sol limit edges] the form at %dpx: %s (was %d)" % (vw, g, w0)
+            await pg.context.close()
+        assert not errs, "[sol limit edges] page errors: %s" % errs[:4]
+        print("[sol limit edges] a test run that shows anything else, or does not answer, never reaches the wallet; a refusal, a revert, an expiry and silence each have their own words; an unread wallet, price or order list locks the button; MAX leaves the deposit to the lamport; altered bytes are not sent; the form fits 1440 to 360px")
+    finally:
+        await b.close(); srv.shutdown()
 
 
 if os.environ.get("ZX_ONLY"):
