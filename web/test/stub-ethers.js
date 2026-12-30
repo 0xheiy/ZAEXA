@@ -515,6 +515,10 @@
 
     // اطلاعات توکن (برای لوگو) — یک PNG یک‌پیکسلی به‌صورت data URI
     if (/\/trades/.test(u)) {
+      const own = window.__STUB_TRADES__;   // "down" یا {tok, rows:[[ثانیه، ۱ خرید | ۰ فروش، دلار], …]} با شکلِ واقعیِ GT (سمت از آدرس‌ها)
+      if (own === "down") return { ok: false, status: 403, headers: { get: () => null }, json: async () => ({}) };
+      if (own) return ok({ data: own.rows.map(([ts, buy, usd]) => ({ attributes: { block_timestamp: new Date(ts * 1000).toISOString(), volume_in_usd: String(usd),
+        to_token_address: buy ? own.tok : "0x" + "99".repeat(20), from_token_address: buy ? "0x" + "99".repeat(20) : own.tok, tx_from_address: "0x" + "33".repeat(20) } })) });
       const now = Date.now();   // نسبت به زمان واقعی، تا داخل پنجره‌ی ۱ ساعته بیفتد
       const mk = (kind, usd, minsAgo) => ({ attributes: {
         kind, volume_in_usd: String(usd),

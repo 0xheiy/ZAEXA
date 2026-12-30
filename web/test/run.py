@@ -30059,6 +30059,7 @@ async def check_chart_day(p, errors):
         pg = await open_day(env)
         await pick(pg, 1, 12)
         await pg.wait_for_function("() => document.querySelectorAll('#baseHeroRow .zxOwnRow').length === 12", timeout=25000)
+        await pg.wait_for_function("() => chartData && chartData.dated && document.querySelector('#plot svg')", timeout=25000)   # زیرِ بار فهرست زودتر از نمودار می‌آید
         await pg.wait_for_timeout(500)
         s12 = await pg.evaluate(DAY_ST)
         assert s12["mh"] == "196px" and s12["ov"] == "auto" and s12["ob"] == "contain" and s12["ch"] == 196 and s12["sh"] > 196, "[own day list] rows scroll inside a 196px box: %s" % s12
@@ -33729,6 +33730,8 @@ async def check_adv_edges(p, errors):
         # خریدن با استیبل حدِ ضرر ندارد: دکمه جهت را برمی‌گرداند
         pg = await adv_open(b, origin, errs, pair="in=USDC&out=ETH"); await pg.click("#modeAdv"); st = await adv_until(pg, ADV_BTN % "'Switch to sell ETH'", "wrong way round"); await pg.click("#actBtn"); st = await adv_until(pg, "() => tokenIn.symbol === 'ETH' && tokenOut.symbol === 'USDC'", "flipped"); assert st["lbl"] == "Sell if 1 ETH is worth", st
         await pg.context.close()
+        pg = await adv_open(b, origin, errs, pair="in=ETH&out=AERO"); await pg.click("#modeAdv"); await adv_until(pg, ADV_BTN % "'Switch to sell AERO'", "ETH for a token is a buy too"); info = await pg.evaluate("() => $('advInfo').textContent")
+        assert info.startswith("Orbs, a separate service,") and info.endswith("Your AERO stays in your wallet until then."), "[adv edges] nothing about wrapping ETH when AERO is what will be sold: %s" % info; await pg.context.close()
         # کمبودِ WETH: فقط همان کمبود wrap می‌شود؛ خودِ WETH هم اگر انتخاب شود همان راهِ قبلی را دارد
         pg = await ready(weth=2 * 10 ** 17); await adv_until(pg, ADV_BTN % "'Step 1 of 2: Wrap 0.3 ETH'", "wrap the missing part")
         assert (await pg.evaluate("() => $('advInfo').textContent")).startswith("Orbs takes WETH, so your ETH is turned into WETH first, one to one. Orbs, a separate service,"), "[adv edges] says why ETH is wrapped"; await pg.context.close()
@@ -34123,9 +34126,36 @@ async def check_chart_far(p, errors):
         await pg.click("#baseHeroRow [data-lg]"); await pg.wait_for_function("() => document.querySelectorAll('#plot svg polygon.zxMkLg').length === 1", timeout=8000); assert len(env.cmc_calls) == n + 1, "[chart far trades] pressing again asks again"
         # ۱D همان راهِ قبلی: GeckoTerminal، بی /cmc
         n = len(env.cmc_calls); st = await tf("1D"); assert len(env.cmc_calls) == n and st["note"] == "" and st["on"], st
+        # ۳۰ دسامبر — ۱D و ۱H: GT نداد، یا ۳۰۰ ردیفش (سقفِ GT) فقط چند دقیقه‌ی آخر بود → همان سرور، با بازه‌ی خودش؛ پیش‌تر بی‌صدا خالی می‌ماند
+        WE = "0x4200000000000000000000000000000000000006"; near = lambda k, step: {"tok": WE, "rows": [[now - 20 - i * step, i % 2, 9000000] for i in range(k)]}
+        async def day(gt, k="1D"):
+            await pg.evaluate("(v) => { window.__STUB_TRADES__ = v; gtCache.clear(); try { localStorage.removeItem('zaexa.gtcache.v1'); } catch (e) {} }", gt)
+            await tf("1W"); env.cmc_calls.clear(); st = await tf(k); return st, [u.split("tf=")[1] for u in env.cmc_calls if "/cmc/swaps" in u]
+        ans["v"] = (200, {"min": 300000, "since": now - 86400 + 30, "trades": [[now - 20 * 3600, 1, 420000], [now - 3 * 3600, 0, 310000]]}); SRV = "Large trades: $300,000 or more in the last 24 hours."
+        for name, gt in (("GeckoTerminal does not answer", "down"), ("its 300 trades are only the last ten minutes", near(300, 2))):
+            st, q = await day(gt); assert st["up"] == 1 and st["dn"] == 1 and st["note"] == SRV and len(q) == 1 and q[0].startswith("1D&min="), "[chart far trades] 1D, %s: the server is asked: %s %s" % (name, st, q)
+        # معامله‌های سرور از همه‌ی استخرهای توکن‌اند: حتی وقتی عمقِ استخرِ نمودار را می‌دانیم «% of pool» نمی‌گوییم؛ برای فهرستِ خودِ GT می‌گوییم
+        TIP = """() => { poolLiq.set(chartData.meta.pool, 2e6); drawChart(chartData, document.getElementById('plot')._zx.opts); const s = document.querySelector('#plot svg'), m = s.querySelector('polygon.zxMkLg').getBoundingClientRect();
+          s.dispatchEvent(new PointerEvent('pointermove', {clientX: m.left + m.width / 2, clientY: m.top, bubbles: true})); const t = [...document.querySelectorAll('#tip .tipMarks span')].map(x => x.textContent).join('|'); poolLiq.delete(chartData.meta.pool); return t; }"""
+        t = await pg.evaluate(TIP); assert "Large" in t and "$420,000" in t.replace("$420.0K", "$420,000").replace("$420K", "$420,000") and "of pool" not in t, "[chart far trades] no share of one pool for trades from every pool: %s" % t
+        st, q = await day(near(299, 2)); assert "of pool" in await pg.evaluate(TIP), "[chart far trades] GeckoTerminal's own list still says the share"; assert not q and st["note"] == "" and st["up"] + st["dn"] >= 1, "[chart far trades] a list under GeckoTerminal's limit is whole: %s %s" % (st, q)
+        st, q = await day(near(300, 280)); assert not q and st["note"] == "" and st["up"] > 20, "[chart far trades] 300 trades that reach the start are whole: %s %s" % (st, q)
+        ans["v"] = (200, {"min": 50000, "since": now - 3600 + 30, "trades": [[now - 1800, 1, 60000]]}); st, q = await day("down", "1H")
+        assert st["up"] == 1 and st["note"] == "Large trades: $50,000 or more in the last hour." and len(q) == 1 and q[0].startswith("1H&min="), "[chart far trades] 1H: %s %s" % (st, q)
+        ans["v"] = (502, {"error": "upstream"}); st, q = await day(near(300, 2))
+        want = await pg.evaluate("(t) => 'Large trades: $' + Math.max(LG_CHART_FLOOR, Math.floor(lgChartMin(chartData.meta.pool))).toLocaleString('en-US') + ' or more since ' + new Date(t * 1000).toLocaleTimeString('en-US', {hour: '2-digit', minute: '2-digit'}) + '.'", now - 20 - 299 * 2)
+        assert len(q) == 1 and st["up"] + st["dn"] >= 1 and st["note"] == want, "[chart far trades] neither whole: the piece we have, with its start: %s %s" % (st, want)
+        st, q = await day("down"); assert len(q) == 1 and st["up"] + st["dn"] == 0 and st["note"] == "Large trades could not be loaded right now.", "[chart far trades] 1D: an error is said, not left empty: %s" % st
+        # نمودار از CMC آمده (GT هیچ جواب نمی‌دهد)، پس استخری نمی‌شناسیم: همان چیزی که روی سایتِ زنده ساکت می‌ماند (ETH، ۳۰ دسامبر)
+        ans["v"] = (200, {"min": 300000, "since": now - 86400 + 30, "trades": [[now - 20 * 3600, 1, 420000]]})
+        await pg.evaluate("() => { window.__STUB_GT_DOWN__ = true; gtCache.clear(); try { localStorage.removeItem('zaexa.gtcache.v1'); } catch (e) {} }"); env.cmc_calls.clear(); await pg.click('#tfs [data-tf="1D"]')
+        await pg.wait_for_function("(t) => { const n = document.querySelector('#plot').parentNode.querySelector(':scope>.chartNote'); return n && n.textContent === t; }", arg=SRV, timeout=30000)
+        assert await pg.evaluate("() => chartData.meta && chartData.meta.pool === null && document.querySelectorAll('#plot svg polygon.zxMkLg').length === 1"), "[chart far trades] a chart with no known pool asks the server"
+        await pg.evaluate("() => { window.__STUB_GT_DOWN__ = false; gtCoolUntil = 0; }")
+        await pg.evaluate("() => { window.__STUB_TRADES__ = null; gtCache.clear(); }"); ans["v"] = (200, {"min": 500, "since": now - 30 * 86400, "trades": [[now - 86400, 0, 900]]}); await tf("1W"); n = len([u for u in env.cmc_calls if "/cmc/swaps" in u])
         # بازهٔ تاریخ: خاموش، با دلیل
         await pick(pg, await pg.evaluate("() => zxKeyAdd(zxLocalKey(new Date()), -3)")); await pg.wait_for_function("() => zxDay && chartData.dated && document.querySelector('#plot svg')", timeout=20000); st = await pg.evaluate(ST)
-        assert st["dis"] and st["title"] == "Large trades are not shown on a date range" and len(env.cmc_calls) == n, st
+        assert st["dis"] and st["title"] == "Large trades are not shown on a date range" and len([u for u in env.cmc_calls if "/cmc/swaps" in u]) == n, st
         await pg.click("#baseHeroRow [data-dayx]"); await pg.wait_for_function("() => !zxDay && chartData && !chartData.dated", timeout=20000)
         # جفتِ بی‌استیبل: معامله‌های توکنِ دریافتی
         await pg.evaluate("() => { window.__STUB_OHLCV_REAL__ = false; gtCache.clear(); tokenIn = tokenBySymbol('WETH'); tokenOut = tokenBySymbol('AERO'); timeframe = '1W'; loadChart(); }")
@@ -34133,7 +34163,7 @@ async def check_chart_far(p, errors):
         assert "address=0x940181a94a35a4569e4529a3cdfb74e38fd98631&tf=1W" in env.cmc_calls[-1].lower().replace("tf=1w", "tf=1W"), "[chart far trades] AERO / WETH asks for AERO: %s" % env.cmc_calls[-1]
         await pg.context.close()
         assert not errs, "[chart far] page errors: %s" % errs[:4]
-        print("[chart far trades] Large trades on live 1W and 1M: off by default with no request; one /cmc/swaps request for the token on the chart; the size is written under the chart because the server picks it; a partial list says since when, an empty one says none, an error says error and can be asked again; 1D still asks GeckoTerminal; not on a date range; a pair without a stable shows the received token's trades")
+        print("[chart far trades] Large trades on live 1W and 1M: off by default with no request; one /cmc/swaps request for the token on the chart; the size is written under the chart because the server picks it; a partial list says since when, an empty one says none, an error says error and can be asked again; 1H and 1D ask GeckoTerminal first and the same server only when it has no answer or its 300 trades do not reach the start of the chart; not on a date range; a pair without a stable shows the received token's trades")
     finally:
         GT_ROUTE_DEFAULT["on"] = old_route
         await b.close()

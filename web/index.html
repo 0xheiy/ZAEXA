@@ -6099,7 +6099,7 @@ async function cmcSeries(chain,address,cfg){
     return p;})
     .filter(p=>isFinite(p.t)&&isFinite(p.c)&&p.c>0&&(!cfg.before||p.t>=cfg.start&&p.t<cfg.before)).sort((a,b)=>a.t-b.t);
   if(!out.length)throw new Error("empty");
-  out.meta={net:chain,pool:null,addr:String(address),lower:chain!=="solana"};   // بی‌استخر: فقط برای Large tradesِ 1W و 1M
+  out.meta={net:chain,pool:null,addr:String(address),lower:chain!=="solana"};   // بی‌استخر: Large trades از /cmc/swaps
   return out;
 }
 /* ۸ دسامبر — شمع/حجم/معامله‌ها. نقطه‌ی سری: {t,c} (قدیمی) یا {t,o,h,l,c,v} (v حجمِ دلاری).
@@ -6371,14 +6371,14 @@ function drawChart(data,opts){
   host._zx={data,opts};
   const old=host.querySelector("svg");if(old)old.remove();
   const has=hasOhlc(data),candles=chartModePref()==="candles"&&has,marksOn=chartMarksPref();
-  // دور ۳: بازهٔ تاریخ معاملهٔ بزرگ ندارد. ۲۹ دسامبر: ۱H/۱D از GT (۲۴ ساعتِ اخیر)، ۱W/۱M از /cmc/swaps
+  // دور ۳: بازهٔ تاریخ معاملهٔ بزرگ ندارد. ۱W/۱M از /cmc/swaps؛ ۱H/۱D اول از GT (data.lg یعنی فهرست از سرور آمد)
   const lgFar=lgIsFar(tf,data);
   host._zxLg=!data.dated&&(!lgFar||!!data.meta);
   chartModeUi(host,has,candles?"candles":"line");
   let note=host.parentNode.querySelector(":scope>.chartNote");
   if(!note){note=document.createElement("div");note.className="chartNote";note.hidden=true;host.after(note);}
   if(host.id==="plot")ownDayEnsure(note);
-  note.textContent=[data.fromTrades?"Built from the latest trades (last 24h).":"",lgFar&&host._zxLg&&chartLargePref()?lgFarNote(tf,data):""].filter(Boolean).join(" ");
+  note.textContent=[data.fromTrades?"Built from the latest trades (last 24h).":"",host._zxLg&&chartLargePref()?lgFarNote(tf,data):""].filter(Boolean).join(" ");
   note.hidden=!note.textContent;
   const W=host.clientWidth||620,H=host.clientHeight||236;
   const PL=8,PR=56,PT=14,PB=22;
@@ -6475,7 +6475,7 @@ function drawChart(data,opts){
     const bins=new Map(),bin=i=>{let b=bins.get(i);if(!b){b={lgBuy:[],lgSell:[],ownBuy:[],ownSell:[]};bins.set(i,b);}return b;};
     if(lgOn&&data.trades){
       // ۱W/۱M: آستانه را سرور گذاشته و معامله‌ها از همه‌ی استخرهای توکن‌اند، پس «درصدِ استخر» بی‌معنی است
-      const lgMin=lgFar?0:lgChartMin(data.meta&&data.meta.pool),lgLiq=lgFar?null:lgChartLiq(data.meta&&data.meta.pool);
+      const lgSrv=lgFar||!!data.lg,lgMin=lgSrv?0:lgChartMin(data.meta&&data.meta.pool),lgLiq=lgSrv?null:lgChartLiq(data.meta&&data.meta.pool);
       const lg=data.trades.filter(t=>t.usd>=lgMin&&(t.buy||t.sell));
       for(const t of lg)t.share=lgLiq?t.usd/lgLiq*100:null;
       lg.sort((a,b)=>b.usd-a.usd);
@@ -6594,16 +6594,18 @@ function drawChart(data,opts){
   tip.onpointerleave=leave;
   host.appendChild(svg);
 }
-/* ۲۹ دسامبر — Large tradesِ 1W و 1M: Worker /cmc/swaps «همه‌ی معامله‌های ≥ min از since تا حالا» را می‌دهد و min را خودش آن‌قدر بالا
-   می‌برد که کلِ بازه جا شود؛ پس آستانه باید زیرِ نمودار گفته شود. data.lg: {busy} | {err} | {min,since,n}. */
+/* ۲۹ دسامبر — Large trades از Worker /cmc/swaps: «همه‌ی معامله‌های ≥ min از since تا حالا»؛ min را خودش آن‌قدر بالا می‌برد که کلِ بازه
+   جا شود، پس آستانه باید زیرِ نمودار گفته شود. ۱W و ۱M همیشه از همین‌جا؛ ۱H و ۱D فقط وقتی GT نداد یا ۳۰۰ ردیفش به اولِ نمودار نرسید
+   (ETH: چند دقیقه‌ی آخر). data.lg: {busy} | {err} | {min,since,n}. */
 const lgIsFar=(tf,data)=>(tf==="1W"||tf==="1M")&&!data.fromTrades;
+const LG_SPAN={"1H":[3600,"in the last hour",300],"1D":[86400,"in the last 24 hours",3600],"1W":[7*86400,"in the last 7 days",7200],"1M":[30*86400,"in the last 30 days",7200]};   // [بازه، متن، دیرکردِ بی‌اهمیت]
 function lgFarNote(tf,data){
-  const lg=data.lg;
-  if(!lg)return "";
+  const lg=data.lg,S=LG_SPAN[tf];
+  if(!lg||!S)return "";
   if(lg.busy)return "Loading large trades…";
   if(lg.err)return "Large trades could not be loaded right now.";
-  const span=tf==="1W"?7:30,cut=lg.since>Date.now()/1000-span*86400+7200;
-  const when=cut?"since "+new Date(lg.since*1000).toLocaleDateString("en-US",{month:"short",day:"numeric"}):"in the last "+span+" days";
+  const d=new Date(lg.since*1000),cut=lg.since>Date.now()/1000-S[0]+S[2];
+  const when=cut?"since "+(S[0]>86400?d.toLocaleDateString("en-US",{month:"short",day:"numeric"}):d.toLocaleTimeString("en-US",{hour:"2-digit",minute:"2-digit"})):S[1];
   const amt="$"+lg.min.toLocaleString("en-US");
   return lg.n?`Large trades: ${amt} or more ${when}.`:`No trades of ${amt} or more ${when}.`;
 }
@@ -6615,8 +6617,8 @@ async function bigSwaps(m,tf,min){
     return Array.isArray(j&&j.trades)&&j.min>0&&j.since>0?j:null;
   }catch{return null;}
 }
-/* ۸ دسامبر — نشانگرهای معامله برای نمودارهایی که از OHLCV کشیده شده‌اند: یک‌بار معامله‌های استخر (بی‌پراکسی)،
-   هر شکستی بی‌صدا؛ نمودارِ ساخته‌شده از معامله‌ها همان فهرست را دارد و درخواستِ دوم نمی‌زند. */
+/* ۸ دسامبر — نشانگرهای معامله برای نمودارهایی که از OHLCV کشیده شده‌اند: یک‌بار معامله‌های استخر (بی‌پراکسی)؛ ۳۰ دسامبر: شکستش دیگر
+   بی‌صدا نیست، از سرور پرسیده می‌شود. نمودارِ ساخته‌شده از معامله‌ها همان فهرست را دارد و درخواستِ دوم نمی‌زند. */
 async function chartMarks(data,host){
   const z=host&&host._zx;
   if(!chartLargePref())return;     // دور ۲ — «Large trades» خاموش (پیش‌فرض): هیچ درخواستِ /trades نمی‌رود
@@ -6624,18 +6626,22 @@ async function chartMarks(data,host){
   if(!z||z.data!==data||!data.meta||data.trades)return;
   const tf=(z.opts&&z.opts.tf)||timeframe,m=data.meta,min=Math.max(LG_CHART_FLOOR,Math.floor(lgChartMin(m.pool)));
   const again=()=>{const z2=host._zx;if(z2&&z2.data===data)drawChart(data,z2.opts);};
-  if(lgIsFar(tf,data)){
-    if(data.lg&&data.lg.busy)return;
-    data.lg={busy:true};again();
-    const r=await bigSwaps(m,tf,min);
-    data.lg=r?{min:r.min,since:r.since,n:r.trades.length}:{err:true};
-    if(r)data.trades=r.trades.map(([ts,buy,usd])=>({ts,px:NaN,usd,buy:!!buy,sell:!buy,who:null}));
-    return void again();
+  if(data.lg&&data.lg.busy)return;
+  let near=null,first=0;
+  if(!lgIsFar(tf,data)){
+    const list=m.pool?await poolTrades(m.net,m.pool,min):null;
+    if(!host._zx||host._zx.data!==data)return;   // تا GT جواب بدهد نمودار عوض شده: پرسیدنِ سرور بی‌فایده است
+    if(list){
+      near=tradesNorm(list,m.addr,m.lower);first=Math.min(...near.map(x=>x.ts));
+      if(list.length<300||!near.length||first<=data[0].t+(data[data.length-1].t-data[0].t)*.1){data.trades=near;return void again();}
+    }
   }
-  if(!m.pool)return;
-  const list=await poolTrades(m.net,m.pool,min);
-  if(!list)return;
-  data.trades=tradesNorm(list,m.addr,m.lower);
+  data.lg={busy:true};again();
+  const r=await bigSwaps(m,tf,min);
+  // سرور هم نداد: همان تکه‌ی GT، با ساعتِ شروعش
+  data.lg=r?{min:r.min,since:r.since,n:r.trades.length}:near?{min,since:first,n:near.length}:{err:true};
+  if(r)data.trades=r.trades.map(([ts,buy,usd])=>({ts,px:NaN,usd,buy:!!buy,sell:!buy,who:null}));
+  else if(near)data.trades=near;
   again();
 }
 
@@ -10172,7 +10178,7 @@ function paintRouteIdle(){
    اولین کلیک خوانده می‌شود؛ این‌جا فقط لودر و چند قلاب است. تا آن فایل‌ها نیامده‌اند orderUi() همیشه null است، یعنی سواپ
    دست‌نخورده. فایلِ دوم ابزارهایش را از اولی می‌گیرد، پس ترتیبِ فهرست مهم است.
    ۳۰ دسامبر — سولانا فرمِ خودش را دارد (#solSwap)، پس فایل و قلابِ خودش: solOrder(). حدِ ضرر روی سولانا نیست. */
-const LIMIT_SRC="/limit.d26f6c13.js",ADV_SRC="/advanced.bd65e85b.js",SOL_LIMIT_SRC="/sol-limit.7df31c85.js";
+const LIMIT_SRC="/limit.d26f6c13.js",ADV_SRC="/advanced.eaf7ef51.js",SOL_LIMIT_SRC="/sol-limit.7df31c85.js";
 const ORDER_MODES={limit:{files:[LIMIT_SRC],name:"Limit orders",ui:()=>window.ZxLimit,sol:{files:[LIMIT_SRC,SOL_LIMIT_SRC],name:"Limit orders",ui:()=>window.ZxSolLimit}},
   adv:{files:[LIMIT_SRC,ADV_SRC],name:"Stop-loss and take-profit orders",ui:()=>window.ZxAdv}};
 const orderMode=k=>{const m=ORDER_MODES[k];return !m?null:activeChain==="solana"?m.sol||null:m;}; // null = این حالت روی این شبکه نیست

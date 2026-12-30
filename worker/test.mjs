@@ -16910,26 +16910,38 @@ function stripAllowedWording(t) {
       // ب) یک تراکنش در چند استخر = یک معامله؛ توکن در سمتِ t1 = جهت برعکس؛ ردیفِ خراب کنار می‌رود؛ ترتیبِ زمانی
       r = await ask(Q + "500", () => page([tr(1, 600, { tx: "0xaa" }), tr(1, 900, { tx: "0xaa" }), tr(1, 700, { tx: "0xaa", tp: "sell" }), tr(3, 800, { t0a: "0x" + "77".repeat(20), t1a: BR }), tr(2, 800, { t0a: "0x" + "77".repeat(20) }), tr(2, "x"), tr(2, -5), tr(2, 900, { tp: "add" }), null, tr(2, 900, { ts: "nope" })]));
       ok(JSON.stringify(r.b.trades.map((x) => x.slice(1))) === JSON.stringify([[0, 800], [1, 1500], [0, 700]]), "[cmc swaps] merged by transaction and side, oldest first, got " + r.raw);
-      // پ) صفحه‌ی پر که به اولِ بازه نمی‌رسد → آستانه‌ی بالاتر، نه ورق‌زدن؛ جواب کامل است و min تازه را می‌گوید
-      r = await ask(Q + "1000", (min) => (min < 10000 ? page([tr(0.1, 1500), tr(1, 1200)], "more") : page([tr(0.5, 20000), tr(6, 11000)])));
-      ok(r.urls.map(minOf).join() === "1000,10000" && r.b.min === 10000 && r.b.trades.length === 2 && Math.abs(r.b.since - (now - 7 * DAY)) < 3, "[cmc swaps] a page that covers 1 day of 7 raises the size sevenfold (to a round number), got " + JSON.stringify([r.urls.map(minOf), r.b]));
-      r = await ask(Q + "1000", (min) => page([tr(0.1, min * 2), tr(6.9, min * 2)], "more")); ok(r.urls.map(minOf).join() === "1000,2000,5000" && r.b.min === 5000 && Math.abs(r.b.since - (now - 6.9 * DAY)) < 3, "[cmc swaps] at most three requests, then the part we have, with its real start, got " + JSON.stringify([r.urls.map(minOf), r.b]));
-      r = await ask(Q + "1000", () => page([tr(0.1, 1500), tr(7.5, 1200)], "more")); ok(r.urls.length === 1 && r.b.trades.length === 1 && Math.abs(r.b.since - (now - 7 * DAY)) < 3, "[cmc swaps] a full page that reaches past the start is complete, and older rows are cut, got " + r.raw);
-      r = await ask(Q + "1000", (min) => (min === 1000 ? page([tr(0.1, 1500), tr(3, 1200)], "more") : page([]))); ok(r.b.min === 1000 && r.b.trades.length === 2 && Math.abs(r.b.since - (now - 3 * DAY)) < 3, "[cmc swaps] a higher size that finds nothing does not hide what the lower one found, got " + r.raw);
+      // پ) صفحه‌ی پر که به اولِ بازه نمی‌رسد → آستانه‌ی بالاتر از روی شمار، نه ورق‌زدن؛ زیاد بالا رفت → برمی‌گردد. شمارِ هفتگی در هر آستانه از سایتِ زنده، ۳۰ دسامبر
+      const market = (steps) => (min) => { const wk = steps.filter(([m]) => m <= min).pop()[1], total = Math.floor(wk * 90 / 7);
+        return page(Array.from({ length: Math.min(100, total) }, (_, i) => tr((i + 0.5) / wk * 7, min * 1.2, { ex: i % 3 === 2 })), total > 100 ? "more" : ""); };
+      const ETH = [[0, 1200000], [100000, 900], [150000, 400], [200000, 190], [300000, 84], [500000, 29], [700000, 10], [1000000, 3], [2000000, 0]], ANT = [[0, 8400], [5000, 160], [7000, 88], [10000, 45], [15000, 12], [20000, 2], [30000, 0]];
+      const whole = (r, days = 7) => Math.abs(r.b.since - (now - days * DAY)) < 3, mins = (r) => r.urls.map(minOf).join();
+      r = await ask(Q + "1000", market(ETH)); ok(mins(r) === "1000,1000000,300000" && r.b.min === 300000 && r.b.trades.length === 56 && whole(r) && r.b.trades.every((x) => x[0] >= now - 7 * DAY), "[cmc swaps] a week of ETH: one jump, then back to a size with enough trades, not '$10,000,000: none', got " + JSON.stringify([mins(r), r.b.min, r.b.trades.length]));
+      ok(shelf.size === 2 && r.res.headers.get("cache-control") === "public, max-age=900", "[cmc swaps] the answer and the size are both remembered");
+      const again = async (answer, q = Q + "1000") => { for (const k of [...shelf.keys()]) if (!k.includes("/hint/")) shelf.delete(k); let i = 0; return await withFetch((u) => answer(minOf(u), ++i, u), async () => { const res = await SW(q); return { b: await res.json(), urls: log.map((l) => l.u) }; }); };
+      r = await again(market(ETH)); ok(mins(r) === "300000" && r.b.trades.length === 56, "[cmc swaps] next time the good size is asked first: one request, got " + mins(r));
+      r = await again(market(ETH.map(([m, k]) => [m, Math.round(k / 20)]))); ok(mins(r).startsWith("300000,") && r.b.min < 300000 && r.b.min >= 70000 && r.b.trades.length >= 12 && whole(r), "[cmc swaps] a quieter week goes below the remembered size, got " + JSON.stringify([mins(r), r.b.min, r.b.trades.length]));
+      r = await again(market(ETH), Q.replace("1W", "1M") + "1000"); ok(r.urls.map(minOf)[0] === 1000 && whole(r, 30), "[cmc swaps] another range has its own size, got " + mins(r));
+      r = await again(market(ETH), Q + "5000000"); ok(mins(r) === "5000000", "[cmc swaps] never under the size the page asked for, got " + mins(r));
+      r = await ask(Q + "500", market(ANT)); ok(mins(r) === "500,20000,5000,7000" && r.b.min === 7000 && r.b.trades.length === 59 && whole(r), "[cmc swaps] a week of ANT on Robinhood, got " + JSON.stringify([mins(r), r.b.min, r.b.trades.length]));
+      r = await ask(Q + "1000", (min) => page(Array.from({ length: 100 }, (_, i) => tr(i / 100, min * 2)), "more")); ok(r.urls.length === 5 && r.b.trades.length === 100 && Math.abs(r.b.since - (now - 0.99 * DAY)) < 3, "[cmc swaps] at most five requests, then the part we have, with its real start, got " + JSON.stringify([mins(r), r.b.since - now]));
+      r = await ask(Q + "1000", () => page([tr(0.1, 1500), tr(7.5, 1200)], "more")); ok(r.urls.length === 1 && r.b.trades.length === 1 && whole(r), "[cmc swaps] a full page that reaches past the start is complete, and older rows are cut, got " + r.raw);
+      r = await ask(Q + "1000", (min) => (min === 1000 ? page([tr(0.1, 1500), tr(3, 1200)], "more") : page([tr(40, 90000)]))); ok(r.b.min === 1000 && r.b.trades.length === 2 && Math.abs(r.b.since - (now - 3 * DAY)) < 3 && ![...shelf.keys()].some((k) => k.includes("/hint/")), "[cmc swaps] a higher size that finds only a trade from before the range does not hide what the lower one found, got " + r.raw);
+      r = await ask(Q + "1000", (min) => (min === 1000 ? page([tr(0.1, 1500, { ex: true })], "more") : page([]))); ok(r.b.min > 1000 && r.b.trades.length === 0 && whole(r), "[cmc swaps] nothing either way: the answer that covers the whole range, got " + r.raw);
+      for (const [tf, secs, keep] of [["1H", 3600, 120], ["1D", DAY, 300]]) { r = await ask(Q.replace("1W", tf) + "1000", () => page([tr(0.01, 1500), tr(0.5, 1500), tr(2, 1500)])); ok(r.b.trades.length === (tf === "1H" ? 1 : 2) && Math.abs(r.b.since - (now - secs)) < 3 && r.res.headers.get("cache-control") === "public, max-age=" + keep, "[cmc swaps] " + tf + ", got " + r.raw); }
       r = await ask(Q + "1000", () => page([])); ok(r.st === 200 && r.b.min === 1000 && r.b.trades.length === 0 && Math.abs(r.b.since - (now - 7 * DAY)) < 3, "[cmc swaps] nothing found is an answer, got " + r.raw);
       // ت) شکست: اولی → ۵۰۲ و کش نمی‌شود؛ دومی → همان تکه‌ی درستِ اول؛ کلید افتاد → یک بار بی‌کلید
       r = await ask(Q + "1000", down); ok(r.st === 502 && r.b.error === "upstream" && shelf.size === 0 && r.urls.length === 2, "[cmc swaps] no answer is 502 and never cached, got " + r.st + " " + shelf.size);
-      r = await ask(Q + "1000", (min) => (min === 1000 ? page([tr(0.1, 1500), tr(3, 1200)], "more") : down())); ok(r.st === 200 && r.b.min === 1000 && Math.abs(r.b.since - (now - 3 * DAY)) < 3, "[cmc swaps] a failed second request keeps the first part, got " + r.raw);
+      r = await ask(Q + "1000", (min) => (min === 1000 ? page([tr(0.1, 1500), tr(3, 1200)], "more") : down())); ok(r.st === 200 && r.b.min === 1000 && Math.abs(r.b.since - (now - 3 * DAY)) < 3 && r.res.headers.get("cache-control") === "public, max-age=60", "[cmc swaps] a failed second request keeps the first part, for a minute only, got " + r.raw);
       r = await ask(Q + "1000", (min, i, u) => (u.startsWith(FREE + "?") ? page([tr(1, 1500)]) : down())); ok(r.res.headers.get("x-zaexa-src") === "cmc-free" && r.hdr[1] === undefined && r.b.trades.length === 1, "[cmc swaps] keyless once when the key fails, got " + JSON.stringify(r.urls));
       r = await ask(Q + "1000", () => jb({ data: { nope: 1 }, status: { error_code: "0" } })); ok(r.st === 502, "[cmc swaps] another shape is not 'no trades', got " + r.st);
       // ث) کش بر اساسِ عددِ گرد؛ سایتِ دیگر فقط جوابِ کش‌شده
       r = await ask(Q + "850", () => page([tr(1, 1500)])); ok(minOf(r.urls[0]) === 1000 && r.res.headers.get("cache-control") === "public, max-age=900", "[cmc swaps] $850 is asked as $1,000");
       await withFetch(() => { throw new Error("must be cached"); }, async () => {
         const evil = { headers: { ...ipH().headers, origin: "https://evil.example" } };
-        ok((await SW(Q + "1000")).headers.get("x-zaexa-src") === "cache" && (await SW(Q + "600", envC, evil)).status === 200 && log.length === 0, "[cmc swaps] $600 to $1,000 share one cached answer");
+        ok((await SW(Q + "1000")).headers.get("x-zaexa-src") === "cache" && (await SW(Q + "710", envC, evil)).status === 200 && log.length === 0, "[cmc swaps] $710 to $1,000 share one cached answer");
         ok((await SW(Q.replace("1W", "1M") + "1000", envC, evil)).status === 403 && (await SW(Q.replace("chain=base", "chain=robinhood") + "1000", envC, evil)).status === 403, "[cmc swaps] another range or network never gets this answer");
         ok((await SW(Q + "9000", envC, evil)).status === 403 && log.length === 0, "[cmc swaps] another site gets only what is cached");
-        for (const q of [Q, Q + "abc", Q + "-5", Q + "1.5", Q + "1e5", Q + "12345678901", "chain=base&address=" + BR + "&tf=1D&min=1000", "chain=eth&address=" + BR + "&tf=1W&min=1000", "chain=solana&address=" + BR + "&tf=1W&min=1000", "chain=base&address=0x1&tf=1W&min=1000"])
+        for (const q of [Q, Q + "abc", Q + "-5", Q + "1.5", Q + "1e5", Q + "12345678901", "chain=base&address=" + BR + "&tf=5M&min=1000", "chain=eth&address=" + BR + "&tf=1W&min=1000", "chain=solana&address=" + BR + "&tf=1W&min=1000", "chain=base&address=0x1&tf=1W&min=1000"])
           ok((await SW(q)).status === 400 && log.length === 0, "[cmc swaps] bad input is 400 with no request: " + q);
         ok((await SW(Q + "1000", envC, { method: "POST", ...ipH() })).status === 405, "[cmc swaps] only GET");
       });
@@ -16937,7 +16949,7 @@ function stripAllowedWording(t) {
     } finally {
       if (savedCaches === undefined) delete globalThis.caches; else globalThis.caches = savedCaches;
     }
-    console.log("[cmc swaps] GET /cmc/swaps: all trades of a size or more over 7 or 30 days on Base, Solana and Robinhood; when one page of 100 does not reach the start the size goes up (at most 3 requests) instead of showing a cut list as whole; since says how far back it goes; rows CoinMarketCap itself excludes are dropped, a split transaction is one trade; " +
+    console.log("[cmc swaps] GET /cmc/swaps: all trades of a size or more over an hour, a day, 7 or 30 days on Base, Solana and Robinhood; when one page of 100 does not reach the start the size goes up, and comes back down if that was too far (at most 5 requests, one next time) instead of showing a cut list as whole; since says how far back it goes; rows CoinMarketCap itself excludes are dropped, a split transaction is one trade; " +
       "failure is 502 and never cached; the key stays in the header; no wallet or transaction in the answer");
   }
 

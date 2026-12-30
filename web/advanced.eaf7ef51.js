@@ -160,8 +160,9 @@ function paint(force){
   $("amtOut").closest(".leg").querySelector(".legTop span").textContent="You receive about"+(lo?", at the stop-loss":hi?", at the take-profit":"");
   $("advTgtRow").hidden=!(p&&p.lower&&p.upper);$("advTgt").textContent=p&&p.lower&&p.upper?`about ${net(p.upper)} ${q}`:"—";
   const base=lo||hi;$("advFloor").textContent=ok&&base?`${show(px2num(base)*(1-S.slip/10000))} ${q}`:"—";
-  const s=tokenIn?esc(routable(tokenIn).symbol):"tokens";
-  $("advInfo").innerHTML=K.ethNote("Orbs",openSum())+`Orbs, a separate service, watches the price and sells for you. It cannot help if the pool is emptied or sales are blocked. Your ${s} stays in your wallet until then.`;
+  // جهتِ برعکس («Switch to sell X»): آنچه می‌ماند همان X است و حرفِ تبدیل به WETH بی‌جاست
+  const held=tokenIn&&tokenOut&&!selling()?tokenOut:tokenIn,s=held?esc(routable(held).symbol):"tokens";
+  $("advInfo").innerHTML=(held===tokenIn?K.ethNote("Orbs",openSum()):"")+`Orbs, a separate service, watches the price and sells for you. It cannot help if the pool is emptied or sales are blocked. Your ${s} stays in your wallet until then.`;
 }
 
 /* ---------- قیمتِ بازار ---------- */

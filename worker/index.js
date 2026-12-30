@@ -419,7 +419,7 @@ function foreignSite(request) {
 const HOUR_MS = 3600000;
 const V4_ONDEMAND_PER_HOUR = 30;   // ایندکسِ v4 به درخواستِ بازدیدکننده (هر کدام تا یک نوشتنِ KV از ۱۰۰۰ِ روز)
 const CG_KEYED_PER_HOUR = 30;      // تماسِ کلیددارِ /cg/mcap (سهمیه: ۱۰هزار در ماه)؛ بیشتر از آن بی‌کلید می‌رود
-const CMC_KEYED_PER_HOUR = 60;     // تماسِ کلیددارِ /cmc/kline (پشتیبانِ نمودار) و /cmc/swaps (Large tradesِ 1W و 1M)؛ بیشتر از آن بی‌کلید
+const CMC_KEYED_PER_HOUR = 60;     // تماسِ کلیددارِ /cmc/kline (پشتیبانِ نمودار) و /cmc/swaps (Large tradesِ نمودار)؛ بیشتر از آن بی‌کلید
 const hourSpend = new Map();
 function hourBudgetOk(name, limit, now = Date.now()) {
   let e = hourSpend.get(name);
@@ -4808,32 +4808,45 @@ async function cmcKlineRoute(request, url, ctx, env) {
   return new Response(payload, { status: 200, headers });
 }
 
-/* ۲۹ دسامبر: /cmc/swaps — معامله‌های بزرگِ ۷ یا ۳۰ روزِ اخیرِ یک توکن، برای نمودارِ 1W و 1M (GeckoTerminal فقط ۲۴ ساعت می‌دهد).
+/* ۲۹ دسامبر: /cmc/swaps — معامله‌های بزرگِ یک توکن برای نمودار: 1W و 1M همیشه، 1H و 1D وقتی GeckoTerminal نداد یا فهرستش به اولِ نمودار نرسید.
    زنده سنجیده شد (Base، Solana، Robinhood): فهرستِ CMC بی‌startTime حدودِ ۹۰ روز عقب می‌رود (با startTime پلنِ رایگان 1013 می‌دهد)،
    تازه‌ترین اول، حداکثر ۱۰۰ ردیف در صفحه؛ lastId یعنی ردیفِ دیگری هم هست. به‌جای ورق‌زدن، آستانه را بالا می‌بریم تا کلِ بازه در
    یک صفحه جا شود: جواب «همه‌ی معامله‌های ≥ min از since تا حالا» است، نه تکه‌ای که صفحه آن را کامل جلوه دهد.
    ex:true معامله‌ای است که خودِ CMC از قیمت کنار می‌گذارد (آربیتراژ، لانچ، رفت‌وبرگشت در یک تراکنش؛ یک‌سومِ ردیف‌های WETH) → حذف.
-   پاسخ: {min, since, trades:[[ثانیه، ۱ خرید | ۰ فروش، دلار], …]}؛ نه کیف، نه تراکنش. */
+   پاسخ: {min, since, trades:[[ثانیه، ۱ خرید | ۰ فروش، دلار], …]}؛ نه کیف، نه تراکنش.
+   ۳۰ دسامبر، زنده روی ETH: پرشِ خطیِ آستانه از ۱۰۰۰$ یک‌راست به ۱۰ میلیون می‌رسید («No trades of $10,000,000 or more») و برای ANT به
+   ۵۰ هزار، در حالی که هفته‌ی ETH با ۵۰۰ هزار ۲۰ معامله و هفته‌ی ANT با ۱۰ هزار ۳۱ معامله داشت. حالا شمارِ هر صفحه جای آستانه‌ی بعدی را
+   می‌گوید: اگر زیاد بالا رفتیم، بینِ دو آستانه‌ی دیده‌شده برمی‌گردیم. آستانه‌ی خوبِ هر توکن یک روز به یاد می‌ماند (Cache API) تا دفعه‌ی بعد یک درخواست بس باشد. */
 const CMC_SWAPS_PATH = "/v1/dex/tokens/transactions";
-const CMC_SWAPS_TF = { "1W": [7 * 86400, 900], "1M": [30 * 86400, 3600] };   // tf -> [طولِ بازه، کش]
-const CMC_SWAPS_TRIES = 3;
-// رو به بالا به ۱، ۲ یا ۵ در توانی از ۱۰: کلیدِ کش کم‌شمار و عددِ «این مقدار یا بیشتر» گرد می‌ماند
+const CMC_SWAPS_TF = { "1H": [3600, 120], "1D": [86400, 300], "1W": [7 * 86400, 900], "1M": [30 * 86400, 3600] };   // tf -> [طولِ بازه، کش]
+const CMC_SWAPS_TRIES = 5, CMC_SWAPS_ENOUGH = 12, CMC_SWAPS_AIM = 40;   // سقفِ درخواست؛ شمارِ معامله‌ای که بس است؛ شماری که دنبالش می‌گردیم (صفحه ۱۰۰تایی است)
+// رو به بالا به عددی گرد: کلیدِ کش کم‌شمار و «این مقدار یا بیشتر» خوانا می‌ماند
+const NICE_STEPS = [1, 1.5, 2, 3, 5, 7, 10];
 function niceUsd(x) {
-  const p = 10 ** Math.floor(Math.log10(x)), m = x / p;
-  return Math.round(p * (m <= 1.000001 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10));
+  const p = 10 ** Math.floor(Math.log10(x));
+  return Math.round(p * NICE_STEPS.find((s) => x / p <= s * 1.000001));
 }
-function cmcSwapsRows(body, addr, chain) {
+// عددِ گردِ بینِ lo و hi (خودشان نه) که به want نزدیک‌تر است؛ نبود → ۰
+function niceBetween(lo, hi, want) {
+  let best = 0;
+  for (let v = niceUsd(lo * 1.001); v < hi; v = niceUsd(v * 1.001))
+    if (!best || Math.abs(Math.log(v / want)) < Math.abs(Math.log(best / want))) best = v;
+  return best;
+}
+function cmcSwapsRows(body, addr, chain, from) {
   const d = body && body.data, list = d && Array.isArray(d.swaps) ? d.swaps : null;
   if (!list) return null;
   const nm = (x) => (chain === "solana" ? String(x || "") : String(x || "").toLowerCase());
   const by = new Map();
-  let oldest = Infinity;
+  let oldest = Infinity, raw = 0;   // raw: هر ردیفِ داخلِ بازه، حتی کنارگذاشته‌ها؛ سقفِ صفحه همین را می‌شمارد
   for (const s of list) {
     if (!s) continue;
     let t = Number(s.ts);
     if (t > 1e12) t = Math.floor(t / 1000);
     if (!(t > 0)) continue;
     if (t < oldest) oldest = t;
+    if (t < from) continue;   // فهرست تا ۹۰ روز عقب می‌رود: معامله‌ی بیرون از بازه «یافتیم» نیست
+    raw++;
     const usd = Number(s.v);
     if (s.ex === true || !Number.isFinite(usd) || !(usd > 0) || (s.tp !== "buy" && s.tp !== "sell")) continue;
     // tp از دیدِ t0 است؛ در سنجش همیشه توکنِ پرسیده‌شده بود، ولی اگر سمتِ دیگر نشست خرید و فروش جابه‌جاست
@@ -4844,7 +4857,7 @@ function cmcSwapsRows(body, addr, chain) {
     else by.set(k, [t, buy, usd]);
   }
   const rows = [...by.values()].map(([t, b, u]) => [t, b, Math.round(u)]).sort((a, b) => a[0] - b[0]);
-  return { rows, oldest, more: typeof d.lastId === "string" && d.lastId !== "" };
+  return { rows, raw, full: !(typeof d.lastId === "string" && d.lastId !== "") || oldest <= from, oldest };   // full: کلِ بازه در همین صفحه است
 }
 async function cmcSwapsRoute(request, url, ctx, env) {
   if (!rateOk(request, "cmc", RL_LIMIT, RL_WINDOW_MS))
@@ -4868,28 +4881,43 @@ async function cmcSwapsRoute(request, url, ctx, env) {
   if (foreignSite(request)) return fail(403, "origin not allowed");
 
   const t0 = Date.now(), now = Math.floor(t0 / 1000), from = now - span;
-  let best = null, src = "", min = first;
+  const hintKey = new Request("https://cmc-swaps.zaexa.internal/hint/" + chain + "/" + addr + "/" + tf);
+  let hint = 0;
+  if (store) { const h = await store.match(hintKey); if (h) hint = Number(await h.text()) || 0; }
+  // کدام جواب گویاتر است: اول معامله داشتن، بعد کامل‌بودن؛ بینِ دو کامل آستانه‌ی پایین‌تر، بینِ دو ناقص آن که عقب‌تر می‌رود
+  const rank = (c) => (c.rows.length ? 2 : 0) + (c.full ? 1 : 0);
+  let best = null, src = "", lost = false, lo = null, hi = null, min = Math.max(first, hint);
   for (let i = 0; i < CMC_SWAPS_TRIES && Date.now() - t0 < CMC_KLINE_TIMEOUT_MS; i++) {
     const got = await cmcAsk(env, CMC_SWAPS_PATH, "?platform=" + chain + "&address=" + encodeURIComponent(addr) + "&minVolume=" + min + "&limit=100");
-    const page = got && cmcSwapsRows(got.body, addr, chain);
-    if (!page) break;
-    const full = !page.more || page.oldest <= from;   // کلِ بازه در همین صفحه است
-    // آستانه‌ی بالاتر چیزی نیافت ولی قبلی یافته بود: همان تکه‌ی راست از «هیچ» گویاتر است (since اولِ آن تکه را می‌گوید)
-    if (!best || page.rows.length) { best = { min, since: full ? from : page.oldest, rows: page.rows }; src = got.src; }
-    if (full) break;
-    min = niceUsd(min * Math.max(2, span / Math.max(1, now - page.oldest)));
+    const page = got && cmcSwapsRows(got.body, addr, chain, from);
+    if (!page) { lost = true; break; }
+    const c = { min, full: page.full, since: page.full ? from : page.oldest, rows: page.rows };
+    if (!best || rank(c) > rank(best) || (rank(c) === rank(best) && (c.full ? c.min < best.min : c.since < best.since))) { best = c; src = got.src; }
+    // n = شمارِ ردیفِ کلِ بازه در این آستانه؛ برای صفحه‌ی ناقص از سرعتِ همان تکه
+    if (page.full) hi = { min, n: Math.max(1, page.raw) }; else lo = { min, n: page.raw * span / Math.max(1, now - page.oldest) };
+    if (page.full && (page.rows.length >= CMC_SWAPS_ENOUGH || min <= first)) break;
+    // از آستانه‌ی یادمانده شروع شد و پایین‌ترش دیده نشده: خودِ first هم هنوز پرسیدنی است
+    if (!lo) lo = { min: first * 0.99, n: hi.n * (min / first) ** 1.5 };
+    const slope = hi ? Math.max(0.5, Math.log(lo.n / hi.n) / Math.log(hi.min / lo.min)) : 1.5, at = hi || lo;
+    const want = at.min * (at.n / CMC_SWAPS_AIM) ** (1 / slope);
+    min = hi ? niceBetween(lo.min, hi.min, want) : niceUsd(Math.max(want, lo.min * 1.4));
+    if (!min) break;
   }
   if (!best) return fail(502, "upstream");
+  const keep = lost ? 60 : ttl;   // یک پرسش بی‌جواب ماند: همین تکه درست است ولی زود دوباره می‌پرسیم
 
   const headers = {
     ...CORS,
     "content-type": "application/json; charset=utf-8",
-    "cache-control": "public, max-age=" + ttl,
+    "cache-control": "public, max-age=" + keep,
     "x-zaexa-src": src,
   };
-  const payload = JSON.stringify({ min: best.min, since: best.since, trades: best.rows.filter((r) => r[0] >= from) });
+  const payload = JSON.stringify({ min: best.min, since: best.since, trades: best.rows });
   if (store) {
-    const put = store.put(cacheKey, new Response(payload, { status: 200, headers }));
+    const puts = [store.put(cacheKey, new Response(payload, { status: 200, headers }))];
+    if (best.full && best.rows.length && best.min !== Math.max(first, hint))
+      puts.push(store.put(hintKey, new Response(String(best.min), { headers: { "cache-control": "public, max-age=86400" } })));
+    const put = Promise.all(puts);
     if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(put);
     else await put;
   }
