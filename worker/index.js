@@ -214,7 +214,8 @@ async function gtUpstream(rest, env, opts) {
 
 import { ogTags, ogTitle, pickTokenMeta, pickDsMeta, dsDry, DS_DRY_MAX_USD, pickCmcMeta, ogBig } from "./og.js";
 import { pageVd, tokenSeo, ogGuarded } from "./tokseo.js";
-import { tokFacts, readTokenShardEntries, sitemapKeep, SITEMAP_MIN_DAYS, SITEMAP_FRESH_DAYS, SITEMAP_SHARD_KEEP, IDX_SHARDS as TIDX_SHARDS, idxPassStep, SOL_CHIP_INNER, RH_CHIP_INNER } from "./tokfacts.js";
+import { knownToken } from "./known_tokens.js";
+import { tokFacts, tokenIndexCurrent, readTokenShardEntries, sitemapKeep, SITEMAP_MIN_DAYS, SITEMAP_FRESH_DAYS, SITEMAP_SHARD_KEEP, IDX_SHARDS as TIDX_SHARDS, idxPassStep, SOL_CHIP_INNER, RH_CHIP_INNER } from "./tokfacts.js";
 import { ogImageResponse } from "./og-image.js";
 import { fcManifestRoute, denyFraming } from "./farcaster.js";
 import { badgesRoute, runBadgesPass, baseRpcList, BADGES_CRON } from "./badges.js";
@@ -240,7 +241,17 @@ export function isIndexCrawler(ua) { return typeof ua === "string" && CRAWL_UA.t
 export const CRAWLER_FRESH_MS = 24 * 3600 * 1000;
 export async function crawlerStored(addr, pageChain, env, deadlineAt) {
   const tf = await tokFacts(addr, pageChain, env, deadlineAt, null);
-  if (!tf || !Array.isArray(tf.rows) || tf.rows.length === 0) return { meta: null, vd: null, tf };
+  if (!tf || !Array.isArray(tf.rows)) return { meta: null, vd: null, tf };   // نامعلوم: نه نام، نه noindex
+  if (tf.rows.length === 0) {
+    /* ۳۱ دسامبر — بی‌ردیف. توکنِ فهرستِ خودِ سایت فقط نام می‌گیرد (بی‌حکم و بی‌مبلغ، «No recent result»). بقیه بی‌نام می‌مانند و متنشان با هم
+       یکی است: noindex (bare)، ولی فقط وقتی اثبات شده که در هیچ گزارشی نیستند. تاریخ هست و ردیف خوانده نشد، یا ایندکس عقب است →
+       نمی‌دانیم → noindex نه. Robinhood اینجا هیچ ردیفی ندارد (tokFacts برایش KV نمی‌خواند)، پس ایندکس هم پرسیده نمی‌شود. */
+    const known = knownToken(addr, pageChain);
+    if (known) return { meta: { symbol: known.symbol, name: known.name, liquidityUsd: null, liquidity: null, vol24: null, stored: true },
+      vd: { v: null, why: null, cause: undefined, stored: true, stale: true }, tf };
+    const none = Array.isArray(tf.dates) && tf.dates.length === 0;
+    return { meta: null, vd: null, tf, bare: none && (pageChain === "robinhood" || await tokenIndexCurrent(env, deadlineAt)) };
+  }
   // ردیفِ تازه‌ترین checkedAt؛ برابری → اولی. هر عنصرِ tf.rows شکلِ {date, row} دارد.
   let row = null;
   for (const e of tf.rows) {
@@ -2719,7 +2730,7 @@ function selfCanonical(res, url, drop) {
    ترتیب مهم است: اول تگ‌های ثابتِ صفحه‌ی اصلی (که با data-og علامت خورده‌اند)
    برداشته می‌شوند، بعد تگ‌های این توکن اضافه می‌شود — وگرنه ربات دو og:title
    می‌دید و کدام را برمی‌دارد به خودش بستگی داشت. */
-function injectOg(res, url, addr, metaPromise, vdPromise, chain, tfPromise, live = false) {
+function injectOg(res, url, addr, metaPromise, vdPromise, chain, tfPromise, live = false, bareP = null) {
   if (typeof HTMLRewriter === "undefined") return res;   // بیرون از Workers (تست node)
   if (!res || res.status !== 200) return res;
   const ct = res.headers.get("content-type") || "";
@@ -2742,19 +2753,19 @@ function injectOg(res, url, addr, metaPromise, vdPromise, chain, tfPromise, live
         // تا سرِ نخِ زمانی هر دو handler یکی باشد — نه اینکه عنوان زودتر
         // از verdict چاپ شود و بعد head دوباره صبر کند.
         const [meta, vd, tf] = await Promise.all([metaPromise, vdPromise, tfP]);
-        el.setInnerContent(seoOf(meta, vd, tf).title || ogTitle(meta, chain), { html: false });
+        el.setInnerContent(seoOf(meta, vd, tf).title || ogTitle(meta, chain, addr), { html: false });
       },
     })
     .on("head", {
       async element(el) {
-        const [meta, vd, tf] = await Promise.all([metaPromise, vdPromise, tfP]);
+        const [meta, vd, tf, bare] = await Promise.all([metaPromise, vdPromise, tfP, bareP]);
         // حکم از همان گاردِ صفحه (ogGuarded) — کارت و صفحه یک حرف بزنند
         const { verdict, cause, pool } = ogGuarded(vd, chain);
         const seo = seoOf(meta, vd, tf);
         // برچسبِ زنجیره از همان chainOf(addr) که کالر پاس داده — نه حدسی
         // که اینجا دوباره زده شود. عنوان/توضیحِ مخصوصِ توکن از tokenSeo (۲۶ نوامبر).
         el.append(ogTags(meta, addr, url.origin, verdict, chain, cause, { title: seo.title, desc: seo.desc }, pool), { html: true });
-        if (seo.noindex) el.append('<meta name="robots" content="noindex,follow">', { html: true });
+        if (seo.noindex || bare === true) el.append('<meta name="robots" content="noindex,follow">', { html: true });
       },
     })
     // متنِ واقعیِ توکن داخلِ UI مرئی (worker/tokseo.js) — همان meta/verdictِ بالا، بدونِ تماسِ تازه
@@ -6515,7 +6526,7 @@ export default {
         const storedP = crawlerStored(addr, pageChain, env, deadlineAt).catch(() => ({ meta: null, vd: null, tf: null }));
         const res = selfCanonical(denyFraming(await env.ASSETS.fetch(new Request(new URL("/app", url), request))), url);
         const chainLbl = pageChain === "solana" ? "Solana" : pageChain === "robinhood" ? "Robinhood Chain" : "Base";
-        return injectOg(res, url, addr, storedP.then((s) => s.meta), storedP.then((s) => s.vd), chainLbl, storedP.then((s) => s.tf));
+        return injectOg(res, url, addr, storedP.then((s) => s.meta), storedP.then((s) => s.vd), chainLbl, storedP.then((s) => s.tf), false, storedP.then((s) => s.bare));
       }
       const metaD = withinLimit ? ogFetchMetaDetail(addr, env, pageChain, request.cf?.asn) : null;
       const metaPromise = metaD && metaD.then((d) => d.meta);

@@ -16,7 +16,7 @@
 
 import { publishGuardRow, REPORT_TEXT_FIRST_DATE, reportKey, utcDateOf } from "./report.js";
 import { EVM_ADDR, SOL_MINT } from "./chains.js";
-import { ogClean } from "./og.js";
+import { ogClean, shortAddress } from "./og.js";
 
 export const IDX_SHARDS = 16;          // ایندکسِ توکن (tidx:v1)
 export const NIDX_SHARDS = 64;         // ایندکسِ نام/نماد (nidx:v2) — برای سقفِ CPUِ پارسِ هر شارد
@@ -117,10 +117,7 @@ export function fmtDayTime(iso) { const p = parts(iso); return p ? p.d + " " + p
 /* "5 Nov 2026, 14:05 UTC" — زمانِ ساختِ استخر */
 export function fmtLong(iso) { const p = parts(iso); return p ? p.d + " " + p.m + " " + p.y + ", " + p.hm + " UTC" : null; }
 
-export function shortAddress(a) {
-  const s = typeof a === "string" ? a : "";
-  return s.length > 12 ? s.slice(0, 6) + "…" + s.slice(-4) : s;
-}
+export { shortAddress };   // خودِ تابع در og.js است (عنوانِ صفحه‌ی بی‌نام هم همان را می‌خواهد)
 
 /* برچسبِ صرافی — فقط idهای واقعیِ GeckoTerminal که در کد/فیکسچرها دیده شده
    (GT_DEX_TO_VENUE، تست‌های گزارش) به‌علاوه‌ی idهای سولانا. ناشناخته → خودِ id. */
@@ -414,6 +411,22 @@ export function tokFacts(addr, chain, env, deadlineAt, metaPromise) {
   return Promise.race([work, guard]).finally(() => clearTimeout(timer));
 }
 
+/* ۳۱ دسامبر — آیا «این توکن در هیچ گزارشی نیست» اثبات‌شده است؟ tokFacts فقط ایندکسِ توکن و سندِ امروز را می‌بیند، پس تا گزارشِ دیروز
+   در ایندکس ادغام نشده (هر شب تا دقیقه‌ی ۱۷، یا وقتی ادغام عقب افتاده) توکنِ دیروز هم «بی‌ردیف» دیده می‌شود. فقط true یعنی کامل است؛
+   عقب، ناخوانا یا دیر → false = نمی‌دانیم. یک خواندنِ KV، فقط برای صفحه‌ی بی‌نام. */
+export async function tokenIndexCurrent(env, deadlineAt) {
+  const kv = env && env.ZX_KV;
+  if (!kv) return false;
+  let timer;
+  const late = new Promise((res) => { timer = setTimeout(() => res(false), Math.max(0, deadlineAt - Date.now())); });
+  const read = (async () => {
+    const raw = await kv.get(IDX_TSTATE_KEY, { cacheTtl: 300 });
+    const p = typeof raw === "string" ? JSON.parse(raw) : null;
+    return !!p && dateOk(p.next) && p.next >= utcDateOf(Date.now());
+  })().catch(() => false);
+  return Promise.race([read, late]).finally(() => clearTimeout(timer));
+}
+
 async function tokFactsInner(addr, chain, kv, metaPromise) {
   let reads = 0;
   const get = (key, ttl) => {
@@ -431,10 +444,11 @@ async function tokFactsInner(addr, chain, kv, metaPromise) {
     Promise.resolve(metaPromise).then((m) => m || null, () => null),
   ]);
 
-  let tdates = [];
+  let tdates = [], shardRead = false;
   if (typeof tidxRaw === "string") {
     const p = JSON.parse(tidxRaw);
-    if (p && p.v === 1 && p.e && Array.isArray(p.e[tkey])) tdates = p.e[tkey].filter((d) => dateOk(d) && d >= IDX_FIRST_DATE);
+    shardRead = !!(p && p.v === 1 && p.e && typeof p.e === "object");
+    if (shardRead && Array.isArray(p.e[tkey])) tdates = p.e[tkey].filter((d) => dateOk(d) && d >= IDX_FIRST_DATE);
   }
   let state = { next: IDX_FIRST_DATE };
   if (typeof stateRaw === "string") {
@@ -545,6 +559,7 @@ async function tokFactsInner(addr, chain, kv, metaPromise) {
       const nb = look("n", nn), sb = look("s", ns);
       same = { name: nb, symbol: sb };
     }
-    return { rows, same, range, dates: seenDates, firstDate: first || (rows.length ? rows[rows.length - 1].date : null) };
+    // شاردِ غایب یا ناخوانا «در گزارشی نیست» نیست: بی‌تاریخ → null (نامعلوم)، نه [] (۳۱ دسامبر)
+    return { rows, same, range, dates: shardRead || seenDates.length ? seenDates : null, firstDate: first || (rows.length ? rows[rows.length - 1].date : null) };
   }
 }

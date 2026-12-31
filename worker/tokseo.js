@@ -28,19 +28,23 @@ const chainName = (c) => (c === "Solana" ? "Solana" : c === RH ? RH : "Base");
    اخیر ندارد. قبلاً «Not confirmed» می‌گفت، یعنی «سنجیدیم و نشد»، در حالی که هیچ چکی اجرا نشده بود. مرورگر بعد از چکِ خودش همین جمله
    را عوض می‌کند (TK_LINES در web/index.html؛ عیناً یکی، worker/test.mjs می‌سنجد). */
 export const TK_OLD_SENTENCE = "Zaexa has no stored exit check for it from the last 24 hours. Opening this page runs a new one in your browser.";
+/* ۳۱ دسامبر — Robinhood: این صفحه ردیفِ گزارشِ آن شبکه را نمی‌خواند، پس درباره‌ی «نداشتنِ چک» هم چیزی نمی‌گوید. جمله‌ی قبلی
+   («has no sell-back check on Robinhood Chain yet») از ۸ دسامبر نادرست بود: چک هست و در مرورگر اجرا می‌شود. */
+export const TK_RH_SENTENCE = "Opening this page runs Zaexa's exit check in your browser.";
 
 /* حکمِ نمایشی: "sell" | "nosell" (فقط با علتِ اثبات‌شده) | null؛ old = چکِ تازه‌ای نداریم */
 export function guardedKind(vd, chainLabel) {
-  if (chainLabel === RH) return { kind: null };
-  const chain = chainLabel === "Solana" ? "solana" : "base";
   if (!vd || typeof vd !== "object") return { kind: null };
+  const none = vd.stored === true && vd.stale === true ? { kind: null, old: true } : { kind: null };
+  if (chainLabel === RH) return none;
+  const chain = chainLabel === "Solana" ? "solana" : "base";
   const g = publishGuardRow({ v: vd.v, why: vd.why, cause: vd.cause }, chain);
   // ۲۳ دسامبر: استخرِ اندازه‌گیری‌شده‌ی «تقریباً خالی» (زیرِ ۱۰ دلار) دیگر سبز نیست؛ حکمِ /vd همان sell می‌ماند
   if (g.v === "sell") return chain === "base" && vd.pool === "near-empty" ? { kind: "sell", thin: true } : { kind: "sell" };
   if (g.v === "nosell" && chain !== "solana" && (g.cause === "empty-pool" || g.cause === "sell-reverts" || g.cause === "one-way-pool")) {
     return { kind: "nosell", cause: g.cause };
   }
-  return vd.stored === true && vd.stale === true ? { kind: null, old: true } : { kind: null };
+  return none;
 }
 
 /* ۲۴ دسامبر — حکمِ منفیِ *اندازه‌گیری‌شده*‌ی همین لحظه برای پنلِ ایمنیِ کلاینت (data-vd روی #tk-facts)، تا منتظرِ تماسِ دوم نماند.
@@ -293,12 +297,13 @@ export function tokenFactsBox(meta, vd, chainLabel, addr, tf) {
   const name = meta.name || (newest && typeof newest.name === "string" ? newest.name : null);
   const sym = meta.symbol || (newest && typeof newest.symbol === "string" ? newest.symbol : null);
 
-  return '<section class="tkFactsBox" aria-labelledby="tk-facts-h"><h2 id="tk-facts-h" class="tkfH">Token facts</h2>' +
-    (tiles ? '<div class="tkfTiles">' + tiles + "</div>" : "") +
+  const body = (tiles ? '<div class="tkfTiles">' + tiles + "</div>" : "") +
     (pool ? '<p class="tkfPool">' + ex(pool) + "</p>" : "") +
     (items.length ? '<div class="tkfGroup"><h3 class="tkfH">Exit checks</h3>' + tl + "</div>" : "") +
     (pills ? '<div class="tkfGroup"><h3 class="tkfH">In Exit Report</h3><div class="tkfPills">' + pills + "</div></div>" : "") +
-    panelHtml(nb, sb, name, sym, tf.range) + "</section>";
+    panelHtml(nb, sb, name, sym, tf.range);
+  // توکنِ شناخته‌شده‌ی بی‌ردیف (known_tokens.js) هیچ‌کدام را ندارد → نه یک تیترِ تنها
+  return body ? '<section class="tkFactsBox" aria-labelledby="tk-facts-h"><h2 id="tk-facts-h" class="tkfH">Token facts</h2>' + body + "</section>" : "";
 }
 
 /* { sym, facts } — facts رشته‌ی HTML (همه‌ی مقادیر گریزخورده) یا null.
@@ -329,9 +334,6 @@ export function tokenSeo(meta, vd, chainLabel, addr, tf) {
     const why = k.cause === "empty-pool" ? "pool is empty" : k.cause === "one-way-pool" ? "one-way pool" : "the sell reverts";
     chip = "No sell route quoted · " + why; cls += " n";
     pred = "found no sell route: " + why;
-  } else if (chain === RH) {
-    chip = "Not confirmed";
-    pred = "was not run: Zaexa has no sell-back check on Robinhood Chain yet, so a sell route is not confirmed (this is not a verdict that you cannot sell)";
   } else if (k.old) {
     chip = "No recent result";
   } else {
@@ -348,7 +350,7 @@ export function tokenSeo(meta, vd, chainLabel, addr, tf) {
   else if (pool) money = " Its pools held about " + pool + ".";
   else if (vol) money = " Its pools had " + vol + " traded in the last 24 hours.";
 
-  const text = ident + " is a token on " + chain + ". " + (k.old ? TK_OLD_SENTENCE : (chain === RH ? "Zaexa's exit check " : "Zaexa's last exit check ") + pred + ".") + money + tail;
+  const text = ident + " is a token on " + chain + ". " + (chain === RH ? TK_RH_SENTENCE : k.old ? TK_OLD_SENTENCE : "Zaexa's last exit check " + pred + ".") + money + tail;
   const chips = ['<span class="' + cls + '">Exit check: ' + ogEscape(chip) + "</span>"];
   if (pool) chips.push('<span class="fbChip">Pool ' + ogEscape(pool) + "</span>");
   if (vol) chips.push('<span class="fbChip">Vol 24h ' + ogEscape(vol) + "</span>");

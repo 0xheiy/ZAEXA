@@ -167,7 +167,7 @@ for (const [mode, label] of [["error", "a 500 from upstream"], ["slow", "an upst
   const ms = Date.now() - t0;
   await m.dispose();
   ok(res.status === 200, label + " broke the page (" + res.status + ")");
-  ok(html.includes('content="Token on Base — Zaexa"'),
+  ok(html.includes('content="Token 0x8335…2913 on Base — Zaexa"'),
      label + " did not fall back to a generic card:\n" + html.slice(0, 700));
   ok(html.includes("<body>app</body>"), label + " damaged the page body");
   if (mode === "slow")
@@ -210,7 +210,7 @@ for (const [mode, label] of [["error", "a 500 from upstream"], ["slow", "an upst
   ok(buf.length === gen.length && buf.every((b, i) => b === gen[i]),
      "[og token live] unreachable upstream: the response is not the generic card");
   ok(res.headers.get("cache-control") === "public, max-age=60", "[og token live] fallback cache-control: " + res.headers.get("cache-control"));
-  ok(page.status === 200 && html.includes("<body>app</body>") && html.includes('content="Token on Base — Zaexa"'),
+  ok(page.status === 200 && html.includes("<body>app</body>") && html.includes('content="Token 0x8335…2913 on Base — Zaexa"'),
      "[og token live] the /t/ page must still render with a generic card when upstream is down");
   console.log("[og token live] upstream unreachable: /og/t/<addr>.png -> 200 image/png (generic card), /t/<addr> still renders");
 
@@ -539,6 +539,28 @@ for (const [mode, label] of [["error", "a 500 from upstream"], ["slow", "an upst
   ok(/First check \$8\.0K \u00b7 \d+ \w{3}/.test(b2) && (b2.match(/href="\/report\//g) || []).length === 2, "[token facts live e2e] first-check figures and two Exit Report links: " + b2.slice(0, 600));
   ok(upstreamHits.every((u) => /coingecko|geckoterminal|publicnode|meowrpc|drpc|tenderly|base\.org|onfinality|dexscreener/.test(u)), "[token facts live e2e] no new upstream host: " + JSON.stringify(upstreamHits));
   ok(ms < OG_BUDGET_MS + 1500, "[token facts live e2e] page time " + ms + "ms stays inside the card budget");
+  /* ۳۱ دسامبر — [nameless page] خزنده روی همین KV، صفحه‌ی واقعی و بازنویسِ واقعی: بی‌نامِ اثبات‌شده noindex، توکنِ فهرست نامِ خودش، ردیف‌دار مثلِ قبل */
+  {
+    const PUMP = "D6f71N4KD5hRVLqsvcbCoeKSTY9SqaYWAhrhcvw5pump", shard = "tidx:v1:" + TFM.shardOf(TFM.tokenKeyOf("solana", PUMP));
+    if (!(await kv.get(shard))) await kv.put(shard, JSON.stringify({ v: 1, e: {} }));
+    const bing = async (p) => {
+      upstreamHits = [];
+      const res = await mf2.dispatchFetch("https://zaexa.com/t/" + p, { headers: { "user-agent": "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)" } }), h = await res.text();
+      return { h, ok: res.status === 200 && upstreamHits.length === 0, title: (/<title>([^<]*)</.exec(h) || [])[1], desc: (/name="description" content="([^"]*)"/.exec(h) || [])[1], robots: (h.match(/<meta name="robots"[^>]*>/g) || []).join() };
+    };
+    const NOIDX = '<meta name="robots" content="noindex,follow">', TITLE = "Token D6f71N\u2026pump on Solana \u2014 Zaexa";
+    let c = await bing(PUMP);
+    ok(c.ok && c.title === TITLE && c.robots === "", "[nameless page live] the index state is not written yet = unknown: own title, no noindex: " + JSON.stringify([c.title, c.robots]));
+    await kv.put("idx:v1:tstate", JSON.stringify({ next: today }));
+    c = await bing(PUMP);
+    ok(c.ok && c.title === TITLE && c.robots === NOIDX && c.desc === "Check whether you can sell this token back before you buy it. No wallet needed." && chipOf(c.h).includes("<span>Solana</span>") && boxOf(c.h) === "", "[nameless page live] proven nameless: " + JSON.stringify([c.ok, c.title, c.robots, c.desc]));
+    c = await bing("0x940181a94A35A4569E4529A3CDfB74e38FD98631");
+    ok(c.ok && c.title === "AERO (Base) \u2014 exit check \u00b7 Zaexa" && c.robots === "" && /<h1[^>]*id="tk-sym"[^>]*>AERO<\/h1>/.test(c.h) && c.h.includes('<span class="fbChip">Exit check: No recent result</span></div><p class="tkAbout">Aerodrome (AERO) is a token on Base. ') && boxOf(c.h) === "",
+       "[nameless page live] AERO without a report row: name, no verdict, indexable: " + JSON.stringify([c.ok, c.title, c.robots]));
+    c = await bing(OTHER);
+    ok(c.ok && c.title === "USDC (Base) \u2014 exit check \u00b7 Zaexa" && c.robots === "" && boxOf(c.h).includes("In Exit Report"), "[nameless page live] a token with a stored row keeps its page: " + JSON.stringify([c.ok, c.title, c.robots]));
+    console.log("[nameless page live] real rewriter and KV: a proven nameless token is noindex,follow with its own title, not before the index is complete; AERO has its name; no upstream call");
+  }
   // KV غایب/کند نباید صفحه را بشکند: بدونِ هیچ ایندکسی هم صفحه ۲۰۰ و بدونِ same-name
   await mf2.dispose();
   const mf3 = new Miniflare({

@@ -183,14 +183,27 @@ const PITCH =
   "Check whether you can sell it back before you buy — exit simulation and " +
   "risk flags, no wallet needed.";
 
+/* ۳۱ دسامبر — توضیحِ صفحه‌ی بی‌نام: بی «exit simulation» (چکِ سمتِ سرورِ Base کوت است، نه شبیه‌سازی) */
+export const OG_NAMELESS_DESC = "Check whether you can sell this token back before you buy it. No wallet needed.";
+
+// آدرسِ کوتاه: ۶ حرفِ اول و ۴ حرفِ آخر
+export function shortAddress(a) {
+  const s = typeof a === "string" ? a : "";
+  return s.length > 12 ? s.slice(0, 6) + "…" + s.slice(-4) : s;
+}
+
 /* عنوان و توضیح.
    وقتی داده نداریم (بالادست نداد، یا دیر کرد) کارت **عمومی** می‌شود، نه
    غلط. یک کارت عمومی از یک کارت با نام اشتباه خیلی بهتر است. */
-export function ogTitle(meta, chain) {
+export function ogTitle(meta, chain, addr) {
   const sym = meta && meta.symbol;
   const name = meta && meta.name;
-  // ۲۷ نوامبر: فقط Robinhood برچسبِ خودش را دارد؛ Base/Solana/غیابِ آرگومان عیناً همان قبلی
-  if (!sym && !name) return chain === "Robinhood Chain" ? "Token on Robinhood Chain — Zaexa" : "Token on Base — Zaexa";
+  /* ۳۱ دسامبر — بی‌نام: زنجیره‌ی واقعی و آدرسِ کوتاه. قبلاً هر توکنِ سولانا «Token on Base» می‌گرفت و همه‌ی این صفحه‌ها یک عنوان
+     داشتند؛ گوگل ۵۶ تا را تکراری شمرد. */
+  if (!sym && !name) {
+    const short = shortAddress(addr);
+    return "Token " + (short ? short + " " : "") + "on " + (chain || "Base") + " — Zaexa";
+  }
   if (!sym) return name + " — Zaexa";
   if (!name || name.toLowerCase() === sym.toLowerCase()) return sym + " — Zaexa";
   return sym + " · " + name + " — Zaexa";
@@ -229,8 +242,8 @@ export function ogDescription(meta, verdict, chain, cause, pool) {
   if (verdict === "sell") return "A sell route was quoted. " + base;
   // هر چیزِ دیگری — از جمله نبودِ همین آرگومان — یعنی «نمی‌دانم»، و
   // «نمی‌دانم» نباید مثلِ «نه» رفتار کند: بدون جمله‌ی verdict، رشته‌ی قدیمی
-  // بایت‌به‌بایت.
-  return base;
+  // بایت‌به‌بایت. هیچ‌چیز از توکن نداریم (نه نام، نه عدد) → جمله‌ی صفحه‌ی بی‌نام.
+  return meta && (meta.symbol || meta.name || meta.liquidity || meta.vol24) ? base : OG_NAMELESS_DESC;
 }
 
 /* رشته‌ی تگ‌ها. `origin` باید مطلق باشد: ربات پیش‌نمایش صفحه را از جای
@@ -257,7 +270,7 @@ function fnv1aHex(str) {
    یا با مقدارِ خالی همان ogTitle/ogDescription همیشگی می‌آید. */
 export function ogTags(meta, addr, origin, verdict, chain, cause, over, pool) {
   const rh = chain === "Robinhood Chain";   // ۲۷ نوامبر: آدرس‌های canonical/og:url/og:image پرچمِ زنجیره را نگه می‌دارند
-  const title = (over && over.title) || ogTitle(meta, chain);
+  const title = (over && over.title) || ogTitle(meta, chain, addr);
   const desc = (over && over.desc) || ogDescription(meta, verdict, chain, cause, pool);
   let img = origin + OG_IMAGE_PATH + "?v=" + OG_IMAGE_V;
   let alt = "Zaexa";

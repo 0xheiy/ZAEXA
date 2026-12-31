@@ -772,6 +772,8 @@ ok(res.status === 200, "index.html must still be served");
 
   /* عنوان — چهار حالت، و هیچ‌کدام نباید «undefined» بدهد. */
   ok(og.ogTitle(null) === "Token on Base — Zaexa", "no data should give a generic title");
+  ok(og.ogTitle(null, "Base", "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913") === "Token 0x8335…2913 on Base — Zaexa",
+     "a nameless page is titled with its own short address");
   ok(og.ogTitle({ symbol: "USDC", name: "USD Coin" }) === "USDC · USD Coin — Zaexa",
      "title with both: " + og.ogTitle({ symbol: "USDC", name: "USD Coin" }));
   ok(og.ogTitle({ symbol: "USDC", name: "usdc" }) === "USDC — Zaexa",
@@ -783,7 +785,7 @@ ok(res.status === 200, "index.html must still be served");
   const dFull = og.ogDescription({ liquidity: "$1.00M", vol24: "$2.00M" });
   ok(dFull.startsWith("Base · Liquidity $1.00M · Vol 24h $2.00M."), "description: " + dFull);
   const dBare = og.ogDescription(null);
-  ok(dBare.startsWith("Base. "), "description without data: " + dBare);
+  ok(dBare === "Check whether you can sell this token back before you buy it. No wallet needed.", "description without data: " + dBare);
   ok(!dBare.includes("Liquidity") && !dBare.includes("Vol 24h"),
      "an unknown figure was printed anyway: " + dBare);
   ok(!dBare.includes("undefined") && !dBare.includes("null") && !dBare.includes("$—"),
@@ -21395,6 +21397,11 @@ console.log(fails === 0
   const kvEmpty = new FakeKv(); putDoc(kvEmpty, todayD, [mkRow({ address: A })]);
   const tfE = await TF.tokFacts(A, "base", { ZX_KV: kvEmpty }, dl(), Promise.resolve(metaA));
   ok(tfE && tfE.same === null && tfE.range === null && tfE.rows.length === 1, T("nothing merged yet -> same is null, range null, today's row still shown"));
+  // ۳۱ دسامبر — «در هیچ گزارشی نیست» فقط با شاردِ خوانده‌شده: شاردِ غایب → dates: null، نه []
+  const kvNo = new FakeKv(), miss = await TF.tokFacts(B, "base", { ZX_KV: kvNo }, dl(), null);
+  kvNo.m.set("tidx:v1:" + TF.shardOf(TF.tokenKeyOf("base", B)), JSON.stringify({ v: 1, e: {} }));
+  const seen = await TF.tokFacts(B, "base", { ZX_KV: kvNo }, dl(), null);
+  ok(miss && miss.rows.length === 0 && miss.dates === null && seen.rows.length === 0 && Array.isArray(seen.dates) && seen.dates.length === 0, T("no row: dates is [] only when the token's own index shard was read, else null (unknown): " + JSON.stringify([miss.dates, seen.dates])));
   // مهلت و خطا
   const kvHang = new FakeKv(); kvHang.hang = true;
   let t0 = Date.now();
@@ -21564,7 +21571,7 @@ console.log(fails === 0
   ok(tf && Array.isArray(tf.rows) && tf.rows.length === 0 && tf.same === null && tf.range === null && kvTouched === 0, T("tokFacts: no report rows, no same-name data, no KV read"));
   const seo = SEO.tokenSeo(meta, null, RHL, A, tf);
   ok(seo.title && seo.title.includes("(Robinhood Chain)") && /Exit check: Not confirmed/.test(seo.facts) && !/Sell route quoted/.test(seo.facts), T("chip says Not confirmed"));
-  ok(/Tesla \(TSLA\) is a token on Robinhood Chain\./.test(seo.facts) && !/Base/.test(seo.facts), T("about text names Robinhood Chain, never Base: " + seo.facts));
+  ok(/Tesla \(TSLA\) is a token on Robinhood Chain\. Opening this page runs Zaexa&#39;s exit check in your browser\. Its pools held/.test(seo.facts) && !/Base|no sell-back check/.test(seo.facts), T("about text names Robinhood Chain, never Base, and does not deny the check that exists: " + seo.facts));
   const box = (/<section class="tkFactsBox"[\s\S]*<\/section>/.exec(seo.facts) || [""])[0];
   ok(box.includes('class="k">Liquidity</div><div class="v">$250.5K</div>') && box.includes('class="k">FDV</div><div class="v">$9.88M</div>') && box.includes('class="k">Volume 24h</div><div class="v">$123.5K</div>') && !/First check|Exit checks|In Exit Report|tkfPanel|tkfPool/.test(box), T("facts box: Now tiles only"));
   const noTiles = SEO.tokenSeo({ ...meta, liquidity: null, vol24: null, fdvUsd: null }, null, RHL, A, tf);
@@ -21587,7 +21594,7 @@ console.log(fails === 0
   ok(new RegExp('og/t/' + A + '\\.png\\?v=1&amp;h=[0-9a-f]{8}&amp;chain=robinhood"').test(tags) && tags.includes("TSLA on Robinhood Chain"), T("og:image carries the chain, alt names it"));
   const baseTags = OGM.ogTags(meta, A, "https://zaexa.com", "sell", "Base", undefined, undefined);
   ok(!/chain=robinhood/.test(baseTags) && baseTags.includes('content="https://zaexa.com/t/' + A + '"'), T("Base tags carry no chain"));
-  ok(OGM.ogTitle(null, RHL) === "Token on Robinhood Chain \u2014 Zaexa" && OGM.ogTitle(null) === "Token on Base \u2014 Zaexa" && OGM.ogTitle(null, "Solana") === "Token on Base \u2014 Zaexa", T("generic title only changes for Robinhood"));
+  ok(OGM.ogTitle(null, RHL, A) === "Token 0xa1a1\u2026a1a1 on Robinhood Chain \u2014 Zaexa" && OGM.ogTitle(null, "Solana", SOL) === "Token So1111\u20261112 on Solana \u2014 Zaexa" && OGM.ogTitle(null, "Solana") === "Token on Solana \u2014 Zaexa", T("a nameless title says its own chain and short address"));
   console.log("[token rh] pageChainOf (exact flag only), verdict always null, title/description/noindex on Robinhood meta, tokFacts without KV, Now-only facts, chain on og:image/og:url/canonical, Base unchanged");
 }
 
@@ -21910,6 +21917,111 @@ await runBadgesCases(ok, worker);
   globalThis.fetch = savedFetch;
   console.log("[crawler] index crawlers (UA bot/crawl/spider/slurp/headless, minus link-preview bots) get /t/ pages built only from stored KV rows with zero upstream fetches and /og/t/ redirects to the generic card; users and preview bots keep the live path; robinhood and empty rows give no meta; "
     + "a stored page never claims a live check: older than 24 h reads No recent result (title 'exit check'), a fresh row keeps its own result; the browser replaces the very sentences the server writes");
+}
+
+/* [known tokens] + [nameless page] ۳۱ دسامبر — خزنده روی /t/ برای توکنی که ردیفِ گزارش ندارد. قبلاً همه «Token on Base» و یک متن می‌گرفتند (گوگل: ۵۶ صفحه‌ی تکراری) */
+{
+  const IDXN = await import("./index.js"), KT = await import("./known_tokens.js"), TFN = await import("./tokfacts.js"), { TK_OLD_SENTENCE: OLD } = await import("./tokseo.js");
+  // ۱) فهرستِ ورکر = فهرست‌های خودِ صفحه
+  const src = fs.readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+  const list = (name, scope = {}) => { const i = src.indexOf("const " + name + "=["), j = src.indexOf("\n];", i);
+    return (i < 0 || j < 0 ? [] : new Function(...Object.keys(scope), "return " + src.slice(src.indexOf("[", i), j + 2))(...Object.values(scope))).filter((t) => !t.native).map((t) => [t.address || t.mint, t.symbol || t.sym, t.name]); };
+  const weth = /const WETH_ADDR=BOOT_RH\?"(0x[0-9a-fA-F]{40})":"(0x[0-9a-fA-F]{40})";/.exec(src) || [];
+  const SOL_MINT_ADDR = (/const SOL_MINT_ADDR="([^"]+)";/.exec(src) || [])[1], SOL_APP_TOKENS = new Function("return " + (/const SOL_APP_TOKENS=(\{[^}]*\});/.exec(src) || [0, "{}"])[1])();
+  const site = { base: list("BASE_TOKENS", { WETH_ADDR: weth[2] }), robinhood: [...list("RH_TOKENS", { WETH_ADDR: weth[1] }), ...list("STK_RH")],
+    solana: [...list("SOL_APP_TOKEN_LIST", { SOL_MINT_ADDR, SOL_APP_TOKENS }), ...list("STK_SOL")] };
+  for (const c of ["base", "robinhood", "solana"]) {
+    const flat = (l) => l.map((r) => (c === "solana" ? r[0] : r[0].toLowerCase()) + "|" + r[1] + "|" + r[2]).sort(), mine = flat(KT.KNOWN_LISTS[c]), theirs = flat(site[c]);
+    ok(theirs.length >= 50 && JSON.stringify(mine) === JSON.stringify(theirs), "[known tokens] " + c + " must equal the lists in web/index.html (" + mine.length + " / " + theirs.length + "); only here: " + mine.filter((x) => !theirs.includes(x)) + "; only in the page: " + theirs.filter((x) => !mine.includes(x)));
+    ok(new Set(mine.map((x) => x.split("|")[0])).size === mine.length && KT.KNOWN_LISTS[c].every((r) => (c === "solana" ? /^[1-9A-HJ-NP-Za-km-z]{32,44}$/ : /^0x[0-9a-fA-F]{40}$/).test(r[0]) && r[1] && r[2]), "[known tokens] " + c + ": valid addresses, none twice, every row named");
+  }
+  const AERO = "0x940181a94A35A4569E4529A3CDfB74e38FD98631", BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", TSLA_RH = "0x322F0929c4625eD5bAd873c95208D54E1c003b2d", PUMP = "D6f71N4KD5hRVLqsvcbCoeKSTY9SqaYWAhrhcvw5pump";
+  const K = (a, c) => { const k = KT.knownToken(a, c); return k && k.symbol + "/" + k.name; };
+  ok(K(AERO, "base") === "AERO/Aerodrome" && K(AERO.toLowerCase(), "base") === "AERO/Aerodrome" && K("0x0b3e328455c4059EEb9e3f84b5543F74E24e7E1b", "base") === "VIRTUAL/Virtuals Protocol" && K(BONK, "solana") === "BONK/Bonk" && K(TSLA_RH, "robinhood") === "TSLA/Tesla", "[known tokens] lookup by the full address on its own chain");
+  ok([[AERO, "robinhood"], [TSLA_RH, "base"], [BONK.toLowerCase(), "solana"], [BONK, "base"], ["AERO", "base"], ["BONK", "solana"], [AERO.slice(0, 20), "base"], [PUMP, "solana"], [AERO, null], [AERO, "constructor"], ["constructor", "base"], [null, "base"], [undefined, "solana"]].every(([a, c]) => K(a, c) === null), "[known tokens] another chain, another letter case on Solana, a symbol, a part of an address or junk: no name");
+  console.log("[known tokens] worker names = the page's own lists (" + ["base", "robinhood", "solana"].map((c) => KT.KNOWN_LISTS[c].length + " " + c).join(", ") + "), full address and right chain only");
+
+  // ۲) crawlerStored: نام، و noindex فقط با اثبات
+  const T = (m) => "[nameless page] " + m;
+  const today = utcDateOf(Date.now()), dl = () => Date.now() + 5000, own = (a, c) => "tidx:v1:" + TFN.shardOf(TFN.tokenKeyOf(c, a));
+  const mkKv = (over = {}, get) => { const m = { "idx:v1:tstate": JSON.stringify({ next: today }), "idx:v1:state": JSON.stringify({ next: today }) };
+    for (let i = 0; i < TFN.IDX_SHARDS; i++) m["tidx:v1:" + i] = JSON.stringify({ v: 1, e: {} });
+    Object.assign(m, over);
+    const kv = { gets: [], puts: 0, async get(k) { kv.gets.push(k); if (get) { const r = get(k); if (r !== undefined) return r; } return m[k] === undefined ? null : m[k]; }, async put() { kv.puts++; } }; return kv; };
+  const stored = async (a, c, kv, until) => IDXN.crawlerStored(a, c, kv ? { ZX_KV: kv } : {}, until || dl());
+  let kv = mkKv(), r = await stored(PUMP, "solana", kv);
+  ok(r.meta === null && r.vd === null && r.bare === true && kv.gets.length <= 4 && kv.puts === 0, T("no row, no date, index complete through yesterday: proven nameless, " + JSON.stringify([r.bare, kv.gets, kv.puts])));
+  const boom = () => { throw new Error("kv"); }, hang = () => new Promise(() => {});
+  for (const [lbl, k, until] of [
+    ["no KV at all (tf null)", null], ["KV throws (tf null)", mkKv({}, boom)], ["KV never answers (tf null)", mkKv({}, hang), 40],
+    ["the token has a report date but its row was not read", mkKv({ [own(PUMP, "solana")]: JSON.stringify({ v: 1, e: { ["solana:" + PUMP]: [TFN.addDays(today, -3)] } }) })],
+    ["its index shard is missing", mkKv({ [own(PUMP, "solana")]: undefined })], ["its index shard has another shape", mkKv({ [own(PUMP, "solana")]: JSON.stringify({ v: 2, e: {} }) })],
+    ["yesterday's report is not merged yet", mkKv({ "idx:v1:tstate": JSON.stringify({ next: TFN.addDays(today, -1) }) })], ["the index state is missing", mkKv({ "idx:v1:tstate": undefined })],
+    ["the index state is junk", mkKv({ "idx:v1:tstate": "{" })], ["the index state has no date", mkKv({ "idx:v1:tstate": JSON.stringify({ next: "soon" }) })],
+    ["reading the index state fails", mkKv({}, (x) => (x === "idx:v1:tstate" ? boom() : undefined))], ["reading the index state hangs", mkKv({}, (x) => (x === "idx:v1:tstate" ? hang() : undefined)), 60],
+  ]) { const s = await stored(PUMP, "solana", k, until && Date.now() + until);
+    ok(s.meta === null && s.bare !== true, T("unknown is never noindex: " + lbl + ", got " + JSON.stringify(s.bare))); }
+  for (const [a, c, sym, name] of [[AERO, "base", "AERO", "Aerodrome"], [AERO.toLowerCase(), "base", "AERO", "Aerodrome"], [BONK, "solana", "BONK", "Bonk"], [TSLA_RH, "robinhood", "TSLA", "Tesla"]]) {
+    r = await stored(a, c, mkKv());
+    ok(JSON.stringify(r.meta) === JSON.stringify({ symbol: sym, name, liquidityUsd: null, liquidity: null, vol24: null, stored: true }) && r.vd.v === null && r.vd.stored === true && r.vd.stale === true && !r.bare, T(sym + " on " + c + " without a row: the name and nothing else: " + JSON.stringify([r.meta, r.vd, r.bare])));
+  }
+  kv = mkKv(); r = await stored(AERO, "robinhood", kv);
+  ok(r.meta === null && r.bare === true && kv.gets.length === 0, T("AERO's address on Robinhood Chain gets no Base name"));
+  r = await stored(AERO, "base", null);
+  ok(r.meta === null && !r.bare, T("KV did not answer: not even 'no stored check' is claimed for a known token"));
+
+  // ۳) خودِ صفحه از مسیرِ کامل: عنوان، توضیح، robots و متن؛ صفر تماسِ بالادستی و صفر نوشتن
+  const savedHR = globalThis.HTMLRewriter, savedFetch = globalThis.fetch, savedNow = Date.now;
+  const HTML = { fetch: async () => new Response("<html><head><title>x</title></head><body>app</body></html>", { status: 200, headers: { "content-type": "text/html" } }) };
+  const BING = "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)", CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+  let hits = 0, ip = 0;
+  const page = async (path, ua, k) => {
+    const hs = {}, o = { title: null, head: "", facts: "", sym: null };
+    globalThis.HTMLRewriter = class { on(s, h) { hs[s] = h; return this; } transform(x) { return x; } };
+    hits = 0;
+    const res = await call(path, { headers: { "user-agent": ua, "cf-connecting-ip": "203.0.114." + (++ip) } }, { ASSETS: HTML, ...(k ? { ZX_KV: k } : {}) });
+    await hs["head > title"].element({ setInnerContent(t) { o.title = t; } });
+    await hs.head.element({ append(t) { o.head += t; } });
+    await hs["h1#tk-sym"].element({ setInnerContent(t) { o.sym = t; } });
+    await hs["#tk-facts"].element({ removeAttribute() {}, setAttribute() {}, setInnerContent(t) { o.facts = t; } });
+    return { ...o, status: res.status, hits, noindex: o.head.includes('<meta name="robots" content="noindex,follow">'), desc: (/name="description" content="([^"]*)"/.exec(o.head) || [])[1], og: (/property="og:title" content="([^"]*)"/.exec(o.head) || [])[1] };
+  };
+  const DESC = "Check whether you can sell this token back before you buy it. No wallet needed.";
+  try {
+    globalThis.fetch = async () => { hits++; return new Response("{}", { status: 500 }); };
+    kv = mkKv(); let p = await page("/t/" + PUMP, BING, kv);
+    ok(p.status === 200 && p.title === "Token D6f71N\u2026pump on Solana \u2014 Zaexa" && p.og === p.title && p.desc === DESC && p.noindex && p.facts === "" && p.sym === null && p.hits === 0 && kv.puts === 0, T("a Solana token we know nothing about: own title, noindex,follow, no upstream call, no KV write: " + JSON.stringify(p)));
+    p = await page("/t/" + PUMP, BING, null);
+    ok(p.title === "Token D6f71N\u2026pump on Solana \u2014 Zaexa" && !p.noindex && p.hits === 0, T("the same token while KV is silent: no noindex: " + p.head));
+    p = await page("/t/" + PUMP, BING, mkKv({ [own(PUMP, "solana")]: JSON.stringify({ v: 1, e: { ["solana:" + PUMP]: [TFN.addDays(today, -3)] } }) }));
+    ok(p.title === "Token D6f71N\u2026pump on Solana \u2014 Zaexa" && !p.noindex, T("a report date without its row: no noindex"));
+    for (const [lbl, ua] of [["a normal browser", CHROME], ["a link-preview bot", "TelegramBot (like TwitterBot)"]]) {
+      p = await page("/t/" + PUMP, ua, mkKv());
+      ok(p.title === "Token D6f71N\u2026pump on Solana \u2014 Zaexa" && !p.noindex && p.hits >= 1, T(lbl + " keeps the live path and never gets the nameless noindex: " + JSON.stringify([p.title, p.noindex, p.hits])));
+    }
+    kv = mkKv(); p = await page("/t/" + AERO, BING, kv);
+    ok(p.title === "AERO (Base) \u2014 exit check \u00b7 Zaexa" && p.og === p.title && p.sym === "AERO" && !p.noindex && p.hits === 0 && kv.puts === 0 && p.desc === "Aerodrome (AERO) on Base, contract 0x9401\u20268631. Open the page to run Zaexa&#39;s exit check.", T("AERO without a row has its name and is indexable: " + JSON.stringify(p)));
+    ok(p.facts === '<div class="tkChips"><span class="fbChip">Exit check: No recent result</span></div><p class="tkAbout">Aerodrome (AERO) is a token on Base. ' + OLD.replace(/'/g, "&#39;") + "</p>", T("AERO without a row: no verdict, no amount, no empty box: " + p.facts));
+    p = await page("/t/" + BONK, BING, mkKv());
+    ok(p.title === "BONK (Solana) \u2014 exit check \u00b7 Zaexa" && !p.noindex && !/\$|quoted|not confirmed/i.test(p.facts + p.head), T("BONK without a row: " + p.title + " " + p.facts));
+    p = await page("/t/" + AERO + "?chain=robinhood", BING, mkKv());
+    ok(p.title === "Token 0x9401\u20268631 on Robinhood Chain \u2014 Zaexa" && p.noindex && !/AERO|Aerodrome/.test(p.title + p.head + p.facts), T("AERO's address with ?chain=robinhood is not AERO: " + p.title));
+    p = await page("/t/" + TSLA_RH + "?chain=robinhood", BING, mkKv());
+    ok(p.title === "TSLA (Robinhood Chain) \u2014 exit check \u00b7 Zaexa" && !p.noindex && p.facts === '<div class="tkChips"><span class="fbChip">Exit check: No recent result</span></div><p class="tkAbout">Tesla (TSLA) is a token on Robinhood Chain. Opening this page runs Zaexa&#39;s exit check in your browser.</p>', T("a listed Robinhood stock: " + p.title + " " + p.facts));
+    // توکنِ دارای ردیف: خروجی بایت‌به‌بایت همان 52649e9 (اثرِ انگشت از خودِ آن کامیت؛ ساعت ثابت)
+    const NOW = Date.parse("2026-12-31T15:00:00Z"), A = "0x" + "ab".repeat(20), S = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin".slice(0, 44);
+    const row = (o) => reportRow({ chain: "base", address: A, symbol: "TST", name: "Test Coin", verdict: "sell", ret: 98.4, checkedAt: "2026-12-31T09:17:00.000Z", reserveUsd: 12345, vol24hUsd: 6789, fdvUsd: 90000, dex: "uniswap-v3-base", poolCreatedAt: "2026-12-31T08:00:00Z", ...o });
+    const doc = (rows) => mkKv({ [reportKey("2026-12-31")]: JSON.stringify({ rows }), "idx:v1:tstate": JSON.stringify({ next: "2026-12-31" }) });
+    Date.now = () => NOW;
+    const prints = [];
+    for (const [path, rows] of [["/t/" + A, [row({})]], ["/t/" + A, [row({ verdict: "nosell", cause: "empty-pool" })]], ["/t/" + A, [row({ checkedAt: "2026-12-29T09:17:00.000Z" })]], ["/t/" + S, [row({ chain: "solana", address: S, symbol: "SOLX", name: "Sol X", dex: "raydium" })]]]) {
+      p = await page(path, BING, doc(rows)); prints.push(createHash("sha256").update([p.title, p.head, p.sym, p.facts].join("\n")).digest("hex").slice(0, 16));
+      ok(!p.noindex && /^(TST|SOLX) \(/.test(p.title) && p.hits === 0, T("a page with a stored row keeps its name: " + p.title));
+    }
+    Date.now = savedNow;
+    ok(prints.join() === "8a485a5517933bd5,851518428931fa94,10368dcddd9b1530,0aa6a49085987a65", T("a page with a stored row is byte for byte the page of 52649e9: " + prints.join()));
+  } finally { Date.now = savedNow; globalThis.fetch = savedFetch; if (savedHR === undefined) delete globalThis.HTMLRewriter; else globalThis.HTMLRewriter = savedHR; }
+  console.log("[nameless page] crawler /t/ without a stored row: a listed token shows its name only (No recent result), any other gets 'Token <short address> on <chain>' and noindex,follow, but only when the index proves it is in no report; KV silent, a date without its row or an index behind yesterday never makes noindex; users and preview bots never get it; stored-row pages unchanged; no upstream call, no KV write");
 }
 
 /* [cg quota] ۱۶ دسامبر — ASNِ میزبانی و سقفِ tpage روی /t/ مسیرِ فقط-KV می‌گیرند (بدونِ بلاک)، رباتِ پیش‌نمایش دست‌نخورده؛ و شمارشِ مصرفِ کلید */
