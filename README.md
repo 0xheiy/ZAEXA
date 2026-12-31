@@ -70,6 +70,12 @@ behave like "no."*
 See the [full API guide](https://zaexa.com/api) for examples, answer meanings and limits; the rate limit is **120 requests per minute per IP**.
 Please credit [Exit check by Zaexa](https://zaexa.com/t/%3Caddress%3E) when displaying a result, replacing `<address>` with the token address.
 
+## Solana swaps
+
+On Solana a swap goes through [Jupiter](https://developers.jup.ag), not through a contract of ours. Quotes and the unsigned transaction reach your browser through `/sol/quote` and `/sol/swap` on our origin, because Jupiter wants an API key. Your browser then checks the exact bytes against the quote you saw and simulates them before your wallet is asked to sign.
+
+Every swap built on zaexa.com lists one extra read-only address, [`ZaexaDex11111111111111111111111111111111111`](https://solscan.io/account/ZaexaDex11111111111111111111111111111111111). It signs nothing, receives nothing and costs nothing. The address is just our name, and no private key for it can exist. Its page shows the swaps made here, the way the contract's page does on Base. If the mark would make a transaction too long, the swap goes out without it.
+
 ## Limit orders
 
 On Base and Robinhood Chain the swap card also has a **Limit** mode. It does not use our contract: you sign an order for [CoW Protocol](https://docs.cow.fi) (EIP-712, no gas), your tokens stay in your wallet, and CoW's solvers fill it if the market allows. A fill is not guaranteed.
@@ -96,6 +102,7 @@ The **Advanced** mode sells a token when its price falls to a stop-loss or rises
 - Every order carries a signed floor (`output.limit`). The contract cannot sell below it, even if the watched price is wrong.
 - An order is refused when Orbs' price and our own quote for the same amount differ by more than 5%, or when Orbs' live contract addresses differ from the ones fixed in our code.
 - The approval goes to Orbs' RePermit contract (`0x00002a9C4D9497df5Bd31768eC5d30eEf5405000`), by default for exactly the amount of your open orders. Cancelling is an on-chain call to the same contract.
+- Orbs takes orders worth $10 or more. The page says so before you wrap, approve or sign.
 - Orbs takes 0.25% of the output. We add nothing.
 - Orbs publishes the sender's IP next to every order, so the signed order goes through `/orbs/new` on our origin instead of straight from your browser. It is checked, passed on and not stored.
 - A stop-loss cannot help when a pool is emptied or a token blocks sales.
@@ -108,8 +115,9 @@ The code is `web/advanced.<hash>.js`, loaded on the first click on Advanced, and
 
 ## Architecture
 
-**Swap execution has no backend.** Routing, quoting, simulation and signing all
-happen in your browser against public RPCs and your own wallet. There is no
+**Swap execution on Base and Robinhood Chain has no backend.** Routing, quoting,
+simulation and signing all happen in your browser against public RPCs and your
+own wallet. There is no
 server of ours in the path of a swap, and nothing about your trade is stored.
 
 **Price data, page counts and signed stop orders do go through routes on our own

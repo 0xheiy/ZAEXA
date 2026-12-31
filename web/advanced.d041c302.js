@@ -18,7 +18,8 @@ const {low,fields,parsePx,plain,show,outFor,pxFor,px2num,rank,normSig,pctTxt,lef
 const NETS={8453:1,4663:1},SINK="https://order-sink-v2.orbs.network/",RELAY="/orbs/new",PARTNER="external",ZERO="0x"+"0".repeat(40),MAX=2n**256n-1n;
 const REPERMIT="0x00002a9C4D9497df5Bd31768eC5d30eEf5405000",REACTOR="0x000000b33fE4fB9d999Dd684F79b110731c3d000",
   EXECUTOR="0x000642A0966d9bd49870D9519f76b5cf823f3000",ADAPTER="0xada00982E8a888a6aa9BFb270591cb54cE7190d0";
-const DAY=86400,FEE_BPS=25,FRESH=60,MID_TTL=45000,RATE_TTL=300000,CFG_TTL=600000,POLL=20000,AGREE=0.05,NEAR=0.005;
+const DAY=86400,FEE_BPS=25,FRESH=60,MID_TTL=45000,RATE_TTL=300000,CFG_TTL=600000,POLL=20000,AGREE=0.05,NEAR=0.005,
+  MIN_USD=10; // حداقلِ خودِ Orbs برای هر سفارش (۳۱ دسامبر): بی این، کاربر تازه بعد از تبدیل، اجازه و امضا می‌فهمید
 const TYPES={
   EIP712Domain:fields([["name","string"],["version","string"],["chainId","uint256"],["verifyingContract","address"]]),
   RePermitWitnessTransferFrom:fields([["permitted","TokenPermissions"],["spender","address"],["nonce","uint256"],["deadline","uint256"],["witness","Order"]]),
@@ -79,7 +80,7 @@ async function checkConfig(){ // true = همان قراردادها | false = ع
 const cfgOk=()=>{const h=S.cfg[CHAIN.id];return h?h.ok:null;};
 
 /* ---------- وضعیت ---------- */
-const S={on:false,built:false,key:"",lo:"",hi:"",chipLo:10,chipHi:null,slip:1000,days:7,seq:0,timer:null,mid:null,at:0,noPx:null,live:null,blind:false,
+const S={on:false,built:false,key:"",lo:"",hi:"",chipLo:10,chipHi:null,slip:1000,days:7,seq:0,timer:null,mid:null,at:0,usd:0,noPx:null,live:null,blind:false,
   cfg:{},funds:null,orders:null,ordersErr:false,acct:null,code:{},tick:null,midAt:0,oseq:0,html:null};
 const ready=()=>tokenIn&&tokenOut&&low(routable(tokenIn).address)!==low(routable(tokenOut).address);
 const selling=()=>rank(tokenIn)<=rank(tokenOut); // فروختنِ توکن به پول؛ برعکسش «حدِ ضرر» معنی ندارد
@@ -177,7 +178,7 @@ function schedule(){
 }
 function setMid(a,b,x,y){
   S.noPx=x===0?a.symbol:y===0?b.symbol:null;
-  if(x&&y){S.mid=x/y*10**(b.decimals-a.decimals);S.at=Date.now();}
+  if(x&&y){S.mid=x/y*10**(b.decimals-a.decimals);S.usd=x/10**a.decimals;S.at=Date.now();}
 }
 async function run(seq){
   if(!ready())return;
@@ -228,6 +229,7 @@ function button(set){
   const cfg=cfgOk();if(cfg===false)return set("Paused: Orbs changed its contracts",false);
   if(S.noPx)return set(`No trigger price for ${S.noPx} yet`,false);
   const r=market();if(!r||cfg===null)return set("Checking the market price…",false);
+  if(Number(amt)*S.usd<MIN_USD-1e-6)return set(`Orbs needs at least $${MIN_USD}`,false);
   if(S.blind)return set("We could not check this price ourselves",false);
   if(!S.live||S.live.amt!==amt)return set("Checking the market price…",false);
   if(Math.abs(S.live.dev)>AGREE)return set(`Prices differ by ${pctTxt(S.live.dev)}: too risky for a stop`,false);

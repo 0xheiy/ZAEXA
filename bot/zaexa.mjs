@@ -344,7 +344,8 @@ export class Zaexa {
       return null;
     });
   }
-  /* توکنی که نقدینگی‌اش در جفتِ توکنِ دیگری است (نه WETH و نه استیبل): همان جفت یک مسیرِ دوجهشیِ اضافه می‌شود */
+  /* توکنی که نقدینگی‌اش در جفتِ توکنِ دیگری است (نه WETH و نه استیبل): همان جفت یک مسیرِ دوجهشیِ اضافه می‌شود.
+     undefined = GeckoTerminal جواب نداد؛ آن‌وقت مثلِ خودِ صفحه ضدجفت‌های رایجِ شبکه از زنجیره پرسیده می‌شوند (LUNA با ۶۶۶ هزار دلار در استخرِ VIRTUAL). */
   async _counterMid(t, other) {
     const key = low(t.address), hit = this._mids.get(key);
     if (hit && Date.now() - hit.t < MID_TTL) return hit.v;
@@ -361,15 +362,21 @@ export class Zaexa {
       const v = best ? await this.token(best.c) : null;
       this._mids.set(key, { t: Date.now(), v });
       return v;
-    } catch { return null; } // شکستِ گذرا کش نمی‌شود
+    } catch (e) {
+      if (/\b404\b/.test(e && e.message)) { this._mids.set(key, { t: Date.now(), v: null }); return null; } // جوابِ قطعی: این توکن را نمی‌شناسد
+      return hit ? hit.v : undefined; // شکستِ گذرا کش نمی‌شود؛ جفتِ قبلی همان است
+    }
   }
   async _findRoutes(tin, tout, amountIn, stats) {
     await this._discoverV4([tin, tout]);
     const venues = this._venues(), routes = [], used = new Set([low(tin.address), low(tout.address)]), mids = [];
     const add = (m) => { if (m && !used.has(low(m.address))) { used.add(low(m.address)); mids.push(m); } };
     add(this.weth); add(await this.token(this.chain.reference));
-    if (!this._isHub(tin.address)) add(await this._counterMid(tin, tout.address));
-    if (!this._isHub(tout.address)) add(await this._counterMid(tout, tin.address));
+    for (const [t, other] of [[tin, tout.address], [tout, tin.address]]) {
+      if (this._isHub(t.address)) continue;
+      const m = await this._counterMid(t, other);
+      if (m !== undefined) add(m); else for (const s of this.chain.commonMids) add(await this.token(s).catch(() => null));
+    }
     const specs = venues.map((venue) => ({ venue, tokenIn: tin.address, tokenOut: tout.address, amountIn }));
     mids.forEach((mid) => venues.forEach((venue) => specs.push({ venue, tokenIn: tin.address, tokenOut: mid.address, amountIn, mid })));
     const r1 = await this._quoteMany(specs, stats), leg1 = new Map();

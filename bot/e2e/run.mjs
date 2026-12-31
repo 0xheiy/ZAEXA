@@ -67,6 +67,16 @@ const open = (w, o = {}) => createZaexa({ chain: "base", chainConfig, privateKey
 const T = async (name, f) => { if (ONLY && !name.includes(ONLY)) return; console.log("\n== " + name); try { await f(); } catch (x) { ok(false, "ran to the end", x.stack); } };
 const quiet = () => {};
 
+await T("a token whose only pool is with another token", async () => {
+  // GeckoTerminal این‌جا بسته است (fetch پرتاب می‌کند): مثلِ خودِ صفحه، ضدجفت‌های رایجِ شبکه از زنجیره پرسیده می‌شوند
+  const side = await deploy("SimToken", "SIDE", 18), addr = await A(side); await tx(side.mint(await A(v2), 10n ** 27n)); await tx(v2.setPool(await A(tok), addr, 3000, 100000n * E18, 200000n * E18));
+  const with_ = (list) => open(null, { chainConfig: { ...chainConfig, commonMids: list } }), ask = { tokenIn: "ETH", tokenOut: addr, amountIn: "0.1" };
+  ok(await code((await with_([])).quote(ask)) === "NO_ROUTE", "with no counter token to try there is no route");
+  const q = await (await with_(["TOK"])).quote(ask);
+  ok(q.route[0].path.join(">") === "WETH>TOK>SIDE" && q.amountOut > 0n, "the network's usual counter token is tried when GeckoTerminal does not answer", JSON.stringify(q.route));
+  ok((await code((await with_(["NOPE", "TOK"])).quote(ask))) === "no error", "a counter token this network does not have is skipped");
+  const back = await (await with_(["TOK"])).quote({ tokenIn: addr, tokenOut: "ETH", amountIn: "100" }); ok(back.route[0].path.join(">") === "SIDE>TOK>WETH", "and on the way back", JSON.stringify(back.route));
+});
 await T("setup and prices", async () => {
   const z = await open();
   ok(z.enabled.map((d) => d.id).join() === "v3,v2", "only exchanges the contract allows are used", z.enabled.map((d) => d.id).join());

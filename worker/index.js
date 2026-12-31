@@ -693,6 +693,7 @@ async function proxyGt(request, url, ctx, env) {
    TOKEN_PAGE، توضیح داده شده چرا). */
 const OG_NETWORK = "base";
 const OG_TIMEOUT_MS = 1200;
+const OG_HEDGE_MS = 600, OG_HEDGE_WAIT_MS = 300;   // ogFetchMetaDetail: GT تا این‌جا ساکت بود → DexScreener هم‌زمان؛ بعد از مهلتِ GT همین‌قدر دیگر صبر
 
 /* ۲۷ نوامبر — زنجیره‌ی *صفحه*: آدرسِ EVM به‌تنهایی Base است (chainOf)؛ فقط پرچمِ دقیقِ
    ?chain=robinhood آن را Robinhood می‌کند — همان قاعده‌ی کلاینت (BOOT_RH). هر مقدارِ دیگر
@@ -767,6 +768,10 @@ async function ogFetchMetaDetail(addr, env, chainKey, asn) {
      منتظر نمی‌ماند — «نمی‌دانم» نباید به «صفحه بالا نیامد» ترجمه شود. */
   const ac = new AbortController();
   const dl = makeDeadline(ac, OG_TIMEOUT_MS);
+  /* ۳۱ دسامبر — وقتی GT نه جواب می‌داد نه خطا (meta:timeout)، دیگر وقتی برای DexScreener نبود و چکِ فروش اصلاً اجرا نمی‌شد. حالا اگر
+     تا ۶۰۰ms خبری نشد، هم‌زمان از DexScreener هم می‌پرسیم؛ جوابِ GT همیشه مقدم است. در گذرِ ساعتی هرگز: بودجه‌ی درخواست تنگ است. */
+  let early = null;
+  const hedge = currentPace() ? null : setTimeout(() => { early = dsFetchMeta(addr, ck, env); }, OG_HEDGE_MS);
   let out;
   try {
     let up;
@@ -789,15 +794,19 @@ async function ogFetchMetaDetail(addr, env, chainKey, asn) {
     }
   } finally {
     dl.clear();
+    clearTimeout(hedge);
   }
   /* پشتیبانِ DexScreener — فقط برای کارتِ تک‌توکن (/t/، /og/t، /vd)، هرگز در
      گذرِ گزارش، metaMany، پراکسی یا سایت‌مپ. اعدادِ نقدینگی/حجمِ آن با
      عددِ صفحه (GeckoTerminal) نمی‌خواند (اندازه‌گیری: ۹۹۶k در برابر ۷۲۲k)،
      پس فقط هویت (نام و نماد) می‌دهد و بقیه null است؛ حکمِ سولانا
-     هیچ‌کدام را لازم ندارد. تایم‌اوتِ جداگانه؛ بعد از تایم‌اوتِ GT نمی‌رود.
+     هیچ‌کدام را لازم ندارد. بعد از تایم‌اوتِ GT فقط همان پرسشِ ازپیش‌رفته، حداکثر OG_HEDGE_WAIT_MS دیگر.
      ۲۹ دسامبر — چکِ فروشِ Base با همین متا هم اجرا می‌شود: dsAmountMeta. */
-  if (!out.meta && out.why !== "meta:timeout") {
-    const ds = await dsFetchMeta(addr, ck, env);   // robinhood: dsFetchMeta فقط base/solana را می‌شناسد → null
+  if (!out.meta && (early || out.why !== "meta:timeout")) {
+    let bell;
+    const ds = await (out.why !== "meta:timeout" ? early || dsFetchMeta(addr, ck, env)   // robinhood: dsFetchMeta فقط base/solana را می‌شناسد → null
+      : Promise.race([early, new Promise((ok) => { bell = setTimeout(ok, OG_HEDGE_WAIT_MS, { meta: null, dry: false }); })]));
+    clearTimeout(bell);
     if (ds.meta) return { meta: ds.meta, why: null, dry: ds.dry };
     out.dry = ds.dry; // متا نیست ولی DexScreener جواب داده که استخری نمی‌شناسد (HEX)
   }
@@ -2294,6 +2303,16 @@ export function solQuoteFailReason(status, json) {
   return "upstream";
 }
 
+/* ۳۱ دسامبر — نشانِ Zaexa روی سواپ‌های سولانا (با تأییدِ مالک). روی Base و Robinhood قرارداد معلوم می‌کند سواپ از کجا آمده؛ روی سولانا
+   سواپ یک‌راست به ژوپیتر می‌رفت و هیچ نشانی نداشت. trackingAccountِ ژوپیتر یک آدرسِ فقط‌خواندنی به آخرِ حساب‌های همان دستور اضافه می‌کند:
+   امضا ندارد، چیزی نمی‌گیرد، هزینه ندارد. آدرس خودِ نام است و بیرونِ منحنیِ ed25519 (مثلِ PDA)، یعنی کلیدِ خصوصی برایش وجود ندارد.
+   شمردن: solscan.io/account/<نشان>. 🔴 هرگز عوض نشود: شمارِ گذشته به همین آدرس بسته است.
+   بهایش: هر کسی می‌بیند کدام کیف‌ها با زائکسا معامله کرده‌اند، مثلِ Base (در FAQ و README نوشته شده).
+   زنده سنجیده شد: در ۱۲ مسیرِ ۱ تا ۵ پله هر بار دقیقاً ۳۳ بایت بیشتر (۶۷۱ تا ۹۸۴ بایت)، شبیه‌سازیِ مین‌نت سالم، و intent.js بی‌تغییر می‌پذیرد.
+   🔴 نشان هرگز نباید سواپی را ببندد: تراکنشی که با آن از سقفِ سولانا بگذرد، یا ردِ ژوپیتر → همان سواپ بی‌نشان. */
+const SOL_MARK = "ZaexaDex11111111111111111111111111111111111", SOL_TX_MAX = 1232;
+const solTxBytes = (r) => { const b = r.ok && r.json && r.json.swapTransaction; return typeof b === "string" ? Math.floor(b.replace(/=+$/, "").length * 3 / 4) : 0; };
+
 /* POST /sol/swap {quoteResponse, userPublicKey} — فیلدهای ثابت
    (dynamicComputeUnitLimit، wrapAndUnwrapSol، prioritizationFeeLamports)
    همیشه همین‌جا تحمیل می‌شوند؛ کاربر هرچه در بدنه بفرستد رویشان اثر ندارد.
@@ -2325,31 +2344,29 @@ async function solSwapRoute(request, url, env) {
      مشترک، واسطه‌ها مالِ برنامه‌ی جوپیتر می‌مانند و اعتبارسنج دست نمی‌خورد (روی همان کوتِ
      شکست‌خورده سنجیده شد: VALID). اگر جوپیتر این مسیر را با حساب‌های مشترک نسازد (۴xx غیرِ ۴۲۹)،
      یک‌بار بی‌این فیلد دوباره می‌سازیم — همان رفتارِ قبل. */
-  const payload = {
+  const plain = {
     quoteResponse, userPublicKey,
-    useSharedAccounts: true,
     dynamicComputeUnitLimit: true,
     wrapAndUnwrapSol: true,
     prioritizationFeeLamports: {
       priorityLevelWithMaxLamports: { maxLamports: 200000, priorityLevel: "medium" },
     },
   };
-  const swapInit = {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
-  };
-  let r = await jupProxyFetch(env, "/swap/v1/swap", swapInit, SOL_JUP_TIMEOUT_MS);
   // ۱۱ اکتبر — کلیدِ ما حدودِ ۱ درخواست در ثانیه دارد و ساختِ تراکنش گاهی ۴۲۹ می‌خورد. فقط برای ۴۲۹
-  // و فقط یک‌بار: ۱۱۰۰ms صبر، همان بدنه، با همان سقفِ زمانِ هر تماس. هیچ وضعیتِ دیگری تکرار نمی‌شود.
-  if (r.status === 429) {
+  // و فقط یک‌بار برای هر ساخت: ۱۱۰۰ms صبر، همان بدنه، با همان سقفِ زمانِ هر تماس. هیچ وضعیتِ دیگری تکرار نمی‌شود.
+  const build = async (extra) => {
+    const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...plain, ...extra }) };
+    const res = await jupProxyFetch(env, "/swap/v1/swap", init, SOL_JUP_TIMEOUT_MS);
+    if (res.status !== 429) return res;
     await new Promise((resolve) => setTimeout(resolve, 1100));
-    r = await jupProxyFetch(env, "/swap/v1/swap", swapInit, SOL_JUP_TIMEOUT_MS);
-  }
-  if (r.status >= 400 && r.status < 500 && r.status !== 429) {
-    const { useSharedAccounts, ...dynamic } = payload;
-    r = await jupProxyFetch(env, "/swap/v1/swap",
-      { ...swapInit, body: JSON.stringify(dynamic) }, SOL_JUP_TIMEOUT_MS);
+    return jupProxyFetch(env, "/swap/v1/swap", init, SOL_JUP_TIMEOUT_MS);
+  };
+  const refused = (res) => res.status >= 400 && res.status < 500 && res.status !== 429;
+  let shared = { useSharedAccounts: true }, r = await build({ ...shared, trackingAccount: SOL_MARK });
+  if (refused(r)) { shared = {}; r = await build({ trackingAccount: SOL_MARK }); }
+  if (refused(r) || solTxBytes(r) > SOL_TX_MAX) {
+    const bare = await build(refused(r) ? { useSharedAccounts: true } : shared);
+    if (solTxBytes(bare)) r = bare;
   }
   if (!r.ok || !r.json || typeof r.json.swapTransaction !== "string")
     return solDone(502, { error: "jup:swap:" + r.status });
@@ -4810,16 +4827,32 @@ async function cmcKlineRoute(request, url, ctx, env) {
 
 /* ۲۹ دسامبر: /cmc/swaps — معامله‌های بزرگِ یک توکن برای نمودار: 1W و 1M همیشه، 1H و 1D وقتی GeckoTerminal نداد یا فهرستش به اولِ نمودار نرسید.
    زنده سنجیده شد (Base، Solana، Robinhood): فهرستِ CMC بی‌startTime حدودِ ۹۰ روز عقب می‌رود (با startTime پلنِ رایگان 1013 می‌دهد)،
-   تازه‌ترین اول، حداکثر ۱۰۰ ردیف در صفحه؛ lastId یعنی ردیفِ دیگری هم هست. به‌جای ورق‌زدن، آستانه را بالا می‌بریم تا کلِ بازه در
-   یک صفحه جا شود: جواب «همه‌ی معامله‌های ≥ min از since تا حالا» است، نه تکه‌ای که صفحه آن را کامل جلوه دهد.
-   ex:true معامله‌ای است که خودِ CMC از قیمت کنار می‌گذارد (آربیتراژ، لانچ، رفت‌وبرگشت در یک تراکنش؛ یک‌سومِ ردیف‌های WETH) → حذف.
+   تازه‌ترین اول، حداکثر ۱۰۰ ردیف در صفحه؛ lastId یعنی ردیفِ دیگری هم هست. به‌جای ورق‌زدنِ بی‌پایان، آستانه را بالا می‌بریم تا کلِ بازه
+   در یکی دو صفحه جا شود: جواب «همه‌ی معامله‌های ≥ min از since تا حالا» است، نه تکه‌ای که صفحه آن را کامل جلوه دهد.
+   ex:true معامله‌ای است که خودِ CMC از قیمت کنار می‌گذارد (آربیتراژ، لانچ، رفت‌وبرگشت در یک تراکنش) → حذف، جز JupiterZ (پایین).
    پاسخ: {min, since, trades:[[ثانیه، ۱ خرید | ۰ فروش، دلار], …]}؛ نه کیف، نه تراکنش.
    ۳۰ دسامبر، زنده روی ETH: پرشِ خطیِ آستانه از ۱۰۰۰$ یک‌راست به ۱۰ میلیون می‌رسید («No trades of $10,000,000 or more») و برای ANT به
    ۵۰ هزار، در حالی که هفته‌ی ETH با ۵۰۰ هزار ۲۰ معامله و هفته‌ی ANT با ۱۰ هزار ۳۱ معامله داشت. حالا شمارِ هر صفحه جای آستانه‌ی بعدی را
    می‌گوید: اگر زیاد بالا رفتیم، بینِ دو آستانه‌ی دیده‌شده برمی‌گردیم. آستانه‌ی خوبِ هر توکن یک روز به یاد می‌ماند (Cache API) تا دفعه‌ی بعد یک درخواست بس باشد. */
 const CMC_SWAPS_PATH = "/v1/dex/tokens/transactions";
 const CMC_SWAPS_TF = { "1H": [3600, 120], "1D": [86400, 300], "1W": [7 * 86400, 900], "1M": [30 * 86400, 3600] };   // tf -> [طولِ بازه، کش]
-const CMC_SWAPS_TRIES = 5, CMC_SWAPS_ENOUGH = 12, CMC_SWAPS_AIM = 40;   // سقفِ درخواست؛ شمارِ معامله‌ای که بس است؛ شماری که دنبالش می‌گردیم (صفحه ۱۰۰تایی است)
+const CMC_SWAPS_TRIES = 5, CMC_SWAPS_ENOUGH = 12, CMC_SWAPS_AIM = 40, CMC_SWAPS_ROOM = 180;   // سقفِ درخواست؛ شمارِ معامله‌ای که بس است؛ شماری که دنبالش می‌گردیم؛ ردیفی که در دو صفحه‌ی ۱۰۰تایی جا می‌شود
+/* ۳۱ دسامبر، زنده روی هر سه شبکه — فهرستِ CMC برای «معامله‌ی بزرگِ این توکن» چیزهای دیگری هم قاتی دارد:
+   • وامِ لحظه‌ای: ۹۱٬۶۸۲ WETH در برابرِ ۲ وِی DAI، «۱۴۳ میلیون دلار»، تا ۳۳ ردیف در یک تراکنش. ۱W و ۱Mِ اتریوم فقط همین‌ها را نشان می‌داد
+     («۴٫۸ میلیارد دلار خرید»). نشانه‌اش قیمتِ نشدنیِ یک سمت است (هر DAI ‎10^25 دلار)؛ maxVolume نمی‌گذارد صفحه را پر کنند.
+   • معامله‌ی توکنِ دیگری که پولش این توکن است: ۸۵ ردیف از ۱۰۰ ردیفِ هفته‌ی SOL خرید و فروشِ UGR و FCR و P27 با SOL بود. qi می‌گوید کدام
+     سمت «پول» است؛ ولی WETH/USDG روی Robinhood را هم پولِ WETH می‌گیرد، پس استیبل‌ها را خودمان می‌شناسیم.
+   • گذرِ بین‌راهی و آربیتراژ: تراکنشی که همان‌قدر خرید که فروخت (CLAWDE ← ANT ← USDG). خالصِ هر تراکنش شمرده می‌شود.
+   برعکسش: ex:true روی سولانا بیشتر JupiterZ است، معامله‌ی واقعیِ کاربر با بازارساز (روی زنجیره: ۱۵٬۸۰۳ SOL به ۹۳۵٬۳۸۴ USDC). ۸۸ تا از ۱۰۰
+     معامله‌ی بزرگِ BONK و ۷۴ تا از ۱۰۰ تای JUP همین است و جا می‌افتاد؛ حالا می‌ماند. */
+const CMC_SWAPS_TOP = 50000000, CMC_UNIT_TOP = 1e7;   // تک‌معامله‌ی بالای ۵۰ میلیون روی این سه شبکه ندیده‌ایم؛ هیچ توکنی دانه‌ای ۱۰ میلیون دلار نیست
+const CMC_RFQ = new Set(["61DFfeTKM7trxYcPQCM78bJ794ddZprZpAwAnLiwTpYH", "2En5Y11SEAGLNmEezTuRUCwTyzyNReHaMbSnS5gjGsL1"]);   // Order Engineِ ژوپیتر (JupiterZ)، هر دو نسخه
+const CMC_USD = {
+  base: new Set(["0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "0xd9aaec86b65d86f6a7b5b1b0c42ffa531710b6ca", "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2", "0x50c5725949a6f0c72e6c4a641f24049a917db0cb"]),   // USDC USDbC USDT DAI
+  robinhood: new Set(["0x5fc5360d0400a0fd4f2af552add042d716f1d168"]),   // USDG
+  solana: new Set(["EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo",
+    "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH", "USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB", "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA"]),   // USDC USDT PYUSD USDG USD1 USDS
+};
 // رو به بالا به عددی گرد: کلیدِ کش کم‌شمار و «این مقدار یا بیشتر» خوانا می‌ماند
 const NICE_STEPS = [1, 1.5, 2, 3, 5, 7, 10];
 function niceUsd(x) {
@@ -4833,11 +4866,11 @@ function niceBetween(lo, hi, want) {
     if (!best || Math.abs(Math.log(v / want)) < Math.abs(Math.log(best / want))) best = v;
   return best;
 }
-function cmcSwapsRows(body, addr, chain, from) {
+function cmcSwapsPage(body, addr, chain, from) {
   const d = body && body.data, list = d && Array.isArray(d.swaps) ? d.swaps : null;
   if (!list) return null;
-  const nm = (x) => (chain === "solana" ? String(x || "") : String(x || "").toLowerCase());
-  const by = new Map();
+  const nm = (x) => (chain === "solana" ? String(x || "") : String(x || "").toLowerCase()), usd = CMC_USD[chain];
+  const legs = [];
   let oldest = Infinity, raw = 0;   // raw: هر ردیفِ داخلِ بازه، حتی کنارگذاشته‌ها؛ سقفِ صفحه همین را می‌شمارد
   for (const s of list) {
     if (!s) continue;
@@ -4847,17 +4880,25 @@ function cmcSwapsRows(body, addr, chain, from) {
     if (t < oldest) oldest = t;
     if (t < from) continue;   // فهرست تا ۹۰ روز عقب می‌رود: معامله‌ی بیرون از بازه «یافتیم» نیست
     raw++;
-    const usd = Number(s.v);
-    if (s.ex === true || !Number.isFinite(usd) || !(usd > 0) || (s.tp !== "buy" && s.tp !== "sell")) continue;
+    const v = Number(s.v), a = nm(s.t0a), b = nm(s.t1a), me = a === addr ? 0 : b === addr ? 1 : -1;
+    if (me < 0 || !Number.isFinite(v) || !(v > 0) || (s.tp !== "buy" && s.tp !== "sell")) continue;
+    if (s.ex === true && !CMC_RFQ.has(s.f)) continue;
+    if (Number(s.t0pu) > CMC_UNIT_TOP || Number(s.t1pu) > CMC_UNIT_TOP) continue;
     // tp از دیدِ t0 است؛ در سنجش همیشه توکنِ پرسیده‌شده بود، ولی اگر سمتِ دیگر نشست خرید و فروش جابه‌جاست
-    const mine = nm(s.t0a) === addr ? true : nm(s.t1a) === addr ? false : null;
-    if (mine === null) continue;
-    const buy = (s.tp === "buy") === mine ? 1 : 0, k = s.tx + "/" + buy, e = by.get(k);
-    if (e) e[2] += usd;   // یک تراکنش که در چند استخر خرد شده، یک معامله است
-    else by.set(k, [t, buy, usd]);
+    legs.push({ tx: s.tx, t, v: (s.tp === "buy") === (me === 0) ? v : -v, own: usd.has(addr) || usd.has(me ? a : b) || s.qi !== me });
   }
-  const rows = [...by.values()].map(([t, b, u]) => [t, b, Math.round(u)]).sort((a, b) => a[0] - b[0]);
-  return { rows, raw, full: !(typeof d.lastId === "string" && d.lastId !== "") || oldest <= from, oldest };   // full: کلِ بازه در همین صفحه است
+  const last = typeof d.lastId === "string" ? d.lastId : "";
+  return { legs, raw, oldest, last, full: !last || oldest <= from };   // full: کلِ بازه تا همین صفحه است
+}
+// هر تراکنش یک معامله است: چند استخر جمع می‌شود، خرید و فروشِ هم‌زمان از هم کم. own: خودِ این توکن معامله شده، نه توکنی که با آن خریده‌اند
+function cmcSwapsNet(legs, min) {
+  const by = new Map();
+  for (const g of legs) {
+    const e = by.get(g.tx);
+    if (e) { e.v += g.v; e.own = e.own || g.own; } else by.set(g.tx, { ...g });
+  }
+  return [...by.values()].filter((e) => e.own && Math.abs(e.v) >= min * 0.999)
+    .map((e) => [e.t, e.v > 0 ? 1 : 0, Math.round(Math.abs(e.v))]).sort((x, y) => x[0] - y[0]);
 }
 async function cmcSwapsRoute(request, url, ctx, env) {
   if (!rateOk(request, "cmc", RL_LIMIT, RL_WINDOW_MS))
@@ -4881,30 +4922,41 @@ async function cmcSwapsRoute(request, url, ctx, env) {
   if (foreignSite(request)) return fail(403, "origin not allowed");
 
   const t0 = Date.now(), now = Math.floor(t0 / 1000), from = now - span;
-  const hintKey = new Request("https://cmc-swaps.zaexa.internal/hint/" + chain + "/" + addr + "/" + tf);
-  let hint = 0;
-  if (store) { const h = await store.match(hintKey); if (h) hint = Number(await h.text()) || 0; }
+  // آستانه‌ی خوبِ این توکن برای هر بازه، از دفعه‌ی قبل؛ بازه‌ای که ندیده‌ایم از نزدیک‌ترین بازه‌ی دیده‌شده حساب می‌شود
+  const hintKey = new Request("https://cmc-swaps.zaexa.internal/hint/" + chain + "/" + addr);
+  let sizes = {};
+  try { const h = store && await store.match(hintKey); if (h) sizes = (await h.json()) || {}; } catch (e) { sizes = {}; }
+  const gap = (k) => Math.abs(Math.log(span / CMC_SWAPS_TF[k][0])), near = Object.keys(CMC_SWAPS_TF).filter((k) => sizes[k] > 0).sort((x, y) => gap(x) - gap(y))[0];
+  const hint = near ? niceUsd(sizes[near] * (span / CMC_SWAPS_TF[near][0]) ** (1 / 1.5)) : 0;
   // کدام جواب گویاتر است: اول معامله داشتن، بعد کامل‌بودن؛ بینِ دو کامل آستانه‌ی پایین‌تر، بینِ دو ناقص آن که عقب‌تر می‌رود
   const rank = (c) => (c.rows.length ? 2 : 0) + (c.full ? 1 : 0);
-  let best = null, src = "", lost = false, lo = null, hi = null, min = Math.max(first, hint);
-  for (let i = 0; i < CMC_SWAPS_TRIES && Date.now() - t0 < CMC_KLINE_TIMEOUT_MS; i++) {
-    const got = await cmcAsk(env, CMC_SWAPS_PATH, "?platform=" + chain + "&address=" + encodeURIComponent(addr) + "&minVolume=" + min + "&limit=100");
-    const page = got && cmcSwapsRows(got.body, addr, chain, from);
-    if (!page) { lost = true; break; }
-    const c = { min, full: page.full, since: page.full ? from : page.oldest, rows: page.rows };
+  let best = null, src = "", cut = false, lo = null, hi = null, min = Math.min(CMC_SWAPS_TOP / 2, Math.max(first, hint));
+  let legs = [], raw = 0, pages = 0, last = "";   // همه‌ی ورق‌های همین آستانه
+  for (let i = 0; i < CMC_SWAPS_TRIES; i++) {
+    const got = Date.now() - t0 < CMC_KLINE_TIMEOUT_MS && await cmcAsk(env, CMC_SWAPS_PATH, "?platform=" + chain + "&address=" + encodeURIComponent(addr) +
+      "&minVolume=" + min + "&maxVolume=" + CMC_SWAPS_TOP + "&limit=100" + (last ? "&lastId=" + encodeURIComponent(last) : ""));
+    const page = got && cmcSwapsPage(got.body, addr, chain, from);
+    if (!page) { cut = true; break; }   // جواب نیامد یا وقت تمام شد
+    legs = legs.concat(page.legs); raw += page.raw; pages++;
+    const c = { min, full: page.full, since: page.full ? from : page.oldest, rows: cmcSwapsNet(legs, min) };
     if (!best || rank(c) > rank(best) || (rank(c) === rank(best) && (c.full ? c.min < best.min : c.since < best.since))) { best = c; src = got.src; }
-    // n = شمارِ ردیفِ کلِ بازه در این آستانه؛ برای صفحه‌ی ناقص از سرعتِ همان تکه
-    if (page.full) hi = { min, n: Math.max(1, page.raw) }; else lo = { min, n: page.raw * span / Math.max(1, now - page.oldest) };
-    if (page.full && (page.rows.length >= CMC_SWAPS_ENOUGH || min <= first)) break;
+    if (page.full && (c.rows.length >= CMC_SWAPS_ENOUGH || min <= first)) break;
+    // n = بارِ کلِ بازه در این آستانه: ۱ یعنی حدودِ ۴۰ معامله که در دو صفحه جا می‌شود. برای تکه‌ی ناقص از سرعتِ همان تکه
+    const times = page.full ? 1 : span / Math.max(1, now - page.oldest);
+    const here = { min, n: Math.max(c.rows.length * times / CMC_SWAPS_AIM, raw * times / CMC_SWAPS_ROOM, 1 / CMC_SWAPS_AIM) };
+    // تا اولِ بازه چیزی نمانده: ورقِ بعدیِ همین آستانه؛ بالا بردنش فقط معامله‌های واقعی را هم می‌ریزد
+    if (!page.full && here.n <= 1.5 && pages * (times - 1) <= CMC_SWAPS_TRIES - 1 - i) { last = page.last; continue; }
+    if (page.full) hi = here; else lo = here;
     // از آستانه‌ی یادمانده شروع شد و پایین‌ترش دیده نشده: خودِ first هم هنوز پرسیدنی است
     if (!lo) lo = { min: first * 0.99, n: hi.n * (min / first) ** 1.5 };
     const slope = hi ? Math.max(0.5, Math.log(lo.n / hi.n) / Math.log(hi.min / lo.min)) : 1.5, at = hi || lo;
-    const want = at.min * (at.n / CMC_SWAPS_AIM) ** (1 / slope);
-    min = hi ? niceBetween(lo.min, hi.min, want) : niceUsd(Math.max(want, lo.min * 1.4));
-    if (!min) break;
+    const want = at.min * at.n ** (1 / slope);
+    min = hi ? niceBetween(lo.min, hi.min, want) : niceUsd(Math.min(CMC_SWAPS_TOP / 2, Math.max(want, lo.min * 1.4)));
+    if (!min || (!hi && min <= lo.min)) break;
+    legs = []; raw = 0; pages = 0; last = "";
   }
   if (!best) return fail(502, "upstream");
-  const keep = lost ? 60 : ttl;   // یک پرسش بی‌جواب ماند: همین تکه درست است ولی زود دوباره می‌پرسیم
+  const keep = cut ? 60 : ttl;   // جست‌وجو نیمه‌کاره ماند: همین تکه درست است ولی زود دوباره می‌پرسیم
 
   const headers = {
     ...CORS,
@@ -4915,8 +4967,8 @@ async function cmcSwapsRoute(request, url, ctx, env) {
   const payload = JSON.stringify({ min: best.min, since: best.since, trades: best.rows });
   if (store) {
     const puts = [store.put(cacheKey, new Response(payload, { status: 200, headers }))];
-    if (best.full && best.rows.length && best.min !== Math.max(first, hint))
-      puts.push(store.put(hintKey, new Response(String(best.min), { headers: { "cache-control": "public, max-age=86400" } })));
+    if (best.full && best.rows.length && best.min !== sizes[tf])
+      puts.push(store.put(hintKey, new Response(JSON.stringify({ ...sizes, [tf]: best.min }), { headers: { "cache-control": "public, max-age=86400" } })));
     const put = Promise.all(puts);
     if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(put);
     else await put;
@@ -6524,7 +6576,7 @@ export default {
 // برای تست‌ها — در زمان اجرا روی Worker استفاده نمی‌شود.
 export { injectOg, pageChainOf, PATH_OK, QUERY_OK, ttlFor, EV_OK, EV_DETAIL_OK, EV_SURFACE_OK, EV_MAX_BODY, pairsRowsFor };
 export { rateOk, rlHits, RL_LIMIT, RL_WINDOW_MS };
-export { foreignSite, hourBudgetOk, hourSpend, V4_ONDEMAND_PER_HOUR, CG_KEYED_PER_HOUR };
+export { foreignSite, hourBudgetOk, hourSpend, V4_ONDEMAND_PER_HOUR, CG_KEYED_PER_HOUR, SOL_MARK };
 export { OG_NETWORK, OG_TIMEOUT_MS, ogFetchMeta, ogFetchMetaDetail, ogFetchVerdict, ogFetchMetaMany };
 export { baseVenueCovered, baseVenueCoveredDetail, ogFetchVerdictDetail };
 export { solNosellVeto };

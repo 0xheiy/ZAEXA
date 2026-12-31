@@ -30,6 +30,7 @@ for (const key of ["base", "robinhood"]) {
     for (const [mine, theirs] of [["executor", "executor"], ["multicall3", "multicall3"], ["v4Adapter", "v4Adapter"], ["v4Quoter", "v4Quoter"]])
       assert.equal(low(bot[mine]), low(p.chain[theirs]), mine);
     assert.equal(bot.reference, p.chain.reference);
+    assert.deepEqual(bot.commonMids, plain(p.chain.commonMids || []));
   });
   test(`${key}: every exchange, with the same router, quoter and tiers`, () => {
     assert.deepEqual(bot.dexes.map((d) => d.id), plain(p.dexes.map((d) => d.id)));

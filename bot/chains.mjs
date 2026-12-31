@@ -11,7 +11,7 @@ export const KIND = Object.freeze({ V2: 0, V3: 1, SOLIDLY: 2, V3_LEGACY: 3, SLIP
 
 export const CHAINS = Object.freeze({
   base: {
-    key: "base", id: 8453, name: "Base", explorer: "https://basescan.org", gtNetwork: "base",
+    key: "base", id: 8453, name: "Base", explorer: "https://basescan.org", gtNetwork: "base", commonMids: ["VIRTUAL", "cbBTC"],
     multicall3: "0xcA11bde05977b3631167028862bE2a173976CA11",
     executor: "0x5f3FCcfF3339DAa9eA7D2EBC3f77017D65467132",
     v4Adapter: "0x0e41fBeAE7Ce030691068654449A2EF6958788F9",
@@ -73,7 +73,7 @@ export const CHAINS = Object.freeze({
     },
   },
   robinhood: {
-    key: "robinhood", id: 4663, name: "Robinhood Chain", explorer: "https://robinhoodchain.blockscout.com", gtNetwork: "robinhood",
+    key: "robinhood", id: 4663, name: "Robinhood Chain", explorer: "https://robinhoodchain.blockscout.com", gtNetwork: "robinhood", commonMids: [],
     multicall3: "0xcA11bde05977b3631167028862bE2a173976CA11",
     executor: "0xC261E57cF5739A8a538884405600E4e45dF24802",
     v4Adapter: "0x4DF8c399DA86F9c51926ABB6E57abc90Ee678C3B",

@@ -33737,6 +33737,16 @@ async def check_adv_edges(p, errors):
         assert (await pg.evaluate("() => $('advInfo').textContent")).startswith("Orbs takes WETH, so your ETH is turned into WETH first, one to one. Orbs, a separate service,"), "[adv edges] says why ETH is wrapped"; await pg.context.close()
         pg = await ready(weth=2 * 10 ** 17, pair="in=WETH&out=USDC"); st = await adv_until(pg, ADV_BTN % "'Wrap 0.3 ETH first'", "WETH picked by hand"); assert st["pay"] == "WETH", st; await pg.context.close()
 
+        # ۳۱ دسامبر — حداقلِ ۱۰ دلارِ Orbs: پیش از تبدیل و اجازه و امضا گفته می‌شود، با قیمتِ خودِ Orbs؛ درست ۱۰ دلار بس است
+        pg = await ready(weth=0, allow=0)
+        for v, want in (("0.0033", "Orbs needs at least $10"), ("0.00334", "Step 1 of 3: Wrap 0.00334 ETH"), ("0.003", "Orbs needs at least $10"), ("0.5", "Step 1 of 3: Wrap 0.5 ETH")):
+            await pg.fill("#amtIn", v); st = await adv_until(pg, ADV_BTN % repr(want), "%s ETH at $3,000" % v); assert st["on"] == want.startswith("Step"), "[adv edges] %s ETH: %s" % (v, st)
+        assert await pg.evaluate("() => __sigs.length + __orbs.log.filter(x => x.p === 'relay').length") == 0; await pg.context.close()
+        pg = await adv_open(b, origin, errs, pair="in=cbBTC&out=USDC"); await pg.evaluate("() => { __orbs.px[tokenIn.address.toLowerCase()] = 100000; }"); await pg.click("#modeAdv"); await pg.wait_for_function("() => window.ZxAdv && ZxAdv.on()", timeout=15000)
+        for v, low_ in (("0.000099", True), ("0.0001", False)):
+            await pg.fill("#amtIn", v); await adv_until(pg, "() => ($('actBtn').textContent === 'Orbs needs at least $10') === %s && !/^(Checking the market|Enter an amount)/.test($('actBtn').textContent)" % str(low_).lower(), "%s cbBTC (8 decimals) at $100,000" % v)
+        await pg.context.close()
+
         # کیفِ قراردادی و ۷۷۰۲
         me = "() => { window.__STUB_CODE_OF__[account.toLowerCase()] = %s; delete ZxAdv.test.state.code[account]; }"
         pg = await adv_open(b, origin, errs); await pg.evaluate("() => { window.__STUB_CODE_OF__[account.toLowerCase()] = '0x6080'; }"); await pg.click("#modeAdv"); await pg.wait_for_function("() => window.ZxAdv && ZxAdv.on()"); await pg.fill("#amtIn", "0.5"); await adv_until(pg, ADV_BTN % "'Smart wallets are not supported yet'", "contract wallet"); await pg.context.close()
@@ -33764,7 +33774,7 @@ async def check_adv_edges(p, errors):
         pg = await adv_open(b, origin, errs); await pg.route("**/advanced.*.js", lambda r: r.abort()); await pg.click("#modeAdv"); await pg.wait_for_function("() => /take-profit orders could not be loaded/.test($('notices').textContent)", timeout=8000)
         assert await pg.evaluate("() => $('modeSwap').getAttribute('aria-pressed') === 'true' && !orderUi()"); await pg.unroute("**/advanced.*.js"); await pg.click("#modeAdv"); await pg.wait_for_function("() => !!orderUi()", timeout=8000); await pg.context.close()
         assert not [e for e in errs if "advanced." not in e], "[adv edges] page errors: %s" % errs[:4]
-        print("[adv edges] a stop above the market, a target below it, no trigger, no price, prices 5% apart, other contracts in Orbs' settings, a contract wallet or a 7702 wallet that refuses the signature cannot be placed; "
+        print("[adv edges] under Orbs' $10 minimum nothing is wrapped, approved or signed; a stop above the market, a target below it, no trigger, no price, prices 5% apart, other contracts in Orbs' settings, a contract wallet or a 7702 wallet that refuses the signature cannot be placed; "
               "rejected or signed by another account = nothing sent; a lost answer is looked up, never resent; silence = unknown; the list says why an open order could not sell, escapes symbols and lets the chain decide")
     finally:
         await b.close()

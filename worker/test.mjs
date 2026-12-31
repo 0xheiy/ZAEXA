@@ -15295,6 +15295,7 @@ function stripAllowedWording(t) {
       dynamicComputeUnitLimit: false,
       wrapAndUnwrapSol: false,
       prioritizationFeeLamports: { priorityLevelWithMaxLamports: { maxLamports: 1, priorityLevel: "low" } },
+      trackingAccount: PUBKEY, feeAccount: PUBKEY,
     };
     const res = await call("/sol/swap", { method: "POST", body: JSON.stringify(overrideAttempt) },
       { ASSETS, JUP_KEY: "shh-secret-key" });
@@ -15311,13 +15312,16 @@ function stripAllowedWording(t) {
        sentBody.prioritizationFeeLamports.priorityLevelWithMaxLamports.priorityLevel === "medium",
       "[sol swap routes] round 3: the caller must never override the fixed swap fields, and the fee cap "
       + "must be the lowered 200000/medium (not the old 1000000/veryHigh), sent " + JSON.stringify(sentBody));
+    // ۳۱ دسامبر — نشان: همیشه نشانِ خودمان، نه آنچه درخواست می‌گوید؛ و هیچ حسابِ کارمزدی
+    const MARK = (await import("./index.js")).SOL_MARK;
+    ok(sentBody.trackingAccount === MARK && !("feeAccount" in sentBody), "[sol swap mark] our public mark rides on every build and the caller cannot replace it or add a fee account, sent " + JSON.stringify(sentBody));
     ok(sentHeadersSwap["x-api-key"] === "shh-secret-key", "[sol swap routes] JUP_KEY must ride as x-api-key on /sol/swap too");
     globalThis.fetch = savedFetch;
   }
 
   // پ) ۱۱ اکتبر — ۴۲۹ از جوپیتر روی /sol/swap: فقط یک بار، پس از ۱۱۰۰ms، با همان بدنه؛ ۵۰۰ هرگز تکرار نمی‌شود
   {
-    const payload = { quoteResponse: { inputMint: MINT_A, outputMint: MINT_B }, userPublicKey: PUBKEY };
+    const payload = { quoteResponse: { inputMint: MINT_A, outputMint: MINT_B }, userPublicKey: PUBKEY }, MARK = (await import("./index.js")).SOL_MARK;
     const okJson = () => new Response(JSON.stringify({ swapTransaction: "AQID", lastValidBlockHeight: 777 }),
       { status: 200, headers: { "content-type": "application/json" } });
     const mk = (statuses) => {
@@ -15361,16 +15365,35 @@ function stripAllowedWording(t) {
       const b0 = JSON.parse(seen.bodies[0] || "{}"), b1 = JSON.parse(seen.bodies[1] || "{}");
       const rest0 = { ...b0 }; delete rest0.useSharedAccounts;
       ok(res.status === 200 && body.swapTransaction === "AQID" && seen.n === 2 && b0.useSharedAccounts === true &&
-         !("useSharedAccounts" in b1) && JSON.stringify(rest0) === JSON.stringify(b1),
+         !("useSharedAccounts" in b1) && b1.trackingAccount === MARK && JSON.stringify(rest0) === JSON.stringify(b1),
         "[sol swap shared] a 4xx with shared accounts must rebuild once without the field and otherwise the same body, got "
         + res.status + " calls=" + seen.n + " bodies=" + JSON.stringify(seen.bodies));
     }
-    // ۴۰۰ ← ۴۰۰: دقیقاً دو تماس و همان jup:swap:400
+    // ۴۰۰ ← ۴۰۰: سومی همان ساختِ پیش از نشان است (حساب‌های مشترک، بی‌نشان)؛ آن هم نشد → jup:swap:400
     seen = mk([400]);
     res = await call("/sol/swap", { method: "POST", body: JSON.stringify(payload) }, { ASSETS, JUP_KEY: "k" });
     body = await res.json();
-    ok(res.status === 502 && body.error === "jup:swap:400" && seen.n === 2,
-      "[sol swap shared] 400 then 400 must be exactly two upstream calls and jup:swap:400, got " + res.status + " " + JSON.stringify(body) + " calls=" + seen.n);
+    ok(res.status === 502 && body.error === "jup:swap:400" && seen.n === 3,
+      "[sol swap shared] refused every way must be exactly three upstream calls and jup:swap:400, got " + res.status + " " + JSON.stringify(body) + " calls=" + seen.n);
+    seen = mk([400, 400, 200]);
+    res = await call("/sol/swap", { method: "POST", body: JSON.stringify(payload) }, { ASSETS, JUP_KEY: "k" });
+    { const b2 = JSON.parse(seen.bodies[2] || "{}"), b0 = JSON.parse(seen.bodies[0]); delete b0.trackingAccount;
+      ok(res.status === 200 && seen.n === 3 && b2.useSharedAccounts === true && !("trackingAccount" in b2) && Object.keys(b0).every((k) => JSON.stringify(b0[k]) === JSON.stringify(b2[k])) && Object.keys(b2).length === Object.keys(b0).length,
+        "[sol swap mark] if Jupiter ever refuses the mark, the swap is built without it, got " + res.status + " bodies=" + JSON.stringify(seen.bodies)); }
+    // نشان ۳۳ بایت است: اگر با آن از ۱۲۳۲ بایت گذشت، همان ساخت بی‌نشان. اندازه از خودِ base64 (با = و بی =)
+    const sized = (list) => { const got = []; globalThis.fetch = async (u, o) => { const b = JSON.parse(o.body), x = list[Math.min(got.length, list.length - 1)]; got.push(b);
+      return typeof x === "number" ? new Response(JSON.stringify({ swapTransaction: Buffer.alloc(x, got.length).toString("base64"), lastValidBlockHeight: 7 }), { status: 200, headers: { "content-type": "application/json" } }) : new Response("{}", { status: Number(x) }); }; return got; };
+    const swap = async () => { const res = await call("/sol/swap", { method: "POST", body: JSON.stringify(payload) }, { ASSETS, JUP_KEY: "k" }); const j = await res.json(); return j.swapTransaction ? Buffer.from(j.swapTransaction, "base64").length : j.error; };
+    let got = sized([1232]); ok(await swap() === 1232 && got.length === 1, "[sol swap mark] a transaction of exactly 1,232 bytes fits: one build");
+    got = sized([1231]); ok(await swap() === 1231 && got.length === 1, "[sol swap mark] 1,231 too");
+    got = sized([1233, 1200]); ok(await swap() === 1200 && got.length === 2 && got[0].trackingAccount === MARK && !("trackingAccount" in got[1]) && got[1].useSharedAccounts === true, "[sol swap mark] one byte too long with the mark: built again without it, got " + JSON.stringify(got));
+    got = sized(["400", 1260, 1227]); ok(await swap() === 1227 && got.length === 3 && !("useSharedAccounts" in got[1]) && !("useSharedAccounts" in got[2]) && !("trackingAccount" in got[2]), "[sol swap mark] the same way as the build that fitted the route, got " + JSON.stringify(got));
+    got = sized([1240, "500"]); ok(await swap() === 1240 && got.length === 2, "[sol swap mark] the second build failed: the first goes on, the page refuses it by size");
+    got = sized(["500"]); ok(await swap() === "jup:swap:500" && got.length === 1, "[sol swap mark] a failure is never answered by dropping the mark");
+    // آدرس واقعاً ۳۲ بایت است و اسم را دارد
+    { const A58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"; let n = 0n; for (const c of MARK) n = n * 58n + BigInt(A58.indexOf(c)); const hex = n.toString(16);
+      ok(MARK === "ZaexaDex11111111111111111111111111111111111" && Math.ceil(hex.length / 2) === 32 && !/^1/.test(MARK), "[sol swap mark] the mark never changes and is a 32-byte address, got " + hex.length); }
+    console.log("[sol swap mark] every Solana swap carries one public read-only address of ours, set by the Worker; the caller cannot change it; too long or refused with it means the same swap without it; three builds at most");
     console.log("[sol swap shared] /sol/swap asks Jupiter for shared accounts (intermediates stay with Jupiter, so intent.js accepts multi-hop routes); a 4xx rebuilds once without the field, a 500 still never retries");
     globalThis.fetch = savedFetch;
     console.log("[sol swap 429 retry] /sol/swap: 429 then 200 = one retry (same payload, >= 1 s apart) and success; 429 then 429 = exactly two upstream calls and jup:swap:429; 500 = one call, no retry");
@@ -16373,6 +16396,28 @@ function stripAllowedWording(t) {
       ok(same(b, want) && t.batches === 4, "[ds amount] both DexScreener pairs " + k + "x too dear (sale returns " + (99.7 / k).toFixed(1) + "%, floor " + DS_AMT_MIN_RET_PCT + "%), got " + JSON.stringify(b));
     }
 
+    // ۸ب) ۳۱ دسامبر — GT نه جواب می‌دهد نه خطا (meta:timeout): DexScreener از ۶۰۰ms هم‌زمان پرسیده می‌شود. زمان‌ها واقعی‌اند
+    {
+      const nap = (ms, x) => new Promise((ok2) => setTimeout(ok2, ms, x)), stuck = (o) => new Promise((_, rej) => o.signal.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))));
+      const gtOwn = () => J({ data: { attributes: { name: "Brett", symbol: "BRETT", price_usd: "0.00245", decimals: 18, total_reserve_in_usd: "1000000", volume_usd: { h24: "1" }, address: BRETT.toLowerCase() } } });
+      const slow = async (gt, ds, t, after = 0) => { _cgKeyDownUntil(0); return await withFetch((u, o) => (isDs(u) ? ds(o) : isRpc(u) ? t.answer(o) : gt(o)), async () => { const t0 = Date.now();
+        const b = await (await call("/vd/" + BRETT, { headers: { "cf-connecting-ip": "192.0.2." + (++ip) } }, envK)).json(), ms = Date.now() - t0; await nap(after); return { b, ms, ds: log.filter((l) => isDs(l.u)).length }; }); };
+      let x = await slow(stuck, () => nap(50, J(dsRows(BRETT, LIVE))), t = chain({ price: 0.00245, dec: 18 }));
+      ok(same(x.b, { v: "sell", ret: 99.7 }) && x.ds === 1 && x.ms >= 1150 && x.ms < 1700, "[ds amount] GeckoTerminal silent until its limit: the sell check still runs with DexScreener's price, with no extra wait, got " + JSON.stringify(x));
+      x = await slow(stuck, stuck, t = chain({ price: 0.00245, dec: 18 }));
+      ok(same(x.b, { v: null, why: "meta:timeout" }) && x.ds === 1 && x.ms < 1700 && t.batches === 0, "[ds amount] both silent: unknown, at most 0.3 s later than before, got " + JSON.stringify(x));
+      x = await slow(() => nap(800, gtOwn()), () => J(dsRows(BRETT, [["uniswap", "9", 9e6]])), t = chain({ price: 0.00245, dec: 18 }));
+      ok(same(x.b, { v: "sell", ret: 99.7 }) && x.ds === 1 && t.decCalls === 0, "[ds amount] a late GeckoTerminal answer still wins over DexScreener's, got " + JSON.stringify([x, t.decCalls]));
+      x = await slow(() => nap(350, limited()), () => J(dsRows(BRETT, LIVE)), t = chain({ price: 0.00245, dec: 18 }));
+      ok(same(x.b, { v: "sell", ret: 99.7 }) && x.ds === 1, "[ds amount] a slow 429 on both paths: DexScreener is asked once, not twice, got " + JSON.stringify(x));
+      x = await slow(() => nap(100, gtOwn()), () => J([]), t = chain({ price: 0.00245, dec: 18 }), 700);
+      ok(same(x.b, { v: "sell", ret: 99.7 }) && x.ds === 0, "[ds amount] an answer in time costs no DexScreener call, not even a late one, got " + JSON.stringify(x));
+      _cgKeyDownUntil(0);
+      await withFetch((u) => (isDs(u) ? J(dsRows(BRETT, LIVE)) : nap(800, gtOwn())), async () => {
+        _paceBegin(); try { const m = await ogFetchMeta(BRETT, { CG_KEY: KEY }); ok(m && m.priceUsd != null && log.every((l) => !isDs(l.u)), "[ds amount] the hourly pass never asks DexScreener early, got " + JSON.stringify(log.map((l) => l.u))); } finally { _paceEnd(); }
+      });
+    }
+
     // ۹) ابزارِ تشخیص همان مبلغ را می‌گیرد و می‌گوید از کجا آمد یا چرا نشد
     const probe = async (rows, tt, o) => (await vd(BRETT, rows, tt, { q: "?probe=1", ...o }));
     b = await probe(LIVE, chain({ price: 0.00245, dec: 18 }));
@@ -16897,33 +16942,50 @@ function stripAllowedWording(t) {
     globalThis.caches = { default: { match: async (r) => { const v = shelf.get(r.url); return v ? v.clone() : undefined; }, put: async (r, v) => { shelf.set(r.url, v); } } };
     const SW = (q, e = envC, init = ipH()) => call("/cmc/swaps?" + q, init, e);
     // یک پرسش از دنیایی که answer(min, شماره‌ی تماس) جوابِ هر صفحه است
-    const ask = async (q, answer) => { shelf.clear(); let i = 0; return await withFetch((u) => answer(minOf(u), ++i, u), async () => { const res = await SW(q); const raw = await res.text(); return { st: res.status, raw, b: JSON.parse(raw), urls: log.map((l) => l.u), hdr: log.map((l) => l.h["X-CMC_PRO_API_KEY"]), res }; }); };
+    const { hourSpend } = await import("./index.js");   // سقفِ ساعتیِ کلید: هر پرسش از نو، وگرنه شمارِ آزمون‌ها جواب را عوض می‌کند
+    const ask = async (q, answer) => { shelf.clear(); hourSpend.delete("cmckey"); let i = 0; return await withFetch((u) => answer(minOf(u), ++i, u), async () => { const res = await SW(q); const raw = await res.text(); return { st: res.status, raw, b: JSON.parse(raw), urls: log.map((l) => l.u), hdr: log.map((l) => l.h["X-CMC_PRO_API_KEY"]), res }; }); };
     const Q = "chain=base&address=" + BR + "&tf=1W&min=";
     try {
       // الف) ردیف‌های واقعی: ex حذف، میلی‌ثانیه به ثانیه، سمت از دیدِ توکن، بی کیف و تراکنش
       const real = FS.rh.map((x) => ({ ...x, ts: String((now - 3600) * 1000 + (Number(x.ts) % 1000)) }));
       let r = await ask("chain=robinhood&address=" + RHW.toUpperCase().replace("0X", "0x") + "&tf=1M&min=50000", () => page(real));
-      ok(r.st === 200 && r.urls.length === 1 && r.urls[0] === KEYED + "?platform=robinhood&address=" + RHW + "&minVolume=50000&limit=100" && r.hdr[0] === CK, "[cmc swaps] one keyed request, key in the header only, got " + JSON.stringify(r.urls));
+      ok(r.st === 200 && r.urls.length === 1 && r.urls[0] === KEYED + "?platform=robinhood&address=" + RHW + "&minVolume=50000&maxVolume=50000000&limit=100" && r.hdr[0] === CK, "[cmc swaps] one keyed request, key in the header only, got " + JSON.stringify(r.urls));
       ok(JSON.stringify(r.b) === JSON.stringify({ min: 50000, since: now - 30 * DAY, trades: [[now - 3600, 1, 59325]] }) || Math.abs(r.b.since - (now - 30 * DAY)) < 3, "[cmc swaps] CoinMarketCap's own excluded rows are dropped, got " + r.raw);
       ok(r.b.trades.length === 1 && r.b.trades[0].join() === [now - 3600, 1, 59325].join() && !/0x|SECRET|coinmarketcap/.test(r.raw) && r.res.headers.get("x-zaexa-src") === "cmc-key" && r.res.headers.get("cache-control") === "public, max-age=3600", "[cmc swaps] [seconds, 1 buy | 0 sell, dollars], no wallet, transaction or key, got " + r.raw);
       r = await ask(Q + "5000", () => page([{ ...FS.base[0], ts: String((now - DAY) * 1000) }])); ok(r.b.trades.length === 1 && r.b.trades[0][1] === 0 && r.b.trades[0][2] === 5229, "[cmc swaps] a sale is a sale, got " + r.raw);
-      // ب) یک تراکنش در چند استخر = یک معامله؛ توکن در سمتِ t1 = جهت برعکس؛ ردیفِ خراب کنار می‌رود؛ ترتیبِ زمانی
+      // الف۲) ۳۱ دسامبر — ردیف‌های زنده‌ای که «معامله‌ی بزرگِ این توکن» نیستند، و دو تا که هستند ولی جا می‌افتادند. هر فهرست در یک صفحه‌ی کامل
+      const live = (L) => { const seen = [...new Set(L.map((x) => x.tx))]; return () => page(L.map((x) => ({ ...x, ts: String((now - 600 * (seen.indexOf(x.tx) + 1)) * 1000) }))); }, short = (r) => JSON.stringify(r.b.trades.map((x) => x.slice(1)));
+      const WE = "0x4200000000000000000000000000000000000006", SO = "So11111111111111111111111111111111111111112", AN = FS.hop[0].t0a;
+      r = await ask("chain=base&address=" + WE + "&tf=1W&min=1000000", live(FS.eth)); ok(short(r) === "[[1,1691532]]", "[cmc swaps] ETH on Base: the flash loans ($142,730,787 for 2 wei of DAI), the $681,574,551 token, the pass-through (USDC to cbBTC) and the rug pull paid in WETH are not trades of ETH; the USDC one is, got " + r.raw);
+      r = await ask("chain=solana&address=" + SO + "&tf=1W&min=300000", live(FS.sol)); ok(short(r) === "[[0,935209]]", "[cmc swaps] SOL: a JupiterZ fill is a real trade although CoinMarketCap excludes it; UGR and P27 bought with SOL are not SOL trades, got " + r.raw);
+      r = await ask("chain=solana&address=" + SO + "&tf=1W&min=300000", live(FS.sol.map((x) => ({ ...x, f: x.f === "61DFfeTKM7trxYcPQCM78bJ794ddZprZpAwAnLiwTpYH" ? "2En5Y11SEAGLNmEezTuRUCwTyzyNReHaMbSnS5gjGsL1" : x.f })))); ok(short(r) === "[[0,935209]]", "[cmc swaps] the second JupiterZ program too, got " + r.raw);
+      r = await ask("chain=robinhood&address=" + RHW + "&tf=1W&min=20000", live(FS.usdg)); ok(short(r) === "[[1,35622]]", "[cmc swaps] WETH for USDG on Robinhood counts although CoinMarketCap calls WETH the money there, got " + r.raw);
+      r = await ask("chain=robinhood&address=" + AN + "&tf=1W&min=5000", live(FS.hop)); ok(short(r) === "[]", "[cmc swaps] CLAWDE to USDG through ANT is not a trade of ANT, got " + r.raw);
+      r = await ask("chain=robinhood&address=" + AN + "&tf=1W&min=5000", live([FS.hop[0]])); ok(short(r) === "[[0,7634]]", "[cmc swaps] the same sale alone is, got " + r.raw);
+      r = await ask("chain=base&address=" + FS.eth[3].t1a + "&tf=1W&min=1000000", live([FS.eth[3]])); ok(short(r) === "[[0,1691532]]", "[cmc swaps] for USDC itself every trade counts, seen from its side, got " + r.raw);
+      r = await ask("chain=base&address=" + WE + "&tf=1W&min=1000000", live([{ ...FS.eth[3], qi: undefined }, { ...FS.eth[6], qi: undefined }])); ok(r.b.trades.length === 2, "[cmc swaps] a row that does not say which side is the money is kept, got " + r.raw);
+      { const mix = [{ ...FS.eth[3], tx: "0xdd" }, { ...FS.eth[6], tx: "0xdd", tp: "sell", v: 400000 }];
+        for (const L of [mix, [...mix].reverse()]) { r = await ask("chain=base&address=" + WE + "&tf=1W&min=300000", live(L)); ok(short(r) === "[[1,1291532]]", "[cmc swaps] a USDC trade of ETH that also touched another token in the same transaction still counts, net, got " + r.raw); } }
+      // ب) یک تراکنش در چند استخر = یک معامله، خالص؛ توکن در سمتِ t1 = جهت برعکس؛ ردیفِ خراب کنار می‌رود؛ ترتیبِ زمانی
       r = await ask(Q + "500", () => page([tr(1, 600, { tx: "0xaa" }), tr(1, 900, { tx: "0xaa" }), tr(1, 700, { tx: "0xaa", tp: "sell" }), tr(3, 800, { t0a: "0x" + "77".repeat(20), t1a: BR }), tr(2, 800, { t0a: "0x" + "77".repeat(20) }), tr(2, "x"), tr(2, -5), tr(2, 900, { tp: "add" }), null, tr(2, 900, { ts: "nope" })]));
-      ok(JSON.stringify(r.b.trades.map((x) => x.slice(1))) === JSON.stringify([[0, 800], [1, 1500], [0, 700]]), "[cmc swaps] merged by transaction and side, oldest first, got " + r.raw);
+      ok(JSON.stringify(r.b.trades.map((x) => x.slice(1))) === JSON.stringify([[0, 800], [1, 800]]), "[cmc swaps] one transaction is one trade, what it sold taken off what it bought, oldest first, got " + r.raw);
+      r = await ask(Q + "500", () => page([tr(1, 900, { tx: "0xab" }), tr(1, 600, { tx: "0xab", tp: "sell" }), tr(2, 600, { tx: "0xac" }), tr(2, 1500, { tx: "0xac", tp: "sell" })])); ok(short(r) === "[[0,900]]", "[cmc swaps] what is left is under the asked size: not shown, got " + r.raw);
       // پ) صفحه‌ی پر که به اولِ بازه نمی‌رسد → آستانه‌ی بالاتر از روی شمار، نه ورق‌زدن؛ زیاد بالا رفت → برمی‌گردد. شمارِ هفتگی در هر آستانه از سایتِ زنده، ۳۰ دسامبر
       const market = (steps) => (min) => { const wk = steps.filter(([m]) => m <= min).pop()[1], total = Math.floor(wk * 90 / 7);
         return page(Array.from({ length: Math.min(100, total) }, (_, i) => tr((i + 0.5) / wk * 7, min * 1.2, { ex: i % 3 === 2 })), total > 100 ? "more" : ""); };
       const ETH = [[0, 1200000], [100000, 900], [150000, 400], [200000, 190], [300000, 84], [500000, 29], [700000, 10], [1000000, 3], [2000000, 0]], ANT = [[0, 8400], [5000, 160], [7000, 88], [10000, 45], [15000, 12], [20000, 2], [30000, 0]];
       const whole = (r, days = 7) => Math.abs(r.b.since - (now - days * DAY)) < 3, mins = (r) => r.urls.map(minOf).join();
-      r = await ask(Q + "1000", market(ETH)); ok(mins(r) === "1000,1000000,300000" && r.b.min === 300000 && r.b.trades.length === 56 && whole(r) && r.b.trades.every((x) => x[0] >= now - 7 * DAY), "[cmc swaps] a week of ETH: one jump, then back to a size with enough trades, not '$10,000,000: none', got " + JSON.stringify([mins(r), r.b.min, r.b.trades.length]));
+      r = await ask(Q + "1000", market(ETH)); ok(mins(r) === "1000,1000000,200000,300000" && r.b.min === 300000 && r.b.trades.length === 56 && whole(r) && r.b.trades.every((x) => x[0] >= now - 7 * DAY), "[cmc swaps] a week of ETH: one jump, then back to a size with enough trades, not '$10,000,000: none', got " + JSON.stringify([mins(r), r.b.min, r.b.trades.length]));
       ok(shelf.size === 2 && r.res.headers.get("cache-control") === "public, max-age=900", "[cmc swaps] the answer and the size are both remembered");
       const again = async (answer, q = Q + "1000") => { for (const k of [...shelf.keys()]) if (!k.includes("/hint/")) shelf.delete(k); let i = 0; return await withFetch((u) => answer(minOf(u), ++i, u), async () => { const res = await SW(q); return { b: await res.json(), urls: log.map((l) => l.u) }; }); };
       r = await again(market(ETH)); ok(mins(r) === "300000" && r.b.trades.length === 56, "[cmc swaps] next time the good size is asked first: one request, got " + mins(r));
       r = await again(market(ETH.map(([m, k]) => [m, Math.round(k / 20)]))); ok(mins(r).startsWith("300000,") && r.b.min < 300000 && r.b.min >= 70000 && r.b.trades.length >= 12 && whole(r), "[cmc swaps] a quieter week goes below the remembered size, got " + JSON.stringify([mins(r), r.b.min, r.b.trades.length]));
-      r = await again(market(ETH), Q.replace("1W", "1M") + "1000"); ok(r.urls.map(minOf)[0] === 1000 && whole(r, 30), "[cmc swaps] another range has its own size, got " + mins(r));
+      r = await ask(Q + "1000", market(ETH)); r = await again(market(ETH), Q.replace("1W", "1M") + "1000"); ok(r.urls.map(minOf)[0] === 1000000 && whole(r, 30) && r.b.trades.length >= 12, "[cmc swaps] another range starts from what the first one taught, scaled to its length ($300,000 a week, about $800,000 a month), got " + mins(r) + " " + r.b.trades.length);
+      r = await again(market(ETH)); ok(mins(r) === "300000", "[cmc swaps] and the first range keeps its own, got " + mins(r));
+      { const keys = [...shelf.keys()].filter((k) => k.includes("/hint/")), kept = JSON.parse(await shelf.get(keys[0]).clone().text()); ok(keys.length === 1 && kept["1W"] === 300000 && kept["1M"] >= 700000 && Object.keys(kept).length === 2, "[cmc swaps] one small note per token holds both, got " + JSON.stringify([keys.length, kept])); }
       r = await again(market(ETH), Q + "5000000"); ok(mins(r) === "5000000", "[cmc swaps] never under the size the page asked for, got " + mins(r));
-      r = await ask(Q + "500", market(ANT)); ok(mins(r) === "500,20000,5000,7000" && r.b.min === 7000 && r.b.trades.length === 59 && whole(r), "[cmc swaps] a week of ANT on Robinhood, got " + JSON.stringify([mins(r), r.b.min, r.b.trades.length]));
-      r = await ask(Q + "1000", (min) => page(Array.from({ length: 100 }, (_, i) => tr(i / 100, min * 2)), "more")); ok(r.urls.length === 5 && r.b.trades.length === 100 && Math.abs(r.b.since - (now - 0.99 * DAY)) < 3, "[cmc swaps] at most five requests, then the part we have, with its real start, got " + JSON.stringify([mins(r), r.b.since - now]));
+      r = await ask(Q + "500", market(ANT)); ok(mins(r) === "500,15000,7000" && r.b.min === 7000 && r.b.trades.length === 59 && whole(r), "[cmc swaps] a week of ANT on Robinhood, got " + JSON.stringify([mins(r), r.b.min, r.b.trades.length]));
+      r = await ask(Q + "1000", (min) => page(Array.from({ length: 100 }, (_, i) => tr(i / 100, min * 2)), "more")); ok(r.urls.length === 5 && !r.urls.some((u) => u.includes("lastId")) && r.res.headers.get("cache-control") === "public, max-age=900" && r.b.trades.length === 100 && Math.abs(r.b.since - (now - 0.99 * DAY)) < 3, "[cmc swaps] at most five requests, then the part we have, with its real start, got " + JSON.stringify([mins(r), r.b.since - now]));
       r = await ask(Q + "1000", () => page([tr(0.1, 1500), tr(7.5, 1200)], "more")); ok(r.urls.length === 1 && r.b.trades.length === 1 && whole(r), "[cmc swaps] a full page that reaches past the start is complete, and older rows are cut, got " + r.raw);
       r = await ask(Q + "1000", (min) => (min === 1000 ? page([tr(0.1, 1500), tr(3, 1200)], "more") : page([tr(40, 90000)]))); ok(r.b.min === 1000 && r.b.trades.length === 2 && Math.abs(r.b.since - (now - 3 * DAY)) < 3 && ![...shelf.keys()].some((k) => k.includes("/hint/")), "[cmc swaps] a higher size that finds only a trade from before the range does not hide what the lower one found, got " + r.raw);
       r = await ask(Q + "1000", (min) => (min === 1000 ? page([tr(0.1, 1500, { ex: true })], "more") : page([]))); ok(r.b.min > 1000 && r.b.trades.length === 0 && whole(r), "[cmc swaps] nothing either way: the answer that covers the whole range, got " + r.raw);
@@ -16934,6 +16996,13 @@ function stripAllowedWording(t) {
       r = await ask(Q + "1000", (min) => (min === 1000 ? page([tr(0.1, 1500), tr(3, 1200)], "more") : down())); ok(r.st === 200 && r.b.min === 1000 && Math.abs(r.b.since - (now - 3 * DAY)) < 3 && r.res.headers.get("cache-control") === "public, max-age=60", "[cmc swaps] a failed second request keeps the first part, for a minute only, got " + r.raw);
       r = await ask(Q + "1000", (min, i, u) => (u.startsWith(FREE + "?") ? page([tr(1, 1500)]) : down())); ok(r.res.headers.get("x-zaexa-src") === "cmc-free" && r.hdr[1] === undefined && r.b.trades.length === 1, "[cmc swaps] keyless once when the key fails, got " + JSON.stringify(r.urls));
       r = await ask(Q + "1000", () => jb({ data: { nope: 1 }, status: { error_code: "0" } })); ok(r.st === 502, "[cmc swaps] another shape is not 'no trades', got " + r.st);
+      // ث۰) ۳۱ دسامبر — صفحه پر از ردیفِ کنارگذاشته است و معامله کم: ورقِ بعدی، نه آستانه‌ی بالاتر. یک تراکنش که میانِ دو ورق افتاده یک معامله می‌ماند
+      const junk = (from, to, k) => Array.from({ length: k }, (_, i) => tr(from + (to - from) * i / k, 9000, { ex: true })), cur = (u) => new URL(u).searchParams.get("lastId");
+      r = await ask(Q + "1000", (min, i, u) => (cur(u) === "p/2=" ? page([tr(4, 700, { tx: "0xcc" }), ...junk(4, 6, 60), tr(6, 1300), tr(8, 5000)], "p3") : cur(u) ? down() : page([tr(1, 1200), ...junk(1, 4, 97), tr(4, 800, { tx: "0xcc" })], "p/2=")));
+      ok(r.urls.length === 2 && mins(r) === "1000,1000" && r.urls[1].endsWith("&limit=100&lastId=p%2F2%3D") && whole(r) && short(r) === "[[1,1300],[1,1500],[1,1200]]", "[cmc swaps] few trades among excluded rows: the next page at the same size, one trade over two pages is one, got " + JSON.stringify([mins(r), r.raw]));
+      r = await ask(Q + "1000", (min, i, u) => (cur(u) ? down() : page([tr(1, 1200), ...junk(1, 4, 98), tr(4, 1800)], "p2"))); ok(r.urls.length === 3 && r.b.trades.length === 2 && Math.abs(r.b.since - (now - 4 * DAY)) < 3 && r.res.headers.get("cache-control") === "public, max-age=60", "[cmc swaps] the next page fails: the first one, with its real start, for a minute, got " + r.raw);
+      const RN = Date.now; try { let slow = 0; Date.now = () => RN() + slow; r = await ask(Q + "1000", (min) => { slow = 7000; return page([tr(0.1, 1500), tr(3, 1200)], "more"); }); } finally { Date.now = RN; }
+      ok(r.urls.length === 1 && r.b.trades.length === 2 && r.res.headers.get("cache-control") === "public, max-age=60", "[cmc swaps] out of time after a slow first answer: what we have, for a minute, got " + r.urls.length + " " + r.res.headers.get("cache-control"));
       // ث) کش بر اساسِ عددِ گرد؛ سایتِ دیگر فقط جوابِ کش‌شده
       r = await ask(Q + "850", () => page([tr(1, 1500)])); ok(minOf(r.urls[0]) === 1000 && r.res.headers.get("cache-control") === "public, max-age=900", "[cmc swaps] $850 is asked as $1,000");
       await withFetch(() => { throw new Error("must be cached"); }, async () => {
@@ -16949,7 +17018,8 @@ function stripAllowedWording(t) {
     } finally {
       if (savedCaches === undefined) delete globalThis.caches; else globalThis.caches = savedCaches;
     }
-    console.log("[cmc swaps] GET /cmc/swaps: all trades of a size or more over an hour, a day, 7 or 30 days on Base, Solana and Robinhood; when one page of 100 does not reach the start the size goes up, and comes back down if that was too far (at most 5 requests, one next time) instead of showing a cut list as whole; since says how far back it goes; rows CoinMarketCap itself excludes are dropped, a split transaction is one trade; " +
+    console.log("[cmc swaps] GET /cmc/swaps: all trades of a size or more over an hour, a day, 7 or 30 days on Base, Solana and Robinhood; when one page of 100 does not reach the start the size goes up, and comes back down if that was too far (at most 5 requests, one next time) instead of showing a cut list as whole; since says how far back it goes; " +
+      "on real rows of 31 December: flash loans, another token bought with this one, pass-throughs and rows CoinMarketCap excludes are not trades of the token, a JupiterZ fill is; one transaction is one trade, net; when excluded rows fill the page the next page is read; " +
       "failure is 502 and never cached; the key stays in the header; no wallet or transaction in the answer");
   }
 

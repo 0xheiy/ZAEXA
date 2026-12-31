@@ -3361,7 +3361,7 @@ window.__fbSk=function(n){
 
       <details class="faqItem">
         <summary><span class="faqQ"></span>How do stop-loss and take-profit orders work?</summary>
-        <div class="faqA"><p>On Base and Robinhood Chain, choose Advanced on the swap form, pick the token you want to sell and set a stop-loss, a take-profit, or both. You sign one order, which costs no gas, and your tokens stay in your wallet until it sells. The first order with a token also needs an approval, which is a normal transaction. That approval goes to Orbs' contract, not ours, and by default it covers only your open orders.<br><br>
+        <div class="faqA"><p>On Base and Robinhood Chain, choose Advanced on the swap form, pick the token you want to sell and set a stop-loss, a take-profit, or both. The amount must be worth at least $10. You sign one order, which costs no gas, and your tokens stay in your wallet until it sells. The first order with a token also needs an approval, which is a normal transaction. That approval goes to Orbs' contract, not ours, and by default it covers only your open orders.<br><br>
           Orbs, a separate service, watches the price and sends the sale. When your price is reached it sells at the market, so you can get less than the price you set, but never less than the lowest price shown before you sign. If the price jumps below that, the order waits and may not sell at all. Orbs takes 0.25% of what you receive; ZAEXA adds no fee.<br><br>
           It does not protect you from everything. If the pool is emptied or the token blocks sales, there is nobody to sell to.<br><br>
           Orders are public at Orbs, with your wallet address. ZAEXA passes the signed order on, because Orbs would otherwise publish your internet address next to it. We keep no copy. Cancelling is a normal transaction with a small network fee.</p></div>
@@ -3374,7 +3374,8 @@ window.__fbSk=function(n){
 
       <details class="faqItem">
         <summary><span class="faqQ"></span>What do you collect about me?</summary>
-        <div class="faqA"><p>Anonymous counts, and only a few things: which view was opened, a few funnel steps, a four-character code identifying which JS bug fired (nothing else about it — no message, no file, no stack), whether the screen is mobile or desktop, the selected network (Base or Solana), and a country code. Never your wallet address, the amount, the token, your IP, user agent, referrer or cookies — and no session or visitor identifier of any kind, so the counts can never be assembled back into a person. If your browser sends Global Privacy Control, nothing is recorded at all. Separately, each call to our public check API (<a href="/api">zaexa.com/api</a>) from outside this site adds one to a plain counter with only the network name, so we can tell whether anyone uses it.</p></div>
+        <div class="faqA"><p>Anonymous counts, and only a few things: which view was opened, a few funnel steps, a four-character code identifying which JS bug fired (nothing else about it — no message, no file, no stack), whether the screen is mobile or desktop, the selected network (Base or Solana), and a country code. Never your wallet address, the amount, the token, your IP, user agent, referrer or cookies — and no session or visitor identifier of any kind, so the counts can never be assembled back into a person. If your browser sends Global Privacy Control, nothing is recorded at all. Separately, each call to our public check API (<a href="/api">zaexa.com/api</a>) from outside this site adds one to a plain counter with only the network name, so we can tell whether anyone uses it.<br><br>
+          Swaps themselves are public on every network. On Base and Robinhood Chain they go through our contract, and on Solana they carry a public ZAEXA mark, so anyone can see on the chain which wallets swapped here.</p></div>
       </details>
 
       <details class="faqItem">
@@ -10178,7 +10179,7 @@ function paintRouteIdle(){
    اولین کلیک خوانده می‌شود؛ این‌جا فقط لودر و چند قلاب است. تا آن فایل‌ها نیامده‌اند orderUi() همیشه null است، یعنی سواپ
    دست‌نخورده. فایلِ دوم ابزارهایش را از اولی می‌گیرد، پس ترتیبِ فهرست مهم است.
    ۳۰ دسامبر — سولانا فرمِ خودش را دارد (#solSwap)، پس فایل و قلابِ خودش: solOrder(). حدِ ضرر روی سولانا نیست. */
-const LIMIT_SRC="/limit.d26f6c13.js",ADV_SRC="/advanced.eaf7ef51.js",SOL_LIMIT_SRC="/sol-limit.7df31c85.js";
+const LIMIT_SRC="/limit.d26f6c13.js",ADV_SRC="/advanced.d041c302.js",SOL_LIMIT_SRC="/sol-limit.7df31c85.js";
 const ORDER_MODES={limit:{files:[LIMIT_SRC],name:"Limit orders",ui:()=>window.ZxLimit,sol:{files:[LIMIT_SRC,SOL_LIMIT_SRC],name:"Limit orders",ui:()=>window.ZxSolLimit}},
   adv:{files:[LIMIT_SRC,ADV_SRC],name:"Stop-loss and take-profit orders",ui:()=>window.ZxAdv}};
 const orderMode=k=>{const m=ORDER_MODES[k];return !m?null:activeChain==="solana"?m.sol||null:m;}; // null = این حالت روی این شبکه نیست

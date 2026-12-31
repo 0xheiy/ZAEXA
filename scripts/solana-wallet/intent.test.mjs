@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { PublicKey, Keypair, TransactionMessage, VersionedTransaction, TransactionInstruction, SystemProgram, ComputeBudgetProgram, AddressLookupTableAccount } from '@solana/web3.js';
 import { validateTransaction, validateQuote, assertSameMessage, inspectTransaction, checkSimulatedBalances, balanceAddresses, NATIVE_FEE_ALLOWANCE } from './intent.js';
 import schema from './jupiter-schema.json' with { type:'json' };
@@ -75,6 +76,18 @@ test('shared exact-in and exact-out routes bind both mints and amounts',async()=
     data.writeBigUInt64LE(1n,17);
     await assert.rejects(validateTransaction(transaction([ix]),q,wallet.publicKey.toBase58(),rpc),/Refused/);
   }
+});
+// 31 Dec: Jupiter lists our public mark (worker/index.js) read-only at the end of its own swap accounts.
+test('the Zaexa mark is accepted where Jupiter puts it and nowhere else',async()=>{
+  const mark=new PublicKey(readFileSync(new URL('../../worker/index.js',import.meta.url),'utf8').match(/const SOL_MARK = "([^"]+)"/)[1]);
+  assert.equal(PublicKey.isOnCurve(mark.toBytes()),false,'no private key can exist for the mark');
+  const extra={pubkey:mark,isSigner:false,isWritable:false},marked=route();marked.keys.push(extra);
+  const bytes=transaction([marked]),m=VersionedTransaction.deserialize(bytes).message,at=m.staticAccountKeys.findIndex(k=>k.equals(mark));
+  assert.ok(at>0&&!m.isAccountWritable(at)&&!m.isAccountSigner(at));
+  assert.equal(bytes.length-transaction([route()]).length,33);
+  await validateTransaction(bytes,quote,wallet.publicKey.toBase58(),rpc);
+  const units=ComputeBudgetProgram.setComputeUnitLimit({units:1000});units.keys.push(extra);
+  await assert.rejects(validateTransaction(transaction([units,route()]),quote,wallet.publicKey.toBase58(),rpc),/Refused/);
 });
 test('native SOL wrapping is allowed only into the wallet ATA and within input budget',async()=>{
   const q={...quote,inputMint:SOL,outputMint:USDC};
