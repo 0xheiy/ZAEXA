@@ -17868,7 +17868,9 @@ async def main():
             if method == "simulateTransaction":
                 assert len(params[1]["accounts"]["addresses"]) == 3, "[sol intent real] the simulation must ask for the three balance accounts"
                 spent = _rs_in * (3 if _rs_mode["drain"] else 1)
-                return {"value": {"err": None, "accounts": [_rs_sys(_rs_pre_w - spent - 5000), None,
+                # ۳۱ دسامبر — wSOL ATA که خودِ تراکنش بسته: نودِ واقعی null نمی‌دهد (جوابِ زنده، Agave 4.5.1). تا امروز اینجا None بود و همین
+                # آزمون سبز می‌ماند در حالی که سایت همه‌ی سواپ‌های SOL را رد می‌کرد.
+                return {"value": {"err": None, "accounts": [_rs_sys(_rs_pre_w - spent - 5000), {"data": ["", "base64"], "executable": False, "lamports": 0, "owner": "1" * 32, "rentEpoch": 18446744073709551615, "space": 0},
                                                             _rs_tok(_rs_usdc, int(_rs["quote"]["otherAmountThreshold"]))]}}
             if method == "getMultipleAccounts":
                 rows = []
@@ -34373,14 +34375,17 @@ class SolChain:
         if m == "getMultipleAccounts": return {"context": c, "value": [self.view(self.acc.get(a)) for a in p[0]]}
         if m == "getBalance": return {"context": c, "value": self.acc[p[0]][0]}
         if m == "getEpochInfo": return {"blockHeight": self.height, "epoch": 1}
+        if m == "getAccountInfo" and p[0].startswith("Sysvar"): return {"context": c, "value": self.view(self.acc.get(p[0]))}
         if m == "getAccountInfo": return {"context": c, "value": {"owner": self.TOK, "data": {"parsed": {"type": "mint", "info": {"decimals": 6, "supply": "1", "mintAuthority": None, "freezeAuthority": None}}}}}
         if m == "getTokenAccountsByOwner":
             a = {self.SOL: self.W, self.USDC: self.U}.get(p[1].get("mint")); t = self.tok(a); d = 9 if a == self.W else 6
             return {"context": c, "value": [] if not t else [{"pubkey": a, "account": {"data": {"parsed": {"info": {"mint": p[1]["mint"], "tokenAmount": {"amount": str(t[0]), "decimals": d, "uiAmountString": ("%.*f" % (d, t[0] / 10**d)).rstrip("0").rstrip(".")}}}}}}]}
         if m == "simulateTransaction":
-            err, A = self.run(_fbb64.b64decode(p[0])); A = {k: list(v) for k, v in A.items()}
+            raw = _fbb64.b64decode(p[0]); err, A = self.run(raw); A = {k: list(v) for k, v in A.items()}; used = {self.b58(raw[70 + 32 * i:102 + 32 * i]) for i in range(raw[69])}
             if self.lie: self.lie(A)
-            return {"context": c, "value": {"err": self.simerr or err, "logs": [], "unitsConsumed": 9000, "accounts": [self.view(A.get(a)) for a in p[1]["accounts"]["addresses"]]}}
+            # نودِ واقعی: حسابی که تراکنش بسته = حسابِ خالیِ صفر لامپورت (نه null)؛ تراکنشِ ناموفق = همه null
+            after = [None if self.simerr or err else self.view(A.get(a) or ([0, self.SYS, b""] if a in used else None)) for a in p[1]["accounts"]["addresses"]]
+            return {"context": c, "value": {"err": self.simerr or err, "logs": [], "unitsConsumed": 9000, "accounts": after}}
         if m == "sendTransaction": return self.b58(self.commit(_fbb64.b64decode(p[0])))
         if m == "getSignatureStatuses": return {"context": c, "value": [None if self.fate in ("lost", "silent") else {"err": {"InstructionError": [0, "Custom"]} if self.fate == "revert" else None, "confirmationStatus": "confirmed"}]}
         return None
@@ -34490,6 +34495,14 @@ async def check_sol_limit(p, errors):
         before = c.acc[c.ME][0]; await pg.click("#slmList .limRow:nth-child(2) .limX"); await sol_until(pg, says("Order cancelled. Its SOL is back in your wallet."), "cancel one of two"); assert [x["amt"][0] for x in c.orders()] == [25 * 10**7] and c.tok(c.W) == (25 * 10**7, c.STATE, 25 * 10**7) and c.acc[c.ME][0] - before == 5 * 10**8 + dep(264) - F, (c.orders(), c.tok(c.W))
         # ---------- سواپِ SOL حساب را می‌بندد: فرمِ سواپ پیش از آن می‌گوید، فهرست بعد از آن
         await pg.click("#modeSwap"); await pg.fill("#solAmt", "0.1"); await sol_until(pg, "() => !$('solLimWarn').hidden && $('solLimWarn').getClientRects().length === 1", "the swap form warns first"); assert await pg.evaluate("() => $('solBotLabel').textContent") == "You receive"
+        # ۳۱ دسامبر — سفارش پر شد ولی Limit باز نیست تا نشان را پاک کند: فرمِ سواپ خودِ حساب را می‌پرسد. جواب نیامد → هشدار می‌ماند
+        await sol_until(pg, "() => $('solWsolV').textContent === '0.00075 SOL · refunded' && $('solRentV').textContent === '≈ 0.00075 SOL'", "the deposit is today's rent, read from the chain")
+        ask = "() => { solLimSeen.t = 0; solPaintLimWarn(); }"; warn = "() => !$('solLimWarn').hidden"; n = c.log.count("getTokenAccountsByOwner"); await pg.evaluate(ask); await sol_until(pg, "() => solLimSeen.t > 0", "asked"); await pg.wait_for_timeout(150)
+        assert await pg.evaluate(warn) and c.log.count("getTokenAccountsByOwner") == n + 1, "[sol limit] SOL is still set aside: the warning stays, one question"
+        await pg.evaluate("() => { for (let i = 0; i < 5; i++) solPaintLimWarn(); }"); await pg.wait_for_timeout(120); assert c.log.count("getTokenAccountsByOwner") == n + 1, "[sol limit] repainting does not ask again within 20 seconds"
+        full = c.acc[c.W][:]; c.acc[c.W][2] = c.hold(c.SOL, 0); c.down.add("getTokenAccountsByOwner"); await pg.evaluate(ask); await pg.wait_for_timeout(250); assert await pg.evaluate(warn), "[sol limit] no answer from the chain keeps the warning"
+        c.down.clear(); await pg.evaluate(ask); await sol_until(pg, "() => $('solLimWarn').hidden", "the order has filled: no more talk of an open order"); assert await pg.evaluate("() => !!localStorage.getItem('zaexa.solwrap.v1')"), "the flag itself is left for Limit to clear"
+        c.acc[c.W] = full; await pg.evaluate(ask); await sol_until(pg, warn, "set aside again: warned again")
         c.acc[c.ME][0] += c.acc.pop(c.W)[0]; await sol_limit_on(pg); await sol_until(pg, "() => /Its SOL is no longer set aside, so it cannot fill now/.test($('slmList').innerText)", "the row says so"); assert await pg.evaluate("() => $('solLimWarn').getClientRects().length") == 0
         before = c.acc[c.ME][0]; await pg.click(".limFix"); await sol_until(pg, says("The order can fill again."), "Fund again"); assert c.tok(c.W) == (25 * 10**7, c.STATE, 25 * 10**7) and before - c.acc[c.ME][0] == 25 * 10**7 + dep(165) + F, c.tok(c.W)
         before = c.acc[c.ME][0]; await sol_until(pg, "() => document.querySelectorAll('.limFix').length === 0 && document.querySelectorAll('.limX').length === 1", "nothing left to fix"); await pg.click(".limX"); await sol_until(pg, says("Order cancelled."), "cancel the last one"); assert not c.orders() and c.W not in c.acc and c.acc[c.ME][0] - before == 25 * 10**7 + dep(264) + dep(165) - F

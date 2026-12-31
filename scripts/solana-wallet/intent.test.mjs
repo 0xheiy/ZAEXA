@@ -273,6 +273,26 @@ test('route allocations cannot exceed the reviewed input or cycle through it',as
     ok(q,t2,[sys(base),tok(USDC,200000000),null],[sys(base+995000000-5000),tok(USDC,50000000),null]);
     no(q,t2,[sys(base),tok(USDC,200000000),null],[sys(base+995000000-5000),tok(USDC,49999999),null]);
   });
+  test('balance check: the wSOL account the swap closes comes back as an empty zero-lamport account; the page turns exactly that into null',()=>{
+    // شکلِ واقعیِ نود (۳۱ دسامبر، Agave 4.5.1 و 4.5.2)؛ تا آن روز آزمون‌ها null می‌دادند و سایت همه‌ی سواپ‌های SOL را رد می‌کرد
+    const gone={data:['','base64'],executable:false,lamports:0,owner:SYS,rentEpoch:18446744073709552000,space:0},base=5_000_000_000;
+    const page=readFileSync(new URL('../../web/index.html',import.meta.url),'utf8'),at=page.indexOf('function solSimPost(');
+    const solSimPost=new Function(page.slice(at,page.indexOf('\n}',at)+2)+';return solSimPost')();
+    assert.ok(at>0&&/post:solSimPost\(simRes\.value\.accounts\)/.test(page),'the page must pass the simulated accounts through solSimPost');
+    const buy={...exin,inputMint:SOL,outputMint:USDC,inAmount:'1000000000',outAmount:'150000000',otherAmountThreshold:'149250000'};
+    const sell={...exin,inputMint:USDC,outputMint:SOL,inAmount:'150000000',outAmount:'1000000000',otherAmountThreshold:'995000000'};
+    const left=tok(SOL,0,{lamports:754475});   // حسابِ خالیِ مانده از یک لیمیتِ پرشده
+    for(const [q,t,pre,post,short] of [
+      [buy,t1,[sys(base),null,tok(USDC,10)],[sys(base-1e9-5000),gone,tok(USDC,10+149250000)],[sys(base-1e9-5000-300000),gone,tok(USDC,10+149250000)]],
+      [buy,t1,[sys(base),left,tok(USDC,10)],[sys(base-1e9-5000+754475),gone,tok(USDC,10+149250000)],[sys(base-1e9-5000),gone,tok(USDC,10+149250000)]],
+      [sell,t2,[sys(base),tok(USDC,150000000),null],[sys(base+995000000-5000),tok(USDC,0),gone],[sys(base+994000000),tok(USDC,0),gone]],
+    ]){no(q,t,pre,post);ok(q,t,pre,solSimPost(post));no(q,t,pre,solSimPost(short));}
+    // حسابِ توکنی (نه SOL) که ناپدید شود هنوز رد است
+    const good=tokPost(1000000,5970000);no(exin,tt,tokPre,solSimPost([good[0],good[1],gone]));no(exin,tt,tokPre,solSimPost([good[0],gone,good[2]]));
+    // فقط همان یک شکل عوض می‌شود
+    const other=[{...gone,lamports:1},{...gone,owner:TOKEN_S},{...gone,data:['AA==','base64']},{...gone,data:''},tok(SOL,0),sys(5),null,undefined,'x'];
+    assert.ok(solSimPost(other).every((v,i)=>v===other[i])&&solSimPost([gone])[0]===null&&solSimPost(null)===null&&solSimPost(undefined)===undefined);
+  });
   test('balance check: the output ATA is only a free pass when it is the SOL leg',()=>{
     // خروجیِ توکنی نباید بعد از swap ناپدید شود
     const good=tokPost(1000000,5970000);

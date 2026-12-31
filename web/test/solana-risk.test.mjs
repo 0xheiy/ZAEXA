@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const ctx=vm.createContext({BigInt,Number,Array,String,Math,SOL_MINT_RE:/^[1-9A-HJ-NP-Za-km-z]{32,44}$/,SOL_TOKEN_PROGRAMS:['legacy','2022'],shortAddr:x=>x.slice(0,6),solFormatUnits:x=>String(x)});
+vm.runInContext(/const tradeUnknown=.*;/.exec(html)[0],ctx);
 for(const name of ['verdictOf','solSafetyReport']){const start=html.indexOf('function '+name+'('),end=html.indexOf('\n}',start)+2;vm.runInContext(html.slice(start,end),ctx);}
 const address='11111111111111111111111111111111';
 const clean={mintAuthority:null,freezeAuthority:null,supply:'1000000',decimals:6};

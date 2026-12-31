@@ -24,7 +24,7 @@ function context(names, extras = {}) {
     solRefMint: SOL, solRefDecimals: 9, solRefSymbol: 'SOL', solRefVerdict: null, solBalRef: null, solRefAtaExists: null,
     solBalSol: null, solBalTok: null, solOutAtaExists: null, solAccount: { address: 'w' }, solBalanceSeq: 0, solBalanceKey: null,
     solTokenSeq: 0, solVerdictV: null, solVerdictWhy: null, solRefVerdictWhy: null, SOL_UNCONF: 'sol:unconfirmed', solArmedMints: new Set(), solSimFailedKey: null, solSimArmedKey: null, solRenderVenues() {}, solDirectQuote: null, SOL_PRIO_FEE_RESERVE: 0.0002, slippageBps: 50,
-    solPaintLegs() {}, solSetReference: async () => {}, activeChain: "base", view: "swap", solOnAmtInput() {}, solPaintBalance() {}, solPaintFeeRows() {}, solSwapApplyGate() {}, solRenderReadout() {}, solUpdateSwapBtn() {},
+    solPaintLegs() {}, solSetReference: async () => {}, activeChain: "base", view: "swap", solOnAmtInput() {}, solPaintBalance() {}, solPaintFeeRows() {}, solPaintLimWarn() {}, solOrder: () => null, solSwapApplyGate() {}, solRenderReadout() {}, solUpdateSwapBtn() {},
     ...extras,
   });
   const all = [...new Set(['solInputMint', 'solOutputMint', 'solInputDecimals', 'solOutputDecimals', 'solAmountRaw', 'solFormatUnits', 'solNeedsArm', 'solNeedsImpactArm', 'solQuoteImpactPct', 'solImpactKey', 'solNeedsSimArm', ...names])];
@@ -181,4 +181,14 @@ test('ExactOut writes a plain number string into the pay field', async () => {
   await c.solFetchQuote();
   assert.equal(c.$('solAmt').value, '1234.567890123');
   assert.ok(!/[,\s]/.test(c.$('solAmt').value));
+});
+
+test('venue list: a dollar token in the middle of the route shows its amount, an unknown token a dash, never raw units', () => {
+  const USDT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
+  const c = context(['solMintDecimals', 'solVenueAmt'], { SOL_STABLES: new Set([USDC, USDT]) });
+  assert.equal(c.solVenueAmt('5956583', USDT), '5.95658');
+  assert.equal(c.solVenueAmt('100000000', SOL), '0.1');
+  assert.equal(c.solVenueAmt('250000000', JUP), '250');
+  assert.equal(c.solVenueAmt('5956583', 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'), '\u2014');
+  assert.equal(c.solVenueAmt(null, USDT), '\u2014');
 });

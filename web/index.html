@@ -3219,8 +3219,8 @@ window.__fbSk=function(n){
       <div class="fact"><span class="k" id="solMinLabel">Min received</span><span class="v mono" id="solMinF">—</span></div>
       <div class="fact"><span class="k">Route</span><span class="v mono" id="solRouteF">—</span></div>
       <div class="fact"><span class="k">Network fee</span><span class="v mono" id="solFeeF">≈ ≤0.0002 SOL</span></div>
-      <div class="fact" id="solRentRow" hidden><span class="k">Account rent (one-time)</span><span class="v mono">0.00204 SOL</span></div>
-      <div class="fact" id="solWsolRow" hidden title="Swaps that pay or receive SOL open a temporary wrapped-SOL account. Its rent is held during the swap and returned to you in the same transaction."><span class="k">Temporary SOL deposit</span><span class="v mono">0.00204 SOL · refunded</span></div>
+      <div class="fact" id="solRentRow" hidden><span class="k">Account rent (one-time)</span><span class="v mono" id="solRentV">≤ 0.00204 SOL</span></div>
+      <div class="fact" id="solWsolRow" hidden title="Swaps that pay or receive SOL open a temporary wrapped-SOL account. Its rent is held during the swap and returned to you in the same transaction."><span class="k">Temporary SOL deposit</span><span class="v mono" id="solWsolV">≤ 0.00204 SOL · refunded</span></div>
       <div class="fact"><span class="k">Protocol fee</span><span class="v mono" id="solProtocolF">—</span></div>
     <div class="fact"><span class="k">Compared with direct route</span><span class="v mono" id="solDirectF">—</span></div>
     </div>
@@ -8703,6 +8703,19 @@ function solPaintFeeRows(){
   if(rentRow)rentRow.hidden=!(parts.ata===1&&!!solMintCur);
   const wsolRow=$("solWsolRow");
   if(wsolRow)wsolRow.hidden=!(parts.wsol===1&&!!solMintCur);
+  if(rentRow&&wsolRow&&!(rentRow.hidden&&wsolRow.hidden))solLoadRent();
+}
+/* ۳۱ دسامبر — سولانا کرایه‌ی حساب‌ها را کم کرده (حسابِ ۱۶۵ بایتی: ۰٫۰۰۰۷۵ SOL، نه ۰٫۰۰۲۰۴). این دو ردیف نرخ را یک بار از خودِ زنجیره می‌خوانند.
+   رزروِ بودجه (solRentParts) عمداً همان عددِ بزرگ‌تر است، چون حسابِ بعضی توکن‌ها از ۱۶۵ بایت بزرگ‌تر است. */
+let solRentAsk=null;
+function solLoadRent(){
+  if(solRentAsk)return;
+  solRentAsk=solRpcCall("getAccountInfo",["SysvarRent111111111111111111111111111111111",{encoding:"base64"}]).then(r=>{
+    const b=solB64ToBytes(r.value.data[0]),v=new DataView(b.buffer,b.byteOffset),per=Number(v.getBigUint64(0,true))*v.getFloat64(8,true);
+    if(!(per>0&&per<1e5))throw Error("rent");
+    const t=(293*Math.ceil(per)/1e9).toFixed(5)+" SOL";
+    $("solRentV").textContent="≈ "+t;$("solWsolV").textContent=t+" · refunded";
+  }).catch(()=>{setTimeout(()=>{solRentAsk=null;},60000);});
 }
 /* ---- انتخابِ توکن — همان چیدمانِ #tokOv (h3+جست‌وجو+فهرست)، توکن‌های
    شناخته‌شده + هر mint دلخواه. ---- */
@@ -16021,12 +16034,13 @@ function solMintDecimals(mint){
   if(mint===SOL_MINT_ADDR)return 9;
   if(mint===solRefMint&&Number.isInteger(solRefDecimals))return solRefDecimals;
   if(mint===solMintCur&&Number.isInteger(solTokenDecimals))return solTokenDecimals;
+  if(SOL_STABLES.has(mint))return 6;   // پله‌ی میانیِ دلاری («5956583 raw» نشان می‌داد)؛ هر شش استیبلِ فهرست ۳۱ دسامبر از زنجیره خوانده شد
   return null;
 }
 function solVenueAmt(raw,mint){
   if(!/^\d+$/.test(String(raw==null?"":raw)))return "—";
   const dec=solMintDecimals(mint);
-  if(dec==null)return String(raw)+" raw";
+  if(dec==null)return "—";
   const n=Number(solFormatUnits(String(raw),dec));
   if(n===0)return "0";
   if(n<1e-8)return "<0.00000001";
@@ -16200,13 +16214,30 @@ function solRequiredInput(){
   return raw!=null?Number(raw)/10**(solInputDecimals()??9):Number($("solAmt").value)||0;
 }
 /* ۳۰ دسامبر — سفارشِ لیمیتی که با SOL می‌پردازد، آن SOL را در حسابِ wSOL نگه می‌دارد: هر سواپِ SOL آن حساب را می‌بندد، و سفارشِ منقضی خودش
-   پسش نمی‌دهد. هر دو را همین‌جا می‌گوییم؛ نشان را web/sol-limit.<hash>.js می‌نویسد تا نه درخواستی لازم باشد نه خواندنِ آن فایل. */
+   پسش نمی‌دهد. هر دو را همین‌جا می‌گوییم؛ نشان را web/sol-limit.<hash>.js می‌نویسد.
+   ۳۱ دسامبر — نشان فقط وقتی Limit باز است تازه می‌شود، پس بعد از پرشدنِ سفارش هم «open limit order» می‌گفت. حالا تا وقتی هشدار روی صفحه است
+   هر ۲۰ ثانیه یک بار خودِ حسابِ wSOL پرسیده می‌شود: SOLی کنار نیست → هشدار نه. جواب نیامد → هشدار می‌ماند (نامعلوم «نه» نیست). */
+const solLimSeen={a:"",t:0,none:false,timer:0};
+async function solLimAsk(a){
+  const same=solLimSeen.a===a;if(document.hidden||same&&Date.now()-solLimSeen.t<20000)return;
+  Object.assign(solLimSeen,{a,t:Date.now(),none:same&&solLimSeen.none});
+  let none=false;
+  try{
+    const r=await solRpcCall("getTokenAccountsByOwner",[a,{mint:SOL_MINT_ADDR},{encoding:"jsonParsed"}]);
+    none=Array.isArray(r?.value)&&r.value.every(x=>x?.account?.data?.parsed?.info?.tokenAmount?.amount==="0");
+  }catch{}
+  if(solLimSeen.a!==a)return;
+  solLimSeen.none=none;solPaintLimWarn();
+}
 function solPaintLimWarn(){
   let f=null;try{f=JSON.parse(localStorage.getItem("zaexa.solwrap.v1")||"null");}catch{}
   const el=$("solLimWarn"),mine=!!(f&&solAccount&&f.a===solAccount.address),live=mine&&Number(f.until)*1000>Date.now();
+  const due=mine&&!solOrder()&&(!live||!!$("solAmt").value&&(solInputMint()===SOL_MINT_ADDR||solOutputMint()===SOL_MINT_ADDR));
   el.textContent=live?"Your open limit order uses SOL that is set aside. This swap releases it, so the order waits until you fund it again under Limit."
     :"Your limit order is over, and its SOL is still set aside. Open Limit to take it back.";
-  el.hidden=!(mine&&(!live||$("solAmt").value&&(solInputMint()===SOL_MINT_ADDR||solOutputMint()===SOL_MINT_ADDR)));
+  el.hidden=!due||solLimSeen.a===f.a&&solLimSeen.none;
+  clearTimeout(solLimSeen.timer);
+  if(due){solLimAsk(f.a);solLimSeen.timer=setTimeout(solPaintLimWarn,20500);}
 }
 function solUpdateSwapBtn(){
   const btn=$("solSwapBtn");
@@ -16572,6 +16603,13 @@ async function solSendAndHandle(txB64){
     throw solMapSendError(e);
   }
 }
+/* ۳۱ دسامبر — حسابی که خودِ تراکنش می‌بندد (wSOLِ موقتِ هر سواپی که SOL می‌دهد یا می‌گیرد) در جوابِ شبیه‌سازی null نیست: نود یک حسابِ
+   خالیِ صفر لامپورت و مالِ برنامه‌ی سیستم برمی‌گرداند (سورسِ Agave از ۱٫۱۸ تا ۴٫۰ و دو نودِ زنده). بررسیِ موجودی آن را «حسابِ غیرمنتظره»
+   می‌دید و همه‌ی این سواپ‌ها را «Refused» می‌کرد؛ فیکسچرِ آزمون null می‌داد و سبز بود. روی زنجیره چنین حسابی وجود ندارد، پس همان null است.
+   هر شکلِ دیگری دست‌نخورده به اعتبارسنج می‌رسد و خودِ اعتبارسنج (intent.js) عوض نشده. */
+function solSimPost(list){
+  return Array.isArray(list)?list.map(v=>v&&v.lamports===0&&v.owner==="11111111111111111111111111111111"&&Array.isArray(v.data)&&v.data[0]===""?null:v):list;
+}
 /* ۲۸ سپتامبر — A: هر تماسِ کیف‌پول (اصلی یا fallback) دقیقاً پیش از خودش
    یک تراکنشِ تازه می‌سازد — هیچ بایتی از یک ساختِ قبلی دوباره استفاده
    نمی‌شود. اگر کوت از ۲۰ ثانیه قدیمی‌تر شده (چند پاپ‌آپِ کیف‌پول/Pocket
@@ -16727,7 +16765,7 @@ async function solBuildFreshTx(btn,context=solSwapContext()){
     // «Swap anyway» ندارد و هیچ‌وقت به کیف‌پول نمی‌رسد.
     try{
       guard.checkSimulatedBalances({quote,targets:inspected.targets,pre:balPre,
-        post:simRes.value.accounts,simErr:simRes.value.err});
+        post:solSimPost(simRes.value.accounts),simErr:simRes.value.err});
     }catch{
       solSimFailedKey=null;solFailedBuild=null;
       const msg="Refused: the simulated balance change does not match the quote you reviewed, or could not be checked. Nothing was sent.";
